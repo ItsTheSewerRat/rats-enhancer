@@ -1,16 +1,17 @@
 {
   "name": "WuWa Enhancer",
-  "artifact": "renodx-wuwa-enhancer.addon64",
+  "version": "1.3.6",
+  "description": "Graphics, camera, HUD and input controls for Wuthering Waves.",
   "dependencies": [
     "reshade/deps/imgui",
     "reshade/deps/minhook",
     "streamline"
   ],
   "notices": [
-    "third_party/reshade/LICENSE.md",
-    "third_party/reshade/deps/imgui/LICENSE.txt",
-    "third_party/reshade/deps/minhook/LICENSE.txt",
-    "third_party/streamline/license.txt",
+    "external/reshade/LICENSE.md",
+    "external/reshade/deps/imgui/LICENSE.txt",
+    "external/reshade/deps/minhook/LICENSE.txt",
+    "external/streamline/license.txt",
     "enhancers/wuwa/README.md"
   ]
 }
