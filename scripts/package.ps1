@@ -8,7 +8,7 @@ if (!$BuildDirectory) { $BuildDirectory = "$root/build" }
 foreach ($manifest in Get-ChildItem "$root/enhancers/*/enhancer.json") {
     $game = $manifest.Directory.Name
     $info = Get-Content $manifest -Raw | ConvertFrom-Json
-    $name = "rats-enhancer-$game.addon64"
+    $name = "$game-enhancer.addon64"
     $addon = Get-Item -LiteralPath "$BuildDirectory/Release/$name"
     if ($addon.VersionInfo.ProductVersion -cne $info.version -or $addon.VersionInfo.OriginalFilename -cne $name) {
         throw "$name has unexpected Windows version metadata."
@@ -30,5 +30,5 @@ foreach ($manifest in Get-ChildItem "$root/enhancers/*/enhancer.json") {
             [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $file.FullName, $entry)
         }
     } finally { $zip.Dispose() }
-    Move-Item -Force -LiteralPath $temp.FullName -Destination "$out/rats-enhancer-$game-notices.zip"
+    Move-Item -Force -LiteralPath $temp.FullName -Destination "$out/$game-enhancer-notices.zip"
 }
