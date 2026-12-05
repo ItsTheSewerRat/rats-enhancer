@@ -1,0 +1,15 @@
+{
+  "$schema": "https://cdn.jsdelivr.net/gh/clshortfuse/renodx/renodx-metadata-schema.json",
+  "id": "endfield-enhancer",
+  "title": "Arknights: Endfield Enhancer",
+  "status": "experimental",
+  "summary": "Optional rendering-quality, entity-visibility and HUD controls for Endfield 1.7.",
+  "deploy": {
+    "game_exe": "Endfield.exe",
+    "process_name": "Endfield",
+    "api": "vulkan",
+    "architecture": [
+      "x64"
+    ]
+  }
+}

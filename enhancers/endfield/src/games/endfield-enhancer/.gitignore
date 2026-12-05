@@ -1,0 +1,10 @@
+*.log
+*.exe
+*.obj
+*.pdb
+*.ilk
+*.lib
+*.exp
+tests/output/
+build-local.cmd
+configure-local.cmd

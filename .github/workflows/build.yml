@@ -1,0 +1,55 @@
+name: Build enhancers
+on:
+  push:
+    branches: ['**']
+  pull_request:
+    branches: ['**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and test
+        shell: pwsh
+        run: ./scripts/build.ps1 -Test
+      - name: Collect addons and licenses
+        shell: pwsh
+        run: ./scripts/package.ps1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: enhancers
+          path: build/all/Release/release/
+          if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: enhancers
+          path: release
+      - name: Publish this main revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag="build-${GITHUB_RUN_NUMBER}"
+          if gh release view "$tag" > /dev/null 2>&1; then
+            [[ "$(gh release view "$tag" --json isDraft --jq .isDraft)" == true ]] || exit 0
+          else
+            gh release create "$tag" --draft --target "$GITHUB_SHA" --title "Rat's Enhancer · build ${GITHUB_RUN_NUMBER}" --notes "Windows x64 addons built from ${GITHUB_SHA}. Download the addon for your game and place it beside its ReShade installation. Third-party licenses are in Notices.zip."
+          fi
+          gh release upload "$tag" release/* --clobber
+          gh release edit "$tag" --draft=false

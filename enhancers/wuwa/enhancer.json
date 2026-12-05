@@ -1,0 +1,16 @@
+{
+  "name": "WuWa Enhancer",
+  "artifact": "renodx-wuwa-enhancer.addon64",
+  "dependencies": [
+    "reshade/deps/imgui",
+    "reshade/deps/minhook",
+    "streamline"
+  ],
+  "notices": [
+    "third_party/reshade/LICENSE.md",
+    "third_party/reshade/deps/imgui/LICENSE.txt",
+    "third_party/reshade/deps/minhook/LICENSE.txt",
+    "third_party/streamline/license.txt",
+    "enhancers/wuwa/README.md"
+  ]
+}
