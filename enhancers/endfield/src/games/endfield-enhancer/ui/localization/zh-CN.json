@@ -1018,5 +1018,8 @@
   "Isometric Keybinds": "俯视视角快捷键",
   "Renderer": "渲染器",
   "Renders reflections and depth at full resolution on DX11 or Vulkan. Off restores vanilla resolution. If shader bytecode was created before enabling, restart with this enabled.": "在 DX11 或 Vulkan 中以全分辨率渲染反射和深度。关闭后恢复原生分辨率。如果着色器字节码在启用前已创建，请保持启用并重启游戏。",
-  "Corrects RenoDX Improved SSR at full resolution on DX11 or Vulkan. Requires RenoDX Improved SSR On. Off leaves RenoDX in control.": "修正 DX11 或 Vulkan 下全分辨率的 RenoDX 增强 SSR。需要开启 RenoDX 的增强 SSR。关闭后由 RenoDX 控制。"
+  "Corrects RenoDX Improved SSR at full resolution on DX11 or Vulkan. Requires RenoDX Improved SSR On. Off leaves RenoDX in control.": "修正 DX11 或 Vulkan 下全分辨率的 RenoDX 增强 SSR。需要开启 RenoDX 的增强 SSR。关闭后由 RenoDX 控制。",
+  "Account risk": "账号风险",
+  "Legacy ACE detection reports": "旧版 ACE 检测报告",
+  "Players reported that Endfield's anti-cheat (ACE) detected this legacy build and that accounts received warnings or bans for using it.": "有玩家报告称，《明日方舟：终末地》的反作弊系统（ACE）检测到了此旧版构建，使用它的账号曾收到警告或被封禁。"
 }

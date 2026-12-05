@@ -1,10 +1,10 @@
 {
   "name": "Endfield Enhancer (legacy)",
-  "artifact": "renodx-endfield-enhancer.addon64",
+  "version": "1.6.0",
+  "description": "Archived full Endfield Enhancer. Players reported ACE detections, account warnings and bans.",
   "dependencies": [
     "reshade/deps/imgui",
     "minhook",
-    "frozen",
     "gtl",
     "reshade/deps/glad",
     "streamline"
