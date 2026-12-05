@@ -45,7 +45,7 @@
 #include "hud/party_mapping.hpp"
 #include "hud/auto_visibility.hpp"
 #include "hud/hover_geometry.hpp"
-#include "version.hpp"
+#include <rats/overlay.hpp>
 #include "menu/localization.hpp"
 #include "core/checked_memory.hpp"
 #include "hud/canvas_bindings.hpp"
@@ -347,12 +347,8 @@ void OnPresent(reshade::api::command_queue*, reshade::api::swapchain* swapchain,
 }  // namespace
 }  // namespace wuwa::inspector
 
-extern "C" __declspec(dllexport) constexpr const char* NAME = "WuWa Enhancer";
-extern "C" __declspec(dllexport) constexpr const char* DESCRIPTION = "HUD visibility and automatic reveal controls for Wuthering Waves.";
-
-BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
-  if (reason == DLL_PROCESS_ATTACH) {
-    if (!reshade::register_addon(module)) return FALSE;
+namespace rats::game {
+void attach(HMODULE) {
     wuwa::inspector::InitializeBackgroundCursor();
     wuwa::hzb_compat::Use(true);
     wuwa::inline_hook::Reserve(reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)));
@@ -361,12 +357,14 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
     reshade::register_event<reshade::addon_event::init_device>(wuwa::inspector::StartCameraMotion);
     reshade::register_event<reshade::addon_event::init_device>(wuwa::inspector::shutdown_compat::Init);
     reshade::register_event<reshade::addon_event::destroy_device>(wuwa::inspector::shutdown_compat::Destroy);
-    reshade::register_overlay("WuWa Enhancer", wuwa::inspector::Draw);
+    reshade::register_overlay(rats::addon::name, wuwa::inspector::Draw);
     reshade::register_event<reshade::addon_event::reshade_overlay>(wuwa::inspector::PollUiHotkeys);
     reshade::register_event<reshade::addon_event::reshade_open_overlay>(wuwa::inspector::OnHoverOverlay);
     reshade::register_event<reshade::addon_event::present>(wuwa::inspector::OnPresent);
     wuwa::fps::Use(true);
-  } else if (reason == DLL_PROCESS_DETACH) {
+}
+
+void detach(HMODULE) {
     wuwa::fps::Use(false);
     wuwa::hzb_compat::Use(false);
     wuwa::pipeline_cache::Shutdown();
@@ -378,9 +376,9 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
     reshade::unregister_event<reshade::addon_event::destroy_device>(wuwa::inspector::shutdown_compat::Destroy);
     reshade::unregister_event<reshade::addon_event::reshade_open_overlay>(wuwa::inspector::OnHoverOverlay);
     reshade::unregister_event<reshade::addon_event::present>(wuwa::inspector::OnPresent);
-    reshade::unregister_overlay("WuWa Enhancer", wuwa::inspector::Draw);
+    reshade::unregister_overlay(rats::addon::name, wuwa::inspector::Draw);
     reshade::unregister_event<reshade::addon_event::reshade_overlay>(wuwa::inspector::PollUiHotkeys);
-    reshade::unregister_addon(module);
-  }
-  return TRUE;
 }
+} // namespace rats::game
+
+#include <rats/entry.hpp>
