@@ -33,7 +33,7 @@ After configuring the root preset, run `cmake --build --preset clang-x64-release
    ```
 3. Select the rendering API used by the client: **DirectX 10/11/12**.
 4. Finish the installation. ReShade places its proxy DLL beside the selected game executable.
-5. If upgrading, remove the old `ArknightsEnhancer.addon64` from the game directory. Copy `arknights-enhancer.addon64` beside the game executable and the ReShade proxy DLL. Existing shortcut bindings are read from `[ArknightsEnhancer.Shortcuts]` in `ReShade.ini`.
+5. If upgrading, remove the previous enhancer file from the game directory. Copy `arknights-enhancer.addon64` beside the game executable and the ReShade proxy DLL. Existing shortcut bindings are read from `[ArknightsEnhancer.Shortcuts]` in `ReShade.ini`.
 
 The default installation should contain the files:
 ```text

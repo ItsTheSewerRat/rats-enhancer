@@ -8,7 +8,7 @@ Game-specific quality-of-life features and graphical improvements.
 | Arknights: Endfield | `endfield-enhancer.addon64` | [Endfield](enhancers/endfield/) |
 | Wuthering Waves | `wuwa-enhancer.addon64` | [WuWa](enhancers/wuwa/) |
 
-Download your game’s addon from [GitHub Releases](https://github.com/ItsTheSewerRat/rats-enhancer/releases). Install ReShade with full add-on support and place the addon beside the game’s ReShade DLL. When upgrading from `ArknightsEnhancer.addon64` or `renodx-*-enhancer.addon64`, remove the previous enhancer file so ReShade loads only one copy. Keep your ReShade configuration.
+Download your game’s addon from [GitHub Releases](https://github.com/ItsTheSewerRat/rats-enhancer/releases). Install ReShade with full add-on support and place the addon beside the game’s ReShade DLL. To update, replace the old addon file (for example, `enhancer.addon64`) with the new download. Your ReShade settings carry over.
 
 > [!WARNING]
 > **Using these addons can put your account at risk.** ReShade loads the addon into the game process. Depending on the feature, it can read or change live game state or intercept game functions. Anti-cheat software may detect this, and using the addon can result in a warning or ban.
