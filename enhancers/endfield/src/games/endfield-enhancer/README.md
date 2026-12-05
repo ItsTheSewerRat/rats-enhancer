@@ -1,8 +1,7 @@
 # Endfield Enhancer
 
-Standalone ReShade addon for Endfield 1.7. This is the maintained successor to
-Enhancer Mini; the previous full implementation is archived separately as
-the `endfield-legacy` branch. All feature switches default to off.
+Customize the HUD, adjust graphics settings and choose which shared facilities
+appear in Arknights: Endfield. All features are off by default.
 
 Version 1.7.1 uses colored navigation,
 compact controls, circular resets, inline bindings and a unified HUD rule editor.
@@ -43,10 +42,6 @@ to unbound. Temporary hotkey overrides are not saved across restarts.
 | Shared facilities | Hides selected shared travel poles, battle facilities, signs and stash; includes combat filtering for hidden battle facilities. |
 | LOD override | Reasserts maximumLODLevel=0 and EnableForceLOD0 on the one-second LuaManager tick; disabling restores the captured native level. |
 | Uncensor | Suppresses camera-driven character fading and clears character dither; character assets are unchanged. |
-
-The regular RenoDX Endfield renderer can run alongside this addon. DevKit and a
-Vulkan loader bridge are not required. The retired enhancer's FPS, camera, audio,
-tracking, HDR and frame-generation systems are not included.
 
 ## Shared allocator compatibility
 
