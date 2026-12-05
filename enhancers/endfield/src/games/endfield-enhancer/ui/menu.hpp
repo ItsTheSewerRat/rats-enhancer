@@ -6,29 +6,20 @@
 #include <string>
 
 #include "../../../utils/settings.hpp"
+#include <rats/overlay.hpp>
+#include <rats/addon.hpp>
 #include "localization/localization.hpp"
 #include "../input/shortcuts.hpp"
 
 namespace endfield::menu {
 
-// Navigation and compact controls follow the reworked WuWa Enhancer menu.
-inline ImVec4 TintColor(ImGuiCol style, uint32_t tint) {
-  const ImVec4 accent(((tint >> 16) & 255) / 255.f, ((tint >> 8) & 255) / 255.f, (tint & 255) / 255.f, 1.f);
-  auto color = ImGui::GetStyleColorVec4(style);
-  float hue, saturation, value, accent_hue, accent_saturation, accent_value;
-  ImGui::ColorConvertRGBtoHSV(accent.x, accent.y, accent.z, accent_hue, accent_saturation, accent_value);
-  ImGui::ColorConvertRGBtoHSV(color.x, color.y, color.z, hue, saturation, value);
-  ImGui::ColorConvertHSVtoRGB(accent_hue, saturation, value, color.x, color.y, color.z);
-  return color;
-}
-
 inline void DrawLink(const char* label, const char* url, uint32_t color, int remaining) {
   ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 5.f);
   ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.f);
-  ImGui::PushStyleColor(ImGuiCol_Border, TintColor(ImGuiCol_SliderGrab, color));
-  ImGui::PushStyleColor(ImGuiCol_Button, TintColor(ImGuiCol_Button, color));
-  ImGui::PushStyleColor(ImGuiCol_ButtonHovered, TintColor(ImGuiCol_ButtonHovered, color));
-  ImGui::PushStyleColor(ImGuiCol_ButtonActive, TintColor(ImGuiCol_ButtonActive, color));
+  ImGui::PushStyleColor(ImGuiCol_Border, rats::ui::TintColor(ImGuiCol_SliderGrab, color));
+  ImGui::PushStyleColor(ImGuiCol_Button, rats::ui::TintColor(ImGuiCol_Button, color));
+  ImGui::PushStyleColor(ImGuiCol_ButtonHovered, rats::ui::TintColor(ImGuiCol_ButtonHovered, color));
+  ImGui::PushStyleColor(ImGuiCol_ButtonActive, rats::ui::TintColor(ImGuiCol_ButtonActive, color));
   const float width = std::max(1.f, (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x * (remaining - 1)) / remaining);
   if (ImGui::Button(localization::Label(label).c_str(), ImVec2(width, ImGui::GetFrameHeight() + 12.f)))
     ShellExecuteA(nullptr, "open", url, nullptr, nullptr, SW_SHOWNORMAL);
@@ -146,8 +137,12 @@ inline void Draw(const renodx::utils::settings::Settings& settings) {
                       + localization::Translate(setting->section) + " " + localization::Message(setting->tooltip));
   };
   static int page = 0;
-  constexpr const char* pages[] = {"System & About", "UI", "Graphics", "Entities", "Patches"};
-  constexpr uint32_t page_colors[] = {0xA6B1C2, 0x4EA8DE, 0x77B99A, 0xD8B46A, 0xAE91D5};
+  const rats::ui::Page pages[] = {
+      {localization::Translate("System & About"), 0xA6B1C2},
+      {localization::Translate("UI"), 0x4EA8DE},
+      {localization::Translate("Graphics"), 0x77B99A},
+      {localization::Translate("Entities"), 0xD8B46A},
+      {localization::Translate("Patches"), 0xAE91D5}};
   constexpr struct {
     const char* name;
     int page;
@@ -164,47 +159,8 @@ inline void Draw(const renodx::utils::settings::Settings& settings) {
       {"Uncensor", 4},
         {"Camera", 4}};
 
-  ImGui::PushID("EndfieldEnhancerMenu");
-  ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 2.f);
-  ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6.f, 2.f));
-  ImGui::SetNextItemWidth(-1.f);
-  ImGui::InputTextWithHint("##search", localization::Translate("Search all settings..."), search, IM_ARRAYSIZE(search));
-  ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.f);
-  ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8.f, 3.f));
-  ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(.5f, .5f));
-  std::array<float, std::size(pages)> widths;
-  const float spacing = ImGui::GetStyle().ItemInnerSpacing.x;
-  const float available_width = std::max(1.f, ImGui::GetContentRegionAvail().x);
-  float minimum_width = spacing * (std::size(pages) - 1);
-  for (size_t i = 0; i < std::size(pages); ++i) {
-    widths[i] = ImGui::CalcTextSize(localization::Translate(pages[i])).x + ImGui::GetStyle().FramePadding.x * 2.f;
-    minimum_width += widths[i];
-  }
-  if (search[0] != 0) {
-    if (ImGui::SmallButton(localization::Label("Clear search").c_str())) search[0] = 0;
-  } else {
-    const bool overflow = minimum_width > available_width;
-    const float extra_width = std::max(0.f, available_width - minimum_width) / std::size(pages);
-    const float height = ImGui::GetFrameHeight() + (overflow ? ImGui::GetStyle().ScrollbarSize : 0.f);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.f, 0.f));
-    ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 0.f);
-    ImGui::SetNextWindowContentSize(ImVec2(std::max(minimum_width, available_width), ImGui::GetFrameHeight()));
-    if (ImGui::BeginChild("Pages", ImVec2(available_width, height), ImGuiChildFlags_None,
-            ImGuiWindowFlags_NoBackground | (overflow ? ImGuiWindowFlags_HorizontalScrollbar | ImGuiWindowFlags_AlwaysHorizontalScrollbar : ImGuiWindowFlags_NoScrollbar))) {
-      if (!overflow) ImGui::SetScrollX(0.f);
-      for (int i = 0; i < static_cast<int>(std::size(pages)); ++i) {
-        if (i != 0) ImGui::SameLine(0.f, spacing);
-        ImGui::PushStyleColor(ImGuiCol_Button, TintColor(page == i ? ImGuiCol_TabSelected : ImGuiCol_Tab, page_colors[i]));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, TintColor(ImGuiCol_TabHovered, page_colors[i]));
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive, TintColor(ImGuiCol_TabSelected, page_colors[i]));
-        if (ImGui::Button(localization::Label(pages[i]).c_str(), ImVec2(widths[i] + extra_width, ImGui::GetFrameHeight()))) page = i;
-        ImGui::PopStyleColor(3);
-      }
-    }
-    ImGui::EndChild();
-    ImGui::PopStyleVar(2);
-  }
-  ImGui::PopStyleVar(3);
+  rats::ui::Frame frame;
+  rats::ui::Navigation(page, search, pages, localization::Translate("Search all settings..."), localization::Translate("Clear search"));
   ImGui::Spacing();
   const auto in_section = [](const renodx::utils::settings::Setting* setting, const char* section) {
     return setting->section == section;
@@ -227,7 +183,7 @@ inline void Draw(const renodx::utils::settings::Settings& settings) {
     for (const auto color : {ImGuiCol_FrameBg, ImGuiCol_FrameBgHovered, ImGuiCol_FrameBgActive,
              ImGuiCol_CheckMark, ImGuiCol_SliderGrab, ImGuiCol_SliderGrabActive,
              ImGuiCol_Header, ImGuiCol_HeaderHovered, ImGuiCol_HeaderActive})
-      ImGui::PushStyleColor(color, TintColor(color, page_colors[section.page]));
+      ImGui::PushStyleColor(color, rats::ui::TintColor(color, pages[section.page].tint));
     ImGui::SeparatorText(localization::Translate(section.name));
     for (auto* setting : settings) {
       if (!in_section(setting, section.name) || (setting->is_visible && !setting->is_visible())) continue;
@@ -242,8 +198,6 @@ inline void Draw(const renodx::utils::settings::Settings& settings) {
     renodx::utils::settings::SaveSettings();
     renodx::utils::settings::SaveGlobalSettings();
   }
-  ImGui::PopStyleVar(2);
-  ImGui::PopID();
 }
 
 }  // namespace endfield::menu
