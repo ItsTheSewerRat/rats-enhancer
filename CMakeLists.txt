@@ -13,6 +13,15 @@ if(NOT manifests)
   message(FATAL_ERROR "No enhancer manifests found")
 endif()
 include(cmake/Dependencies.cmake)
+if("external/minhook" IN_LIST roots)
+  set(RATS_MINHOOK_DIR "${RATS_ROOT}/external/minhook")
+  add_library(rats_minhook STATIC EXCLUDE_FROM_ALL
+    "${RATS_MINHOOK_DIR}/src/buffer.c"
+    "${RATS_MINHOOK_DIR}/src/hook.c"
+    "${RATS_MINHOOK_DIR}/src/trampoline.c"
+    "${RATS_MINHOOK_DIR}/src/hde/hde64.c")
+  target_include_directories(rats_minhook SYSTEM PUBLIC "${RATS_MINHOOK_DIR}/include")
+endif()
 foreach(manifest IN LISTS manifests)
   get_filename_component(directory "${manifest}" DIRECTORY)
   add_subdirectory("${directory}")

@@ -14,15 +14,10 @@ set(locale "${CMAKE_CURRENT_SOURCE_DIR}/menu/localization")
 add_custom_command(OUTPUT "${generated}/zh_cn_table.hpp"
   COMMAND "${Python3_EXECUTABLE}" "${locale}/generate.py" "${generated}/zh_cn_table.hpp"
   DEPENDS "${locale}/generate.py" "${locale}/zh_CN.json" VERBATIM)
-set(minhook "${RATS_RESHADE_DIR}/deps/minhook")
-add_library(wuwa_minhook STATIC "${minhook}/src/buffer.c" "${minhook}/src/hook.c"
-  "${minhook}/src/trampoline.c" "${minhook}/src/hde/hde64.c")
-target_include_directories(wuwa_minhook SYSTEM PUBLIC "${minhook}/include")
-target_compile_options(wuwa_minhook PRIVATE /FIintrin.h)
 rats_add_enhancer(wuwa addon.cpp "${generated}/camera_bridge.hpp" "${generated}/zh_cn_table.hpp")
 target_compile_features(wuwa PRIVATE cxx_std_20)
 target_compile_definitions(wuwa PRIVATE NOMINMAX WIN32)
 target_compile_options(wuwa PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/bigobj> $<$<COMPILE_LANGUAGE:CXX>:/utf-8>)
 target_include_directories(wuwa PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${RATS_RESHADE_DIR}"
-  "${RATS_ROOT}/external/streamline/include" "${minhook}/src/hde")
-target_link_libraries(wuwa PRIVATE wuwa_minhook)
+  "${RATS_ROOT}/external/streamline/include" "${RATS_MINHOOK_DIR}/src/hde")
+target_link_libraries(wuwa PRIVATE rats_minhook)
