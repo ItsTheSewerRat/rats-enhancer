@@ -1,11 +1,21 @@
 #pragma once
+
 #include <cctype>
-#include "../input/shortcuts.hpp"
+
+#include "../audio/field_player.hpp"
+#include "../core/native_hooks.hpp"
+#include "../core/performance_capture.hpp"
+#include "../tracker/tracker.hpp"
 #include "../world/lod.hpp"
+#include "../world/npc_distance.hpp"
 #include "../world/shared_facilities.hpp"
-#include "ui_auto_hide.hpp"
-#include "ui_visibility_elements.hpp"
-#include "ui_visibility_script.hpp"
+#include "./camera_tags.hpp"
+#include "./tool_reticle.hpp"
+#include "./ui_visibility_elements.hpp"
+#include "./ui_visibility_script.hpp"
+#include "./utility_wheel.hpp"
+#include "./world_freeze.hpp"
+
 namespace endfield::ui_visibility {
 inline std::atomic_bool allocation_failed = false;
 inline float hide_all = 0.f, hide_uid = 0.f, hide_bar = 0.f, hide_ping = 0.f;
@@ -20,9 +30,6 @@ struct AutoHideElement {
   uint32_t bit;
   bool combat;
   ui_auto_hide::Settings settings;
-  int hotkey_override = -1;
-  std::atomic_int observed = -1;
-  renodx::utils::settings::Setting* shortcut = nullptr;
 };
 inline std::array<AutoHideElement, 9> auto_hide_elements = {{
     {"Quest Log", "UiAutoHideQuest", 16, true},
@@ -37,7 +44,6 @@ inline std::array<AutoHideElement, 9> auto_hide_elements = {{
 }};
 inline bool dialogue_top_gradient = false, dialogue_bottom_gradient = false;
 inline bool dialogue_gradients_loaded = false;
-inline std::atomic_bool rules_dirty = true;
 inline std::mutex auto_hide_mutex;
 inline std::string auto_hide_spec = "{}";
 // Existing keys remain authoritative for the original group Hide shortcuts.
@@ -66,128 +72,53 @@ inline void ClearLegacyElementHide(const HudElement& item) {
     renodx::utils::settings::SaveSettings();
   }
 }
-inline ui_auto_hide::Settings ApplyHotkey(const ui_auto_hide::Settings& configured, int override_mode) {
-  auto rule = configured;
-  if (override_mode >= 0) {
-    rule.hidden = override_mode == 1;
-    rule.auto_hide = rule.hide_combat = rule.hide_aic = rule.hide_dijiang = rule.hide_outside = false;
-  }
-  return rule;
-}
-inline ui_auto_hide::Settings EffectiveRule(const AutoHideElement& group) {
-  return ApplyHotkey(group.settings, group.hotkey_override);
-}
 inline ui_auto_hide::Settings EffectiveRule(const HudElement& item, const AutoHideElement& group) {
   auto rule = item.settings.override_group ? item.settings : group.settings;
   if (!item.settings.override_group) {
     if (auto* legacy = LegacyElementHide(item)) rule.hidden |= *legacy >= .5f;
   }
-  return ApplyHotkey(rule, item.hotkey_override >= 0 ? item.hotkey_override : group.hotkey_override);
-}
-
-inline void ResumeRules(HudElement* item, AutoHideElement* group) {
-  group->hotkey_override = -1;
-  group->observed.store(-1);
-  if (item) {
-    item->hotkey_override = -1;
-    item->observed.store(-1);
-  } else {
-    for (auto& child : hud_elements) if (child.group == group->bit) {
-      child.hotkey_override = -1;
-      child.observed.store(-1);
-    }
-  }
-  rules_dirty.store(true);
-}
-
-inline void LoadElementRule(HudElement* item, const AutoHideElement& group) {
-  ui_auto_hide::Load(&item->settings, "endfield-enhancer-mini", (std::string("UiAutoHideElement") + item->id).c_str());
-  if (item->legacy_migrated) return;
-  item->legacy_migrated = true;
-  if (auto* legacy = LegacyElementHide(*item); legacy && *legacy >= .5f) {
-    // Fold the old independent Hide switch into the same editable rule.
-    if (!item->settings.override_group) {
-      item->settings = group.settings;
-      item->settings.override_group = true;
-      item->settings.hidden = true;
-      item->settings.auto_hide = false;
-      ui_auto_hide::Save(item->settings, "endfield-enhancer-mini", (std::string("UiAutoHideElement") + item->id).c_str());
-    }
-    ClearLegacyElementHide(*item);
-  }
-}
-
-inline void SaveRule(HudElement* item, AutoHideElement* group) {
-  ResumeRules(item, group);
-  ui_auto_hide::Save(item ? item->settings : group->settings, "endfield-enhancer-mini",
-      item ? (std::string("UiAutoHideElement") + item->id).c_str() : group->prefix);
-  if (!item) {
-    if (auto* legacy = LegacyGroupHide(group->bit)) {
-      const std::unique_lock lock(renodx::utils::mutex::global_mutex);
-      for (auto* setting : *renodx::utils::settings::settings)
-        if (setting->binding == legacy) setting->Set(group->settings.hidden ? 1.f : 0.f)->Write();
-      renodx::utils::settings::SaveSettings();
-    }
-  }
-}
-
-inline void InitializeShortcuts() {
-  static bool initialized = false;
-  if (initialized) return;
-  initialized = true;
-  for (auto& group : auto_hide_elements) {
-    group.shortcut = shortcuts::FindBinding(LegacyGroupHide(group.bit));
-    if (!group.shortcut) {
-      group.shortcut = shortcuts::Create(std::string("Shortcut") + group.prefix + "Hidden", 0,
-          std::string("Toggle ") + group.label, "HUD Shortcuts");
-      renodx::utils::settings::settings->push_back(group.shortcut);
-    }
-    shortcuts::actions[group.shortcut] = [&group] {
-      if (unavailable.load()) return;
-      const bool hidden = group.hotkey_override >= 0 ? group.hotkey_override == 1
-          : group.observed.load() >= 0 ? group.observed.load() == 1 : group.settings.hidden || group.settings.auto_hide;
-      for (auto& child : hud_elements) if (child.group == group.bit) child.hotkey_override = -1;
-      group.hotkey_override = hidden ? 0 : 1;
-      rules_dirty.store(true);
-    };
-    for (auto& item : hud_elements) {
-      if (item.group != group.bit) continue;
-      item.shortcut = shortcuts::FindBinding(LegacyElementHide(item));
-      if (!item.shortcut) {
-        item.shortcut = shortcuts::Create(std::string("ShortcutUiAutoHideElement") + item.id + "Hidden", 0,
-            std::string("Toggle ") + item.label, "HUD Shortcuts");
-        renodx::utils::settings::settings->push_back(item.shortcut);
-      }
-      shortcuts::actions[item.shortcut] = [&item, &group] {
-        if (unavailable.load()) return;
-        const auto rule = EffectiveRule(item, group);
-        const bool hidden = item.hotkey_override >= 0 || group.hotkey_override >= 0 ? rule.hidden
-            : item.observed.load() >= 0 ? item.observed.load() == 1 : rule.hidden || rule.auto_hide;
-        item.hotkey_override = hidden ? 0 : 1;
-        rules_dirty.store(true);
-      };
-    }
-  }
+  return rule;
 }
 inline void DrawAutoHide() {
-  rules_dirty.store(true);
   static int selected_group = 0, selected_element = -1;
   static char filter[128] = {};
-  ImGui::SetNextItemWidth(std::max(1.f, ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize(localization::Translate("HUD group")).x - ImGui::GetStyle().ItemInnerSpacing.x));
-  if (ImGui::BeginCombo(localization::Label("HUD group").c_str(), localization::Translate(auto_hide_elements[selected_group].label))) {
+  ImGui::TextWrapped("%s", localization::Translate("Choose a group, then edit its defaults or override an individual element. Hide takes priority over reveal rules."));
+  ImGui::SetNextItemWidth(-1.f);
+  if (ImGui::BeginCombo(localization::Label("HUD group").c_str(), selected_group == 9    ? localization::Translate("Activity Record")
+                                                                  : selected_group == 10 ? localization::Translate("Field Player MK-I")
+                                                                                         : localization::Translate(auto_hide_elements[selected_group].label))) {
     for (int i = 0; i < static_cast<int>(auto_hide_elements.size()); ++i) {
       if (ImGui::Selectable(localization::Label(auto_hide_elements[i].label).c_str(), i == selected_group)) {
         selected_group = i;
         selected_element = -1;
       }
     }
+    if (ImGui::Selectable(localization::Label("Activity Record").c_str(), selected_group == 9)) selected_group = 9;
+    if (ImGui::Selectable(localization::Label("Field Player MK-I").c_str(), selected_group == 10)) selected_group = 10;
     ImGui::EndCombo();
   }
+  if (selected_group == 9) {
+    ui_auto_hide::Draw(&tracker::auto_hide_settings, tracker::kConfig, true, "", false, true);
+    return;
+  }
+  if (selected_group == 10) {
+    ui_auto_hide::Draw(&field_player::auto_hide_settings, "endfield-enhancer", false, "FieldPlayer");
+    return;
+  }
   auto& group = auto_hide_elements[selected_group];
-  ui_auto_hide::Load(&group.settings, "endfield-enhancer-mini", group.prefix);
+  ui_auto_hide::Load(&group.settings, "endfield-enhancer", group.prefix);
   if (auto* legacy = LegacyGroupHide(group.bit)) group.settings.hidden = *legacy >= .5f;
   for (auto& element : hud_elements) {
-    if (element.group == group.bit) LoadElementRule(&element, group);
+    if (element.group != group.bit) continue;
+    ui_auto_hide::Load(&element.settings, "endfield-enhancer", (std::string("UiAutoHideElement") + element.id).c_str());
+    auto* legacy = LegacyElementHide(element);
+    if (!legacy || *legacy < .5f || element.settings.override_group) continue;
+    ImGui::PushID(element.id);
+    ImGui::TextWrapped("%s", localization::Format("{0} is hidden by an older saved Hide setting, independently of group defaults.",
+                                                  {localization::Translate(element.label)})
+                                 .c_str());
+    if (ImGui::SmallButton(localization::Label("Clear saved Hide setting").c_str())) ClearLegacyElementHide(element);
+    ImGui::PopID();
   }
   ImGui::SetNextItemWidth(-1.f);
   ImGui::InputTextWithHint("##HudFilter", localization::Translate("Filter elements"), filter, sizeof(filter));
@@ -201,12 +132,11 @@ inline void DrawAutoHide() {
     ImGui::TableNextColumn();
     if (ImGui::Selectable(localization::Label("Group defaults").c_str(), selected_element < 0, ImGuiSelectableFlags_SpanAllColumns)) selected_element = -1;
     ImGui::TableNextColumn();
-    const auto effective = EffectiveRule(group);
     ImGui::TextUnformatted(localization::Translate(
-        effective.hidden ? "Hidden"
-        : effective.auto_hide ? "Auto-hide"
-        : (effective.hide_combat || effective.hide_aic || effective.hide_dijiang || effective.hide_outside) ? "Context rules"
-        : effective.transparency > 0 ? "Transparency"
+        group.settings.hidden ? "Hidden"
+        : group.settings.auto_hide ? "Auto-hide"
+        : (group.settings.hide_combat || group.settings.hide_aic || group.settings.hide_dijiang || group.settings.hide_outside) ? "Context rules"
+        : group.settings.transparency > 0 ? "Transparency"
         : "Game default"));
     for (int i = 0; i < static_cast<int>(std::size(hud_elements)); ++i) {
       auto& item = hud_elements[i];
@@ -214,7 +144,7 @@ inline void DrawAutoHide() {
       std::string text = std::string(item.label) + " " + localization::Translate(item.label);
       std::transform(text.begin(), text.end(), text.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
       if (text.find(query) == std::string::npos) continue;
-      LoadElementRule(&item, group);
+      ui_auto_hide::Load(&item.settings, "endfield-enhancer", (std::string("UiAutoHideElement") + item.id).c_str());
       ImGui::PushID(item.id);
       ImGui::TableNextRow();
       ImGui::TableNextColumn();
@@ -236,87 +166,63 @@ inline void DrawAutoHide() {
     ImGui::EndTable();
   }
   auto* item = selected_element < 0 ? nullptr : &hud_elements[selected_element];
-  auto inherited = group.settings;
+  auto inherited = item ? EffectiveRule(*item, group) : group.settings;
   const std::string prefix = item ? std::string("UiAutoHideElement") + item->id : group.prefix;
   ImGui::PushID(prefix.c_str());
-  if (auto* binding = item ? item->shortcut : group.shortcut) {
-    if (ImGui::BeginTable("HudRuleShortcut", 2, ImGuiTableFlags_SizingStretchProp)) {
-      ImGui::TableSetupColumn("Rule", ImGuiTableColumnFlags_WidthStretch);
-      ImGui::TableSetupColumn("Shortcut", ImGuiTableColumnFlags_WidthFixed, 96.f);
-      ImGui::TableNextRow();
-      ImGui::TableNextColumn();
-      ImGui::SeparatorText(localization::Translate(item ? item->label : "Group defaults"));
-      ImGui::TableNextColumn();
-      shortcuts::DrawBinding(binding);
-      ImGui::EndTable();
-    }
-  } else {
-    ImGui::SeparatorText(localization::Translate(item ? item->label : "Group defaults"));
-  }
-  bool changed = false;
+  ImGui::SeparatorText(localization::Translate(item ? item->label : "Group defaults"));
   if (item && ImGui::Checkbox(localization::Label("Override group settings").c_str(), &item->settings.override_group)) {
     if (item->settings.override_group) {
-      item->settings = group.settings;
+      item->settings = inherited;
       item->settings.override_group = true;
     }
-    changed = true;
+    ui_auto_hide::Save(item->settings, "endfield-enhancer", prefix.c_str());
   }
   auto& rule = item ? (item->settings.override_group ? item->settings : inherited) : group.settings;
   ImGui::BeginDisabled(item && !item->settings.override_group);
-  ImGui::SetNextItemWidth(std::max(1.f, ImGui::GetContentRegionAvail().x * .52f));
-  changed |= ImGui::SliderInt(localization::Label("Transparency").c_str(), &rule.transparency, 0, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp);
-  ImGui::SetItemTooltip("%s", localization::Translate("Transparency when shown, including automatic reveals. 0 is the original opacity; 100 is invisible."));
-  if (ImGui::Checkbox(localization::Label("Hide").c_str(), &rule.hidden)) {
-    if (rule.hidden) rule.auto_hide = false;
-    changed = true;
+  if (ImGui::Checkbox(localization::Label("Hide this element / group").c_str(), &rule.hidden)) {
+    reshade::set_config_value(nullptr, "endfield-enhancer", (prefix + "Hidden").c_str(), rule.hidden);
+    if (!item) {
+      if (auto* legacy = LegacyGroupHide(group.bit)) {
+        const std::unique_lock lock(renodx::utils::mutex::global_mutex);
+        // SaveSettings serializes Setting's cached value, not its binding.
+        // Update both so reloads and shortcuts agree with the new editor.
+        for (auto* setting : *renodx::utils::settings::settings) {
+          if (setting->binding == legacy) setting->Set(rule.hidden ? 1.f : 0.f)->Write();
+        }
+        renodx::utils::settings::SaveSettings();
+      }
+    }
+  }
+  if (ImGui::SliderInt(localization::Label("Transparency").c_str(), &rule.transparency, 0, 100, "%d%%")) {
+    reshade::set_config_value(nullptr, "endfield-enhancer", (prefix + "Transparency").c_str(), rule.transparency);
+  }
+  if (ImGui::IsItemHovered()) {
+    ImGui::SetTooltip("%s", localization::Translate("0 keeps the original opacity; 100 is invisible. Transparent controls remain interactive."));
   }
   ImGui::BeginDisabled(rule.hidden);
-  bool automatic = rule.auto_hide && !rule.hidden;
-  if (ImGui::Checkbox(localization::Label("Auto-hide").c_str(), &automatic)) {
-    rule.auto_hide = automatic;
-    changed = true;
+  if (ImGui::Checkbox(localization::Label("Auto-hide after idle timeout").c_str(), &rule.auto_hide))
+    reshade::set_config_value(nullptr, "endfield-enhancer", (prefix + "AutoHide").c_str(), rule.auto_hide);
+  if (rule.auto_hide) {
+    if (ImGui::SliderInt(localization::Label("Auto-hide delay (seconds)").c_str(), &rule.idle_seconds, 3, 300))
+      reshade::set_config_value(nullptr, "endfield-enhancer", (prefix + "IdleSeconds").c_str(), rule.idle_seconds);
+    if (ImGui::Checkbox(localization::Label("Reappear on hover").c_str(), &rule.reveal_hover))
+      reshade::set_config_value(nullptr, "endfield-enhancer", (prefix + "RevealHover").c_str(), rule.reveal_hover);
+    if (rule.reveal_hover && group.bit != 16 && group.bit != 32 && ImGui::Checkbox(localization::Label("Reveal whole group on hover").c_str(), &rule.reveal_group_hover))
+      reshade::set_config_value(nullptr, "endfield-enhancer", (prefix + "RevealGroupHover").c_str(), rule.reveal_group_hover);
+    if (((item && item->notification) || (!item && (group.bit == 64 || group.bit == 128))) && ImGui::Checkbox(localization::Label("Reveal while a notification is pending").c_str(), &rule.reveal_notification))
+      reshade::set_config_value(nullptr, "endfield-enhancer", (prefix + "RevealNotification").c_str(), rule.reveal_notification);
   }
-  ImGui::SetItemTooltip("%s", localization::Translate("Hide again after the reveal delay."));
-  if (automatic) {
-    ImGui::SetNextItemWidth(std::max(1.f, ImGui::GetContentRegionAvail().x * .52f));
-    changed |= ImGui::SliderInt(localization::Label("Hide delay (seconds)").c_str(), &rule.idle_seconds, 3, 300);
-    changed |= ImGui::Checkbox(localization::Label("Reveal on hover").c_str(), &rule.reveal_hover);
-    if (rule.reveal_hover && group.bit != 16 && group.bit != 32)
-      changed |= ImGui::Checkbox(localization::Label("Reveal group on hover").c_str(), &rule.reveal_group_hover);
-    if ((item && item->notification) || (!item && (group.bit == 64 || group.bit == 128)))
-      changed |= ImGui::Checkbox(localization::Label("Reveal on notification").c_str(), &rule.reveal_notification);
-    if (group.bit == 16)
-      changed |= ImGui::Checkbox(localization::Label("Reveal on quest update").c_str(), &rule.reveal_progress);
-    ImGui::BeginDisabled(rule.hide_combat);
-    if (group.combat) changed |= ImGui::Checkbox(localization::Label("Reveal in combat").c_str(), &rule.reveal_combat);
-    ImGui::EndDisabled();
-    changed |= ImGui::Checkbox(localization::Label("Reveal after menus").c_str(), &rule.reveal_menus);
-  }
-  if (ImGui::TreeNode(localization::Label("Context hiding").c_str())) {
-    ImGui::BeginDisabled(rule.reveal_combat);
-    changed |= ImGui::Checkbox(localization::Label("Hide during combat").c_str(), &rule.hide_combat);
-    ImGui::EndDisabled();
-    changed |= ImGui::Checkbox(localization::Label("Hide in AIC Mode").c_str(), &rule.hide_aic);
-    changed |= ImGui::Checkbox(localization::Label("Hide on Dijiang").c_str(), &rule.hide_dijiang);
-    changed |= ImGui::Checkbox(localization::Label("Hide outside the overworld").c_str(), &rule.hide_outside);
+  if (ImGui::TreeNode(localization::Label("Context and reveal rules").c_str())) {
+    ui_auto_hide::Draw(&rule, "endfield-enhancer", false, prefix.c_str(), group.bit == 16, group.combat, true);
     ImGui::TreePop();
   }
   ImGui::EndDisabled();
   ImGui::EndDisabled();
-  if (changed) SaveRule(item, &group);
-  const int override_mode = item && item->hotkey_override >= 0 ? item->hotkey_override : group.hotkey_override;
-  if (override_mode >= 0) {
-    ImGui::TextDisabled("%s", localization::Translate(override_mode == 1 ? "Hotkey override: Hidden" : "Hotkey override: Shown"));
-    ImGui::SameLine();
-    if (ImGui::SmallButton(localization::Label("Resume configured rules").c_str())) ResumeRules(item, &group);
-  } else if (item && !item->settings.override_group) {
-    ImGui::TextDisabled("%s", localization::Translate("Using group settings, including transparency."));
-  }
   if (!item && group.bit == 2048) {
     if (ImGui::Checkbox(localization::Label("Hide Top Gradient").c_str(), &dialogue_top_gradient))
-      reshade::set_config_value(nullptr, "endfield-enhancer-mini", "UiAutoHideDialogueTopGradient", dialogue_top_gradient);
+      reshade::set_config_value(nullptr, "endfield-enhancer", "UiAutoHideDialogueTopGradient", dialogue_top_gradient);
     if (ImGui::Checkbox(localization::Label("Hide Bottom Gradient").c_str(), &dialogue_bottom_gradient))
-      reshade::set_config_value(nullptr, "endfield-enhancer-mini", "UiAutoHideDialogueBottomGradient", dialogue_bottom_gradient);
+      reshade::set_config_value(nullptr, "endfield-enhancer", "UiAutoHideDialogueBottomGradient", dialogue_bottom_gradient);
   }
   ImGui::PopID();
 }
@@ -362,6 +268,9 @@ inline uint32_t last_mask = 0;
 inline uint32_t last_attempt = 0;
 inline ULONGLONG next_update = 0;
 inline ULONGLONG next_facility_update = 0;
+inline ULONGLONG next_tracker_update = 0;
+inline ULONGLONG next_wheel_update = 0;
+inline bool tracker_scan_pending = false;
 inline uint32_t last_facility_mask = 0;
 
 struct Root {
@@ -398,10 +307,10 @@ inline void* Call(Il2CppMethod method, void* object = nullptr, void** args = nul
   return result;
 }
 
-inline bool Execute(void* manager, const char* source, std::string* error = nullptr, std::string* attacks = nullptr, std::string* visibility = nullptr) {
+inline bool Execute(void* manager, const char* source, std::string* error = nullptr, std::string* attacks = nullptr) {
   if (error) error->clear();
   if (attacks) attacks->clear();
-  if (visibility) visibility->clear();
+  performance_capture::Measure encoding(performance_capture::Job::BridgeEncode);
   Root code(string_new(source));
   Root key(Call(get_key));
   if (!code.object || !key.object) return Fail("Endfield enhancer: UI visibility could not prepare its Lua input.");
@@ -419,14 +328,18 @@ inline bool Execute(void* manager, const char* source, std::string* error = null
     if (chars[i] != static_cast<unsigned char>(source[i]))
       return Fail("Endfield enhancer: UI visibility Lua loader round-trip mismatch.");
   }
-  Root result(Call(do_string, manager, args));
+  encoding.Finish();
+  Root result([&] {
+    const performance_capture::Measure timing(performance_capture::Job::BridgeRun);
+    return Call(do_string, manager, args);
+  }());
+  const performance_capture::Measure copying(performance_capture::Job::BridgeResult);
   if (unavailable.load()) return false;
 
-  if (!result.object || (array_length(result.object) != 1 && !(error && array_length(result.object) == 2)
-      && !(error && attacks && array_length(result.object) == 3) && !(error && attacks && visibility && array_length(result.object) == 4)))
+  if (!result.object || (array_length(result.object) != 1 && !(error && array_length(result.object) == 2) && !(error && attacks && array_length(result.object) == 3)))
     return Fail("Endfield enhancer: UI visibility Lua returned no acknowledgement; refusing silent retries.");
   for (size_t i = 1; i < array_length(result.object); ++i) {
-    auto* output = i == 1 ? error : i == 2 ? attacks : visibility;
+    auto* output = i == 1 ? error : attacks;
     void* message = *reinterpret_cast<void**>(static_cast<uint8_t*>(result.object) + 0x20 + i * sizeof(void*));
     if (message) {
       // Facility scripts return an optional error and exact hidden combat IDs.
@@ -441,25 +354,336 @@ inline bool Execute(void* manager, const char* source, std::string* error = null
 }
 
 inline std::string VisibilityUpdateScript(uint32_t mask, const std::string& rules) {
-  return "local s=rawget(_G,'__RenoDXMiniUIVisibility'); if not s then return false end; s.capture="
-         + std::to_string(0) + "; local called,ok,err=pcall(s.set,"
-         + std::to_string(mask) + "," + rules + "); if not called then return false,tostring(ok),'' end; return ok,err or '',s.report(),s.visibility and s.visibility() or ''";
+  return "local s=rawget(_G,'__RenoDXUIVisibility'); if not s then return false end; s.capture="
+         + std::to_string(performance_capture::active.load()) + "; local called,ok,err=pcall(s.set,"
+         + std::to_string(mask) + "," + rules + "); if not called then return false,tostring(ok),'' end; return ok,err or '',s.report()";
 }
 
 inline void HookedTick(void* manager, float delta, MethodInfo* method) {
-  tick(manager, delta, method);
+  {
+    const performance_capture::Measure timing(performance_capture::Job::NativeTick);
+    tick(manager, delta, method);
+  }
   lod::OnPresent();
+  const performance_capture::Measure bridge_timing(performance_capture::Job::Bridge);
   if (stopping.load() || unavailable.load()) return;
-  if (!requested.load() && !shared_facilities::requested.load() && !last_mask && !last_facility_mask && !lod::requested.load() && !lod::detail::force_lod_dirty) {
-    idle_ready.store(true, std::memory_order_release);
+  static bool tracker_live = false, wheel_live = false, player_live = false, reticle_live = false;
+  static ULONGLONG reticle_update = 0;
+  if ((tool_reticle::Wanted() || reticle_live) && GetTickCount64() >= reticle_update) {
+    reticle_update = GetTickCount64() + 100;
+    void* exception = nullptr;
+    if (runtime_invoke(get_env, manager, nullptr, &exception) && !exception) {
+      const bool wanted = tool_reticle::Wanted() && compatibility::Allowed(compatibility::Feature::LuaBridge);
+      if (Execute(manager, wanted ? tool_reticle::kScript : tool_reticle::kStop)) reticle_live = wanted;
+    }
+  }
+  if (camera_tags::state.load(std::memory_order_acquire) == 1) {
+    void* exception = nullptr;
+    if (!runtime_invoke(get_env, manager, nullptr, &exception) || exception) return;
+    int expected = 1;
+    if (camera_tags::state.compare_exchange_strong(expected, 2, std::memory_order_acq_rel)) {
+      std::string error, encoded;
+      const std::string source = std::string(camera_tags::relative ? "local relative=true\n" : "local relative=false\n") + camera_tags::kScript;
+      bool success = Execute(manager, source.c_str(), &error, &encoded);
+      camera_tags::name.clear();
+      success &= !encoded.empty() && encoded.size() <= 254 && encoded.size() % 2 == 0;
+      if (success) {
+        for (size_t i = 0; i < encoded.size(); i += 2) {
+          const auto hi = std::string_view("0123456789abcdef").find(encoded[i]);
+          const auto lo = std::string_view("0123456789abcdef").find(encoded[i + 1]);
+          if (hi == std::string_view::npos || lo == std::string_view::npos) {
+            success = false;
+            break;
+          }
+          camera_tags::name.push_back(static_cast<char>(hi * 16 + lo));
+        }
+      }
+      camera_tags::state.store(success ? 3 : 4, std::memory_order_release);
+    }
+  }
+
+  static ULONGLONG next_freeze_update = 0;
+  static bool last_freeze_requested = false;
+  world_freeze::EnforceFreecam(!camera::unavailable && !unavailable.load()
+                               && compatibility::Allowed(compatibility::Feature::Camera) && compatibility::Allowed(compatibility::Feature::LuaBridge));
+  if (world_freeze::requested.load() || world_freeze::live.load()) {
+    const bool wanted = world_freeze::requested.load();
+    if (wanted != last_freeze_requested || GetTickCount64() >= next_freeze_update) {
+      void* freeze_exception = nullptr;
+      if (!runtime_invoke(get_env, manager, nullptr, &freeze_exception) || freeze_exception) return;
+      last_freeze_requested = wanted;
+      next_freeze_update = GetTickCount64() + 250;
+      std::string error;
+      // A failed acquisition can still own a source and require cleanup.
+      world_freeze::live.store(true);
+      const bool success = Execute(manager, wanted ? world_freeze::kStartScript : world_freeze::kStopScript, &error);
+      if (success) {
+        world_freeze::live.store(wanted);
+        if (wanted)
+          world_freeze::status.store(2);
+        else if (world_freeze::status.load() != 3)
+          world_freeze::status.store(0);
+      } else {
+        world_freeze::pending_freecam.store(false);
+        world_freeze::requested.store(false);
+        world_freeze::status.store(wanted ? 3 : 5);
+        static std::string last_error;
+        if (error != last_error) {
+          Log(reshade::log::level::warning, ("Endfield freeze: " + error).c_str());
+          last_error = error;
+        }
+      }
+    }
+  }
+
+  if (!lod::requested.load() && !lod::detail::force_lod_dirty && !lod::detail::force_lod0_applied
+      && !requested.load() && !shared_facilities::requested.load() && !tracker::requested.load()
+      && !utility_wheel::requested.load() && !field_player::requested.load() && !world_freeze::requested.load() && camera_tags::state.load() != 1 && !tool_reticle::Wanted() && !reticle_live) {
+    tracker::Suspend();
+    std::string error;
+    bool restored = !world_freeze::live.load();
+    if (player_live) restored &= Execute(manager, field_player::kStopScript, &error);
+    if (tracker_live) restored &= Execute(manager, tracker::kStopScript.c_str(), &error);
+    if (wheel_live) restored &= Execute(manager, utility_wheel::kStopScript, &error);
+    if (last_mask) restored &= Execute(manager, "local s=rawget(_G,'__RenoDXUIVisibility'); if s then s.stop() end return true", &error);
+    if (last_facility_mask) restored &= Execute(manager, "local s=rawget(_G,'__RenoDXSharedFacilities'); if s then s.set(0) end return true", &error);
+    if (restored && error.empty()) {
+      player_live = tracker_live = wheel_live = false;
+      last_mask = last_facility_mask = last_attempt = 0;
+      tracker_scan_pending = false;
+      field_player::editing.store(false);
+      idle_ready.store(true, std::memory_order_release);
+    }
     return;
   }
   idle_ready.store(false, std::memory_order_release);
+  const bool player_allowed = field_player::requested.load() && compatibility::Allowed(compatibility::Feature::FieldPlayer);
+  const bool tracker_allowed = tracker::requested.load() && compatibility::Allowed(compatibility::Feature::Tracker);
+  const bool wheel_allowed = utility_wheel::requested.load(std::memory_order_acquire)
+                             && compatibility::Allowed(compatibility::Feature::UtilityWheel);
+  // Stop queued work before restoring a disabled consumer on the game thread.
+  if (!tracker_allowed) {
+    tracker::Suspend();
+    tracker_scan_pending = false;
+    next_tracker_update = 0;
+  }
+  const bool bridge_allowed = compatibility::Allowed(compatibility::Feature::LuaBridge);
+  if ((player_live && !player_allowed) || (tracker_live && !tracker_allowed) || (wheel_live && !wheel_allowed)
+      || (!bridge_allowed && (last_mask || last_facility_mask))) {
+    void* exception = nullptr;
+    if (runtime_invoke(get_env, manager, nullptr, &exception) && !exception) {
+      std::string error;
+      if (player_live && !player_allowed) {
+        field_player::editing.store(false);
+        player_live = !Execute(manager, field_player::kStopScript, &error);
+        if (!error.empty()) Log(reshade::log::level::warning, ("Field Player cleanup: " + error).c_str());
+      }
+      if (tracker_live && !tracker_allowed) {
+        tracker_live = !Execute(manager, tracker::kStopScript.c_str(), &error);
+        if (!error.empty()) Log(reshade::log::level::warning, ("Activity Record cleanup: " + error).c_str());
+      }
+      if (wheel_live && !wheel_allowed) {
+        wheel_live = !Execute(manager, utility_wheel::kStopScript, &error);
+        if (!error.empty()) Log(reshade::log::level::warning, ("Utility wheel cleanup: " + error).c_str());
+      }
+      if (!bridge_allowed && last_mask) {
+        Execute(manager, "local s=rawget(_G,'__RenoDXUIVisibility'); if s then return s.set(0) end return true");
+        last_mask = last_attempt = 0;
+      }
+      if (!bridge_allowed && last_facility_mask) {
+        Execute(manager, "local s=rawget(_G,'__RenoDXSharedFacilities'); if s then local ok,err=s.set(0); return ok,err end return true", &error);
+        last_facility_mask = 0;
+      }
+    }
+  }
+  if (const int control = field_player::control.exchange(0); control && bridge_allowed && player_allowed && player_live) {
+    std::string error;
+    if (!Execute(manager, ("local playerControl=" + std::to_string(control) + "\n" + field_player::kControlScript).c_str(), &error)
+        && !error.empty()) Log(reshade::log::level::warning, ("Field Player control: " + error).c_str());
+  }
+  if (!bridge_allowed) return;
+  static uint64_t next_player_update = 0;
+  if (player_allowed && GetTickCount64() >= next_player_update) {
+    const performance_capture::Measure timing(performance_capture::Job::Player);
+    next_player_update = GetTickCount64() + 500;
+    void* exception = nullptr;
+    if (runtime_invoke(get_env, manager, nullptr, &exception) && !exception) {
+      std::string error;
+      const std::string translations = field_player::TranslationScript();
+      std::string player_output;
+      bool ready = Execute(manager, (translations + field_player::kUpdateScript).c_str(), &error, &player_output);
+      if (const auto separator = player_output.find('\n'); separator != std::string::npos) {
+        if (separator < 32768 && player_output.substr(0, separator) != field_player::saved_preferences) {
+          field_player::saved_preferences = player_output.substr(0, separator);
+          reshade::set_config_value(nullptr, "endfield-enhancer", "FieldPlayerLibrary", field_player::saved_preferences.c_str());
+        }
+        const auto diagnostic_start = player_output.find('\n', separator + 1);
+        field_player::editing.store(diagnostic_start == separator + 2 && player_output[separator + 1] == '1');
+        const std::string diagnostic = diagnostic_start == std::string::npos ? std::string{} : player_output.substr(diagnostic_start + 1);
+        static std::string last_player_diagnostic;
+        if (diagnostic != last_player_diagnostic) {
+          last_player_diagnostic = diagnostic;
+          if (!last_player_diagnostic.empty()) Log(reshade::log::level::info, ("Field Player: " + last_player_diagnostic).c_str());
+        }
+      }
+      if (!ready && error.empty() && !unavailable.load())
+        ready = Execute(manager, (translations + field_player::kInstallScript).c_str(), &error);
+      player_live |= ready || !error.empty();
+      if (!error.empty()) {
+        field_player::editing.store(false);
+        compatibility::Reject(compatibility::Feature::FieldPlayer, "Field Player unavailable; see ReShade.log", compatibility::Stage::Failed);
+        Log(reshade::log::level::warning, ("Field Player: " + error).c_str());
+      } else if (ready)
+        compatibility::Activated(compatibility::Feature::FieldPlayer, true);
+      else
+        compatibility::Set(compatibility::Feature::FieldPlayer, compatibility::Stage::Waiting, "Waiting for music library");
+    }
+  }
+  // Consume once on the game thread; never replay a press after a stalled bridge.
+  if (const auto page_request = utility_wheel::next_page_request.exchange(0, std::memory_order_acq_rel);
+      page_request && wheel_allowed && wheel_live && GetTickCount64() - page_request < 250) {
+    void* exception = nullptr;
+    if (runtime_invoke(get_env, manager, nullptr, &exception) && !exception) {
+      std::string error;
+      Execute(manager, utility_wheel::kNextPageScript, &error);
+      if (!error.empty()) Log(reshade::log::level::warning, ("Utility wheel navigation: " + error).c_str());
+    }
+  }
+  if (GetTickCount64() >= next_wheel_update) {
+    next_wheel_update = GetTickCount64() + 1000;
+    void* exception = nullptr;
+    if (wheel_allowed
+        && runtime_invoke(get_env, manager, nullptr, &exception) && !exception) {
+      const performance_capture::Measure timing(performance_capture::Job::Wheel);
+      std::string error;
+      bool ready = Execute(manager, utility_wheel::UpdateScript().c_str(), &error);
+      if (!ready && error.empty() && !unavailable.load()) {
+        ready = Execute(manager, utility_wheel::kInstallScript.c_str(), &error);
+        if (ready) ready = Execute(manager, utility_wheel::UpdateScript().c_str(), &error);
+      }
+      wheel_live |= ready || !error.empty();  // A failed install may need rollback.
+      if (!error.empty())
+        compatibility::Reject(compatibility::Feature::UtilityWheel, "Utility wheel script failed; see log", compatibility::Stage::Failed);
+      else if (ready)
+        compatibility::Activated(compatibility::Feature::UtilityWheel, true);
+      else
+        compatibility::Set(compatibility::Feature::UtilityWheel, compatibility::Stage::Waiting, "Waiting for game UI");
+      static std::string previous_wheel_error;
+      if (error != previous_wheel_error) {
+        previous_wheel_error = error;
+        if (!error.empty()) Log(reshade::log::level::warning, ("Endfield utility wheel: " + error).c_str());
+      }
+    }
+  }
+  const int tracker_mode = !tracker_allowed || !tracker::requested.load(std::memory_order_acquire) ? 0 : tracker::reset_only.load() ? 1
+                                                                                                                                    : 2;
+  static int previous_tracker_mode = 0;
+  if (tracker_mode != previous_tracker_mode) {
+    tracker_scan_pending = false;
+    next_tracker_update = 0;
+    void* exception = nullptr;
+    if (tracker_allowed && tracker_mode != 2 && runtime_invoke(get_env, manager, nullptr, &exception) && !exception) {
+      std::string error;
+      Execute(manager, tracker::kSnapshotCleanupScript, &error);
+    }
+    previous_tracker_mode = tracker_mode;
+  }
+  bool scan_due = tracker_allowed && tracker::requested.load(std::memory_order_acquire)
+                  && (tracker_scan_pending || GetTickCount64() >= next_tracker_update);
+  std::string hud_command;
+  std::optional<tracker::HudPacket> hud_packet;
+  static std::optional<tracker::HudPacket> acknowledged_hud;
+  static ULONGLONG next_hud_dispatch = 0;
+  if (tracker_allowed && (!scan_due || GetTickCount64() >= next_hud_dispatch)) {
+    const std::lock_guard lock(tracker::snapshot_mutex);
+    hud_command.swap(tracker::hud_command);
+    hud_packet.swap(tracker::hud_packet);
+  }
+  if (hud_packet) hud_command = tracker::HudUpdateScript(*hud_packet, acknowledged_hud ? &*acknowledged_hud : nullptr);
+  if (!hud_command.empty()) {
+    scan_due = false;  // Do not stack a collector slice with a HUD update.
+    next_hud_dispatch = GetTickCount64() + 500;
+    tracker_live = true;
+    void* exception = nullptr;
+    if (runtime_invoke(get_env, manager, nullptr, &exception) && !exception) {
+      std::string error;
+      std::string action;
+      {
+        const performance::Measure timing(performance::Job::Hud);
+        const performance_capture::Measure capture(performance_capture::Job::TrackerHud);
+        const performance_capture::Measure hud_kind(
+            !hud_packet || !acknowledged_hud || (*hud_packet)[0] != (*acknowledged_hud)[0] || (*hud_packet)[5] != (*acknowledged_hud)[5]
+                ? performance_capture::Job::HudSetup
+            : (*hud_packet)[2] != (*acknowledged_hud)[2] || (*hud_packet)[3] != (*acknowledged_hud)[3] || (*hud_packet)[4] != (*acknowledged_hud)[4]
+                ? performance_capture::Job::HudText
+            : (*hud_packet)[1] != (*acknowledged_hud)[1] ? performance_capture::Job::HudData
+                                                         : performance_capture::Job::HudIdle);
+        bool delivered = Execute(manager, hud_command.c_str(), &error, &action);
+        if (!delivered && error.empty() && !unavailable.load()) {
+          if (Execute(manager, tracker::kHudInstallScript.c_str(), &error)) {
+            if (hud_packet) hud_command = tracker::HudUpdateScript(*hud_packet);
+            delivered = Execute(manager, hud_command.c_str(), &error, &action);
+          }
+        }
+        if (delivered && error.empty() && hud_packet)
+          acknowledged_hud = std::move(hud_packet);
+        else
+          acknowledged_hud.reset();
+      }
+      if (error.empty() && !action.empty() && action.size() < 2048) {
+        const std::lock_guard lock(tracker::snapshot_mutex);
+        tracker::hud_action = std::move(action);
+      }
+      static std::string previous_hud_error;
+      if (error != previous_hud_error) {
+        previous_hud_error = error;
+        if (!error.empty()) Log(reshade::log::level::warning, ("Endfield tracker HUD: " + error).c_str());
+      }
+      if (!error.empty()) compatibility::Reject(compatibility::Feature::Tracker, "Activity Record HUD failed; see log", compatibility::Stage::Failed);
+    }
+  }
+  if (scan_due) {
+    tracker_live = true;
+    const performance::Measure timing(performance::Job::Snapshot);
+    const performance_capture::Measure capture(performance_capture::Job::TrackerScan);
+    if (!tracker_scan_pending) next_tracker_update = GetTickCount64() + (tracker_mode == 1 ? 30000 : 1000);
+    void* exception = nullptr;
+    std::string error, payload;
+    if (runtime_invoke(get_env, manager, nullptr, &exception) && !exception) {
+      if (tracker_mode == 1) {
+        Execute(manager, tracker::kResetCheckScript, &error, &payload);
+      } else if (!Execute(manager, tracker::kSnapshotResumeScript, &error, &payload) && error.empty()) {
+        if (Execute(manager, tracker::kSnapshotInstallScript.c_str(), &error))
+          Execute(manager, tracker::kSnapshotResumeScript, &error, &payload);
+        else if (error.empty())
+          error = "Lua bridge execution failed; see ReShade.log.";
+      }
+      if (!error.empty()) compatibility::Reject(compatibility::Feature::Tracker, "Activity Record collector failed; see log", compatibility::Stage::Failed);
+    } else {
+      error = "Waiting for LuaManager's game environment.";
+    }
+    tracker_scan_pending = error.empty() && payload == "~pending";
+    if (tracker_mode == 1) {
+      std::shared_ptr<const tracker::Snapshot> current;
+      {
+        const std::lock_guard lock(tracker::snapshot_mutex);
+        current = tracker::snapshot;
+      }
+      if (!error.empty() || payload != tracker::HexText(current->account) + ":" + std::to_string(current->daily_reset)) {
+        tracker::Publish("", "Waiting for Activity Record to resume.");
+        tracker::reset_only.store(false);
+        tracker::hud_asleep.store(false);
+        next_tracker_update = 0;
+      }
+    } else if (!tracker_scan_pending)
+      tracker::Publish(payload, std::move(error));
+  }
   const uint32_t facility_mask = compatibility::Allowed(compatibility::Feature::Facilities)
                                      ? shared_facilities::requested.load(std::memory_order_acquire)
                                      : 0;
   if (!shared_facilities::unavailable.load() && (facility_mask || last_facility_mask)
       && GetTickCount64() >= next_facility_update) {
+    const performance_capture::Measure timing(performance_capture::Job::Facilities);
     next_facility_update = GetTickCount64() + 250;
     void* exception = nullptr;
     if (runtime_invoke(get_env, manager, nullptr, &exception) && !exception) {
@@ -467,8 +691,8 @@ inline void HookedTick(void* manager, float delta, MethodInfo* method) {
       std::string attacks;
       char source[224];
       std::snprintf(source, sizeof(source),
-                    "local s=rawget(_G,'__RenoDXMiniSharedFacilities'); if not s then return %s end; return s.set(%u,%llu)",
-                    facility_mask ? "false" : "true", facility_mask, 0ull);
+                    "local s=rawget(_G,'__RenoDXSharedFacilities'); if not s then return %s end; return s.set(%u,%llu)",
+                    facility_mask ? "false" : "true", facility_mask, static_cast<unsigned long long>(performance_capture::active.load()));
       if (!Execute(manager, source, &error, &attacks)) {
         if (error.empty() && Execute(manager, shared_facilities::kScript, &error)) Execute(manager, source, &error, &attacks);
       }
@@ -492,6 +716,7 @@ inline void HookedTick(void* manager, float delta, MethodInfo* method) {
   if (mask == 0 && last_mask == 0) return;
   const ULONGLONG now = GetTickCount64();
   if (mask == last_attempt && now < next_update) return;
+  const performance_capture::Measure timing(performance_capture::Job::UiBridge);
   last_attempt = mask;
   next_update = now + 250;
   void* exception = nullptr;
@@ -506,20 +731,20 @@ inline void HookedTick(void* manager, float delta, MethodInfo* method) {
     source = VisibilityUpdateScript(mask, last_mask && published_rules == auto_hide_spec ? "nil" : auto_hide_spec);
     published_rules = auto_hide_spec;
   }
-  std::string ui_error, ui_report, visibility;
-  bool ready = Execute(manager, source.c_str(), &ui_error, &ui_report, &visibility);
+  std::string ui_error, ui_report;
+  bool ready = Execute(manager, source.c_str(), &ui_error, &ui_report);
   if (!ready && ui_error.empty() && !unavailable.load() && mask) {
     // A scene/environment reset or expired heartbeat discarded the Lua state.
     // Reinstallation must receive the full rules even when preferences match.
     source = VisibilityUpdateScript(mask, published_rules);
-    ready = Execute(manager, kScript) && Execute(manager, source.c_str(), &ui_error, &ui_report, &visibility);
+    ready = Execute(manager, kScript) && Execute(manager, source.c_str(), &ui_error, &ui_report);
   }
   if (unavailable.load()) return;
   if (!ui_error.empty()) {
     published_rules.clear();
     // A consumer's Lua error is not a broken native bridge. Restore its UI and
-    // revoke only that consumer, leaving facilities operational.
-    Execute(manager, "local s=rawget(_G,'__RenoDXMiniUIVisibility'); if s then pcall(s.stop) end; return true");
+    // revoke only that consumer, leaving facilities/tracker/wheel operational.
+    Execute(manager, "local s=rawget(_G,'__RenoDXUIVisibility'); if s then pcall(s.stop) end; return true");
     compatibility::Reject(compatibility::Feature::Ui, "UI visibility script failed; see log", compatibility::Stage::Failed);
     Log(reshade::log::level::error, ("Endfield UI visibility: " + ui_error).c_str());
     last_mask = 0;
@@ -533,20 +758,6 @@ inline void HookedTick(void* manager, float delta, MethodInfo* method) {
     return;
   }
   if (!ui_report.empty()) Log(reshade::log::level::info, ("Endfield HUD auto-hide: " + ui_report).c_str());
-  // Snapshot values originate from the Lua controller, never from render-thread UI guesses.
-  for (auto& group : auto_hide_elements) group.observed.store(-1);
-  for (auto& item : hud_elements) item.observed.store(-1);
-  std::string_view remaining = visibility;
-  while (!remaining.empty()) {
-    const auto end = remaining.find(';');
-    if (end == std::string_view::npos) break;
-    const auto entry = remaining.substr(0, end);
-    remaining.remove_prefix(end + 1);
-    if (entry.size() < 3 || entry[entry.size() - 2] != '=' || (entry.back() != '0' && entry.back() != '1')) continue;
-    const auto id = entry.substr(0, entry.size() - 2);
-    for (auto& group : auto_hide_elements) if (id == std::to_string(group.bit)) group.observed.store(entry.back() - '0');
-    for (auto& item : hud_elements) if (id == item.id) item.observed.store(entry.back() - '0');
-  }
   last_mask = mask;
   if (mask) compatibility::Activated(compatibility::Feature::Ui, true);
   status.store(mask ? 3 : 0);
@@ -636,29 +847,35 @@ inline bool Resolve() {
 }  // namespace detail
 
 inline void OnPresent() {
+  world_freeze::EnforceFreecam(!camera::unavailable && !unavailable.load()
+                               && compatibility::Allowed(compatibility::Feature::Camera) && compatibility::Allowed(compatibility::Feature::LuaBridge));
   using namespace detail;
-  // Numeric resets also write bindings directly, without change callbacks.
-  const std::array switches = {hide_all, hide_uid, hide_bar, hide_ping, hide_quest, hide_map,
-                              hide_map_buttons, hide_menu_buttons, hide_utility, hide_low_energy,
-                              shared_facilities::hide[0], shared_facilities::hide[1],
-                              shared_facilities::hide[2], shared_facilities::hide[3]};
-  static std::array<float, 14> previous_switches{};
-  if (switches != previous_switches) {
-    previous_switches = switches;
-    rules_dirty.store(true);
-  }
-  if (!rules_dirty.load() && !requested.load() && !shared_facilities::requested.load()
-      && !shared_facilities::combat::installed && !installed
-      && !lod::requested.load() && !lod::detail::force_lod_dirty && !lod::detail::force_lod0_applied) return;
+  if (field_player::enabled < .5f || stopping.load() || unavailable.load()) field_player::control.store(0);
+  field_player::requested.store(field_player::enabled >= .5f && !stopping.load() && !unavailable.load()
+                                && compatibility::Require(compatibility::Feature::FieldPlayer));
+  tracker::LoadPreferences();
+  const bool tracking = !stopping.load() && !unavailable.load() && (tracker::enabled >= .5f || tracker::track_in_background);
+  if (tracking && compatibility::Require(compatibility::Feature::Tracker))
+    tracker::requested.store(true, std::memory_order_release);
+  else if (!compatibility::Allowed(compatibility::Feature::Tracker))
+    tracker::Suspend();
+  else
+    tracker::requested.store(false, std::memory_order_release);
+  const bool wheel_ready = utility_wheel::enabled >= .5f && !stopping.load() && !unavailable.load() && compatibility::Require(compatibility::Feature::UtilityWheel);
+  utility_wheel::requested.store(wheel_ready, std::memory_order_release);
+  if (!wheel_ready) utility_wheel::next_page_request.store(0, std::memory_order_release);
+  utility_wheel::PublishConfiguration();
   shared_facilities::OnPresent();
   static uint32_t automatic = 0;
-  if (rules_dirty.exchange(false)) {
+  static ULONGLONG next_rules_update = 0;
+  if (GetTickCount64() >= next_rules_update) {
+    next_rules_update = GetTickCount64() + 250;
     if (!dialogue_gradients_loaded) {
       // Preserve the previous combined selection as the defaults for the split options.
-      reshade::get_config_value(nullptr, "endfield-enhancer-mini", "UiAutoHideDialogueGradients", dialogue_top_gradient);
+      reshade::get_config_value(nullptr, "endfield-enhancer", "UiAutoHideDialogueGradients", dialogue_top_gradient);
       dialogue_bottom_gradient = dialogue_top_gradient;
-      reshade::get_config_value(nullptr, "endfield-enhancer-mini", "UiAutoHideDialogueTopGradient", dialogue_top_gradient);
-      reshade::get_config_value(nullptr, "endfield-enhancer-mini", "UiAutoHideDialogueBottomGradient", dialogue_bottom_gradient);
+      reshade::get_config_value(nullptr, "endfield-enhancer", "UiAutoHideDialogueTopGradient", dialogue_top_gradient);
+      reshade::get_config_value(nullptr, "endfield-enhancer", "UiAutoHideDialogueBottomGradient", dialogue_bottom_gradient);
       dialogue_gradients_loaded = true;
     }
     // Compare the small native settings first. Serializing the entire catalog
@@ -668,12 +885,12 @@ inline void OnPresent() {
     decltype(previous_rules) current_rules{};
     size_t rule_index = 0;
     for (auto& group : auto_hide_elements) {
-      ui_auto_hide::Load(&group.settings, "endfield-enhancer-mini", group.prefix);
+      ui_auto_hide::Load(&group.settings, "endfield-enhancer", group.prefix);
       if (auto* legacy = LegacyGroupHide(group.bit)) group.settings.hidden = *legacy >= .5f;
-      current_rules[rule_index++] = EffectiveRule(group);
+      current_rules[rule_index++] = group.settings;
       for (auto& item : hud_elements) {
         if (item.group != group.bit) continue;
-        LoadElementRule(&item, group);
+        if (!item.settings.loaded) ui_auto_hide::Load(&item.settings, "endfield-enhancer", (std::string("UiAutoHideElement") + item.id).c_str());
         current_rules[rule_index++] = EffectiveRule(item, group);
       }
     }
@@ -684,7 +901,7 @@ inline void OnPresent() {
       automatic = 0;
       std::string spec = "{detailed=true,";
       for (auto& group : auto_hide_elements) {
-        const auto rule = EffectiveRule(group);
+        const auto& rule = group.settings;
         if (rule.transparency > 0 || rule.hidden || rule.auto_hide || rule.hide_combat || rule.hide_aic || rule.hide_dijiang || rule.hide_outside
             || (group.bit == 2048 && (dialogue_top_gradient || dialogue_bottom_gradient))) automatic = 1024;
         spec += "[" + std::to_string(group.bit) + "]={" + RuleSpec(rule, group.bit)
@@ -706,16 +923,19 @@ inline void OnPresent() {
       }
     }
   }
-  // Detailed rules own group/element hiding so temporary Show can override it.
-  // Whole UI and the independent power warning keep their existing direct switches.
-  requested.store((hide_all >= .5f ? 1u : 0u) | (hide_low_energy >= .5f ? 512u : 0u) | automatic,
+  requested.store((hide_all >= .5f ? 1u : 0u) | (hide_uid >= .5f ? 2u : 0u)
+                      | (hide_bar >= .5f ? 4u : 0u) | (hide_ping >= .5f ? 8u : 0u)
+                      | (hide_quest >= .5f ? 16u : 0u) | (hide_map >= .5f ? 32u : 0u)
+                      | (hide_map_buttons >= .5f ? 64u : 0u) | (hide_menu_buttons >= .5f ? 128u : 0u)
+                      | (hide_utility >= .5f ? 256u : 0u) | (hide_low_energy >= .5f ? 512u : 0u) | automatic,
                   std::memory_order_release);
   if (requested.load() && !compatibility::Require(compatibility::Feature::Ui)) requested.store(0);
   if (!installed && !lod::requested.load()) {
     lod::detail::force_lod_dirty.store(false);
   }
-  const bool wanted = requested.load() || shared_facilities::requested.load()
-                      || lod::requested.load() || lod::detail::force_lod0_applied || lod::detail::force_lod_dirty;
+  const bool wanted = lod::requested.load() || lod::detail::force_lod_dirty || lod::detail::force_lod0_applied
+                      || requested.load() || shared_facilities::requested.load() || tracker::requested.load()
+                      || wheel_ready || field_player::requested.load() || world_freeze::requested.load() || camera_tags::state.load() == 1 || tool_reticle::Wanted();
   if (wanted) idle_ready.store(false);
   if (installed && !wanted && idle_ready.load(std::memory_order_acquire)) {
     if (!std::memcmp(entry, patched.data(), patched.size()) && UpdateHook(false)) installed = false;
@@ -746,6 +966,7 @@ inline void OnPresent() {
   Log(reshade::log::level::info, "Endfield: UI/LOD tick hook installed.");
   std::memcpy(patched.data(), entry, patched.size());
   installed = true;
+  if (tracker::requested.load()) tracker::Publish("", "Lua bridge installed; waiting for its first game update.");
   compatibility::Activated(compatibility::Feature::LuaBridge, true);
   status.store(1);
 }
@@ -753,10 +974,21 @@ inline void OnPresent() {
 inline void Shutdown() {
   using namespace detail;
   stopping.store(true);
-  requested.store(0);
-  shared_facilities::requested.store(0);
+  world_freeze::pending_freecam.store(false);
+  world_freeze::requested.store(false);
+  utility_wheel::requested.store(false, std::memory_order_release);
+  utility_wheel::next_page_request.store(0, std::memory_order_release);
+  field_player::requested.store(false);
+  tracker::requested.store(false);
+  tracker::Publish("");
   shared_facilities::combat::Shutdown();
-  // Installed Lua controllers restore their owned state when the heartbeat expires.
-  if (installed && !std::memcmp(entry, patched.data(), patched.size()) && UpdateHook(false)) installed = false;
+  requested.store(0);
+
+  if (!installed) return;
+  if (std::memcmp(entry, patched.data(), patched.size()) || !UpdateHook(false)) {
+    Log(reshade::log::level::error, "Endfield enhancer: UI visibility hook detach failed or entry was modified.");
+    return;
+  }
+  installed = false;
 }
 }  // namespace endfield::ui_visibility

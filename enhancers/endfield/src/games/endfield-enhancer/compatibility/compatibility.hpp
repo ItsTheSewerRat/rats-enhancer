@@ -5,26 +5,40 @@
 #include <mutex>
 #include <string_view>
 #include "./compatibility_image.hpp"
-#include "../core/renderer_addon.hpp"
 
 namespace endfield::compatibility {
 
-enum class Feature : size_t { Graphics,
-                              Lod,
-                              Ssr,
-                              ImprovedSsr,
-                              Ui,
-                              Facilities,
-                              FacilityCombat,
-                              Uncensor,
-                              LuaBridge,
-                              Count };
-
+enum class Feature : size_t {
+  Fps,
+  FrameGeneration,
+  Graphics,
+  Lod,
+  Ssr,
+  ImprovedSsr,
+  Camera,
+  Mesh,
+  Ui,
+  Facilities,
+  FacilityCombat,
+  NpcDistance,
+  NpcLoading,
+  World,
+  OffCamera,
+  Uncensor,
+  LuaBridge,
+  Tracker,
+  UtilityWheel,
+  FieldPlayer,
+  PuzzlePhaseTransition,
+  Count
+};
 enum Requirement : uint32_t {
   Game = 1,
   Unity = 2,
   Vulkan = 4,
-  RendererAddon = 8
+  RendererAddon = 8,
+  Bridge = 16,
+  Streamline = 32
 };
 enum class Stage { Unchecked,
                    Waiting,
@@ -43,15 +57,27 @@ struct Contract {
 // checks stay with the feature and report through Validate; native contracts
 // are generated from reviewed function ranges, independent of store packaging.
 inline constexpr Contract contracts[] = {
-    {"GTAO / depth of field", Game | Unity, "FullResolutionGTAO|FullResolutionDoF", "FullResolutionGTAO|FullResolutionDoF"},
+    {"FPS unlock", Game, "FPSUnlock", "FPSUnlock"},
+    {"Frame generation detection", Vulkan | Streamline, "FrameGenerationFPSLimit*", ""},
+    {"GTAO / depth of field", Game | Unity, "FullResolutionGTAO|FullResolutionDoF|ForceDoF|DoF*", "FullResolutionGTAO|FullResolutionDoF|ForceDoF"},
     {"Geometry LOD", Game, "ForceHighestGeometryLOD", "ForceHighestGeometryLOD"},
     {"Native SSR", Unity, "SSRResolution|ImprovedSSROverride", "SSRResolution"},
     {"Improved SSR", Unity | RendererAddon, "ImprovedSSROverride", "ImprovedSSROverride"},
+    {"Camera", Game | Unity, "Camera*", "CameraFirstPerson"},
+    {"Camera mesh", Game | Unity, "CameraMeshHeadHiding|CameraFillNeckHole", "CameraMeshHeadHiding|CameraFillNeckHole"},
     {"UI visibility", Game | Unity, "UiAutoHide*|HideUI|HideUID|HideLatencyBar|HidePing|HideQuestLog|HideMap|HideMapButtons|HideMenuButtons|HideUtilityWheel|HideLowEnergy", "HideUI|HideUID|HideLatencyBar|HidePing|HideQuestLog|HideMap|HideMapButtons|HideMenuButtons|HideUtilityWheel|HideLowEnergy", Feature::LuaBridge},
     {"Shared facilities", Game, "SharedFacilityHide*", "SharedFacilityHide*", Feature::LuaBridge},
     {"Shared battle facilities", Game, "SharedFacilityHideBattle", "SharedFacilityHideBattle", Feature::Facilities},
+    {"NPC distance", Game, "NPCModel*|AmbientNPCModel*", "NPCModelLimitOverride|NPCModelDistanceOverride|AmbientNPCModelDistanceOverride"},
+    {"NPC loading", Game, "NPCCameraCulling|NPCCulling*|NPCLoadingOverride|NPCCreate*|NPCRetentionBonus", "NPCCameraCulling|NPCLoadingOverride"},
+    {"World distance", Game, "EnemyLoadDistance*|InteractiveLoadDistance*", "EnemyLoadDistanceOverride|InteractiveLoadDistanceOverride"},
+    {"Off-camera NPCs", Game | Unity, "NPCOffCamera*|NPCReloadOrder", "NPCOffCameraUnload|NPCOffCameraOrdinary"},
     {"Uncensor", Game, "Uncensor", "Uncensor"},
     {"Lua bridge", Game, "", ""},
+    {"Activity Record", Game | Unity, "ActivityTracker*", "ActivityTrackerEnabled", Feature::LuaBridge},
+    {"Utility wheel management", Game | Unity, "UtilityWheelEnabled", "UtilityWheelEnabled", Feature::LuaBridge},
+    {"Field Player MK-I", Game | Unity, "FieldPlayer*|ShortcutFieldPlayerHidden", "FieldPlayerEnabled", Feature::LuaBridge},
+    {"Puzzle Phase Transition", Game, "SkipPuzzleRevealCamera", "SkipPuzzleRevealCamera"},
 };
 static_assert(std::size(contracts) == static_cast<size_t>(Feature::Count));
 static_assert([] {
@@ -68,7 +94,7 @@ static_assert([] {
 
 struct Environment {
   bool game = false, unity = false, vulkan = false, dx11 = false;
-  bool vulkan_addon = false, dx11_addon = false;
+  bool vulkan_addon = false, dx11_addon = false, bridge = false, streamline = false;
 };
 inline std::atomic_uint32_t renderer = 0;  // 0 unknown, 1 DX11, 2 Vulkan
 inline thread_local int callback_renderer = -1;
@@ -92,18 +118,22 @@ inline Environment Observe() {
   const auto active_renderer = callback_renderer >= 0 ? static_cast<uint32_t>(callback_renderer) : renderer.load();
   return {GetModuleHandleW(L"GameAssembly.dll") != nullptr, GetModuleHandleW(L"UnityPlayer.dll") != nullptr,
           active_renderer == 2, active_renderer == 1,
-          endfield::RendererAddon() != nullptr, false};
+          GetModuleHandleW(L"renodx-endfield.addon64") != nullptr, GetModuleHandleW(L"renodx-endfield-dx11.addon64") != nullptr,
+          GetModuleHandleW(L"vulkan-1.dll") != nullptr && GetProcAddress(GetModuleHandleW(L"vulkan-1.dll"), "RenoDXEndfieldVulkanBridgeStatusV1") != nullptr,
+          GetModuleHandleW(L"sl.interposer.dll") != nullptr};
 }
-inline const char* Missing(Feature feature, const Environment& env) {
+inline const char* Missing(Feature feature, const Environment& env, bool before_device = false) {
   const auto dependency = contracts[static_cast<size_t>(feature)].dependency;
   if (dependency != Feature::Count)
-    if (const auto* reason = Missing(dependency, env)) return reason;
+    if (const auto* reason = Missing(dependency, env, before_device)) return reason;
   const auto requirements = contracts[static_cast<size_t>(feature)].requirements;
   if ((requirements & Game) && !env.game) return "Waiting for GameAssembly.dll";
   if ((requirements & Unity) && !env.unity) return "Waiting for UnityPlayer.dll";
   if ((requirements & Vulkan) && !env.vulkan) return "Requires Vulkan";
   if ((requirements & RendererAddon)
       && !(env.vulkan ? env.vulkan_addon : env.dx11 && (env.vulkan_addon || env.dx11_addon))) return "Requires the RenoDX addon for the active renderer";
+  if ((requirements & Bridge) && !env.bridge) return "Requires the enhancer Vulkan loader bridge; restart after installing it";
+  if ((requirements & Streamline) && !env.streamline && !before_device) return "Waiting for Streamline";
   return nullptr;
 }
 

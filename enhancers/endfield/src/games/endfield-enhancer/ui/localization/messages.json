@@ -1,0 +1,21 @@
+[
+  "Progress unavailable: {0} - {1}",
+  "{0} / Slot {1} - {2}",
+  "{0} / Slot {1}",
+  "{0} - Station {1}",
+  "{0} - Plot {1}",
+  "Limitless repeats completed: {0}",
+  "{0} / {1}",
+  "{0} ({1})",
+  "{0}: {1}",
+  "Ctrl + {0}",
+  "Shift + {0}",
+  "Alt + {0}",
+  "Key {0}",
+  "Invalid snapshot row at line {0}.",
+  "NVIDIA {0}",
+  "AMD {0}",
+  "Intel {0}",
+  "Live update events unavailable: {0}",
+  "UI lifecycle events unavailable: {0}"
+]

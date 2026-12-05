@@ -7,13 +7,21 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+#include "../../../../utils/command_action.hpp"
+#include "../../compatibility/compatibility.hpp"
+#include "../shader_dependencies.hpp"
 #include "./ssr_resolve_spirv.hpp"
 #include "./ssr_resolve_dx11.hpp"
 
-#include "../../../../utils/command_action.hpp"
-#include "../../compatibility/compatibility.hpp"
-
 namespace endfield::ssr_resolve {
+
+// The 1.6 renderer uses the refactored shader cache. The candidate build uses
+// that checkout's headers; this switch retains native-branch test builds.
+#if defined(ENDFIELD_SHADER_UTILS_V2)
+namespace shader_storage = renodx::utils::shader::internal;
+#else
+namespace shader_storage = renodx::utils::shader;
+#endif
 
 inline constexpr std::array<uint32_t, 3> kVulkanHashes = {0x09411DC1, 0xF60E2DC5, 0x102BAE1F};
 
@@ -23,7 +31,6 @@ inline std::atomic_bool failed = false;
 inline std::atomic_bool override_requested = false;
 inline std::atomic_bool override_failed = false;
 inline bool registered = false;
-inline bool registered_override = false;
 inline bool events_registered = false;
 inline void Use(DWORD reason);
 inline std::recursive_mutex mutex;
@@ -83,6 +90,7 @@ inline constexpr auto on_dispatch = []<typename Context>(Context& context)
     reshade::api::pipeline bound_pipeline{};
     reshade::api::pipeline_layout layout{};
     uint32_t hash = 0;
+#if defined(ENDFIELD_SHADER_UTILS_V2)
     // Identity is always tracked, while subobject_shaders exists only when
     // bytecode caching was enabled before pipeline creation.
     if (!context.matched_stage_state) return {};
@@ -93,6 +101,17 @@ inline constexpr auto on_dispatch = []<typename Context>(Context& context)
                : info.details.injection_layout.handle != 0u ? info.details.injection_layout
                                                             : info.layout;
     });
+#else
+    auto* state = renodx::utils::shader::GetCurrentState(context.cmd_list);
+    if (state == nullptr) return {};
+    bound_pipeline = state->stage_states[renodx::utils::shader::COMPUTE_INDEX].pipeline;
+    renodx::utils::shader::GetPipelineShaderDetails(bound_pipeline, [&](const auto& details) {
+      hash = details.compatible_shader_infos[renodx::utils::shader::COMPUTE_INDEX].shader_hash;
+      layout = details.replacement_layout.handle != 0u ? details.replacement_layout
+               : details.injection_layout.handle != 0u ? details.injection_layout
+                                                       : details.layout;
+    });
+#endif
     const auto match = std::find(hashes.begin(), hashes.end(), hash);
     if (match == hashes.end() || (api == reshade::api::device_api::vulkan && layout.handle == 0u)) return {};
 
@@ -106,14 +125,14 @@ inline constexpr auto on_dispatch = []<typename Context>(Context& context)
       std::vector<uint32_t> patched;
       size_t source_size = 0;
       if (index == 2) {
-        renodx::utils::shader::internal::shared.data->runtime_replacements.if_contains(
+        shader_storage::shared.data->runtime_replacements.if_contains(
             {context.cmd_list->get_device(), hash}, [&](const auto& replacement) {
               source_size = replacement.second.size();
               patched = (api == reshade::api::device_api::d3d11
                     ? PrepareDx11Shader(index, replacement.second) : PatchImprovedBlend(replacement.second));
             });
         if (patched.empty()) {
-          renodx::utils::shader::internal::shared.data->compile_time_replacements.if_contains(
+          shader_storage::shared.data->compile_time_replacements.if_contains(
               {context.cmd_list->get_device(), hash}, [&](const auto& replacement) {
                 source_size = (std::max)(source_size, replacement.second.size());
                 patched = (api == reshade::api::device_api::d3d11
@@ -122,12 +141,20 @@ inline constexpr auto on_dispatch = []<typename Context>(Context& context)
         }
       } else
         renodx::utils::shader::GetPipelineShaderDetails(bound_pipeline, [&](const auto& details) {
-          const auto info = std::find_if(details.subobject_shaders.begin(), details.subobject_shaders.end(), [](const auto& entry) { return entry.stage == reshade::api::pipeline_stage::compute_shader; });
-          if (info == details.subobject_shaders.end()) return;
-          if (auto original = renodx::utils::shader::GetShaderData(details, *info)) {
-            source_size = original->size();
-            patched = (api == reshade::api::device_api::d3d11 ? PrepareDx11Shader(index, *original)
+          const auto patch = [&](const auto& info) {
+            if (auto original = renodx::utils::shader::GetShaderData(details, info)) {
+              source_size = original->size();
+              patched = (api == reshade::api::device_api::d3d11 ? PrepareDx11Shader(index, *original)
                   : improved ? PatchImprovedBlur(*original) : PatchFullResolutionResolve(*original));
+            }
+          };
+          if constexpr (requires { details.subobject_shaders; }) {
+            for (const auto& info : details.subobject_shaders) {
+              if (info.stage == reshade::api::pipeline_stage::compute_shader) patch(info);
+            }
+          } else {
+            const auto& info = details.compatible_shader_infos[renodx::utils::shader::COMPUTE_INDEX];
+            if (info.index < details.subobjects.size()) patch(info);
           }
         });
       reshade::api::shader_desc shader = {};
@@ -151,7 +178,7 @@ inline constexpr auto on_dispatch = []<typename Context>(Context& context)
         return {};
       }
       std::ostringstream ready;
-      ready << "Endfield Enhancer SSR: prepared " << (api == reshade::api::device_api::d3d11 ? "DX11" : "Vulkan") << " override for 0x" << std::hex << hash;
+      ready << "Endfield SSR: prepared " << (api == reshade::api::device_api::d3d11 ? "DX11" : "Vulkan") << " override for 0x" << std::hex << hash;
       reshade::log::message(reshade::log::level::info, ready.str().c_str());
     }
 
@@ -242,7 +269,7 @@ inline void OnPresent(reshade::api::device* active_device, bool full_resolution,
       }
     }
     if (ready && !cached.override_active) {
-      reshade::log::message(reshade::log::level::info, "Endfield Enhancer SSR: improved blur and blend overrides active.");
+      reshade::log::message(reshade::log::level::info, "Endfield SSR: improved blur and blend overrides active.");
     }
     cached.override_active = ready;
     if (device == active_device) improved_ready = cached.override_active;
@@ -259,17 +286,17 @@ inline void OnPresent(reshade::api::device* active_device, bool full_resolution,
     compatibility::Activated(compatibility::Feature::ImprovedSsr, true);
   else
     compatibility::Set(compatibility::Feature::ImprovedSsr, compatibility::Stage::Waiting, "Waiting for SSR shaders");
-  const bool want_override = override_requested.load(std::memory_order_relaxed);
-  if (registered && registered_override == want_override) return;
-  if (registered) renodx::utils::command_action::Unregister(on_dispatch);
+  if (registered) return;
+
   for (const auto& hashes : {kVulkanHashes, kDx11Hashes}) {
-    for (size_t index = 0; index < (want_override ? hashes.size() : 1u); ++index) {
-      renodx::utils::command_action::Register(on_dispatch, {.shader_hash = hashes[index],
-          .command_types = renodx::utils::command_action::COMMAND_TYPE_DISPATCH});
+    for (const auto hash : hashes) {
+      renodx::utils::command_action::Register(on_dispatch, {.shader_hash = hash,
+                                                            .command_types = renodx::utils::command_action::COMMAND_TYPE_DISPATCH});
     }
   }
-  registered_override = want_override;
-  // Refresh cached SSR actions when enabling after pipeline creation.
+#if defined(ENDFIELD_SHADER_UTILS_V2)
+  // Register does not rebuild cached actions for pipelines that already exist.
+  // Refresh only SSR pipelines, preserving every other addon's registrations.
   renodx::utils::pipeline::internal::shared.data->pipeline_infos.for_each_m([](auto& entry) {
     auto& info = entry.second;
     if (info.details.destroyed) return;
@@ -282,6 +309,7 @@ inline void OnPresent(reshade::api::device* active_device, bool full_resolution,
       }
     }
   });
+#endif
   registered = true;
   renodx::utils::command_action::Use(DLL_PROCESS_ATTACH);
 }
@@ -293,8 +321,8 @@ inline void Use(DWORD reason) {
     if (events_registered) return;
     events_registered = true;
     renodx::utils::shader::use_shader_cache = true;
-    renodx::utils::shader::Use(reason);
-    renodx::utils::shader::internal::shared.data->use_shader_cache = true;
+    shader_dependencies::Use(shader_dependencies::Consumer::Ssr, reason);
+    shader_storage::shared.data->use_shader_cache = true;
     reshade::register_event<reshade::addon_event::destroy_pipeline_layout>(OnDestroyLayout);
     reshade::register_event<reshade::addon_event::destroy_device>(OnDestroyDevice);
     reshade::register_event<reshade::addon_event::init_command_queue>(OnInitQueue);
@@ -341,8 +369,7 @@ inline void Use(DWORD reason) {
     reshade::unregister_event<reshade::addon_event::destroy_command_list>(OnResetCommandList);
     reshade::unregister_event<reshade::addon_event::execute_command_list>(OnExecuteCommandList);
     reshade::unregister_event<reshade::addon_event::execute_secondary_command_list>(OnExecuteSecondary);
-    renodx::utils::command_action::Use(reason);
-    renodx::utils::shader::Use(reason);
+    shader_dependencies::Use(shader_dependencies::Consumer::Ssr, reason);
     events_registered = cleanup_pending = cleanup_signaled = false;
   }
 }

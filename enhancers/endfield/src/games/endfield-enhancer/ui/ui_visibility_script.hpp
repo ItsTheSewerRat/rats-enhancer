@@ -4,7 +4,7 @@ namespace endfield::ui_visibility::detail {
 
 inline constexpr char kScript[] = R"lua(
 if not LuaUpdate or not UIManager or not PanelId or not CameraManager then return false end
-local name = '__RenoDXMiniUIVisibility'
+local name = '__RenoDXUIVisibility'
 local previous = rawget(_G, name)
 if previous then previous.stop() end
 local s = { mask = 0, saved = {}, targets = {}, callbacks = {}, camera = nil, generation = 0, nextApply = 0 }
@@ -14,8 +14,7 @@ s.wrapperCache={};s.hoverGeometry={};s.elementRules={}
 s.pathCache={};s.uiMessages={};s.badges={}
 s.fadeJobs={};s.fadeSerial=0;s.components={};s.nextFade=0
 local update = LuaUpdate
-local key = 'RenoDX.Mini.UIVisibility'
-local repairQuestLayout
+local key = 'RenoDX.UIVisibility'
 local function restorePromoted(unusedOnly)
     for target,owned in pairs(s.promoted) do
         if not unusedOnly or owned.generation~=s.generation then
@@ -76,8 +75,6 @@ function s.stop()
     restorePromoted()
     restoreAnimations()
     restore()
-    if repairQuestLayout and s.questLayout then pcall(repairQuestLayout,s.questLayout.panel,false,true) end
-    s.questLayout=nil
     restoreCamera()
     for _, id in ipairs(s.callbacks) do update:Remove(id) end
     s.callbacks = {}
@@ -173,8 +170,7 @@ local function hide(target, excluded, preserveLayout)
     if IsNull(target) then return end
     for _, graphic in ipairs(targetGraphics(target,excluded)) do
         if preserveLayout then
-            -- Disabled quest graphics lose their preferred size during native
-            -- layout rebuilds. Keep them enabled and own only their alpha.
+            -- Disabling quest graphics removes their preferred size from native layout rebuilds.
             local color=graphic.color
             local fade=s.fades[graphic]
             if not fade then fade={original=color.a};s.fades[graphic]=fade
@@ -209,46 +205,6 @@ local function nativeHierarchy(transform)
 end
 local function nativeVisible(target)
     return not IsNull(target) and target.gameObject.activeInHierarchy and nativeHierarchy(target.transform).visible
-end
--- MissionHud.OnShow normally recomputes the scroll viewport from live content.
--- Our direct reveal clip does not call OnShow. Any rebuild during a transition
--- can therefore leave a short viewport after text or animation geometry settles.
--- Check the game's desktop height invariant, then use its own adaptation method
--- once per stable mismatch. Never force dimensions, disable masks or unfold UI.
-repairQuestLayout=function(panel,hidden,immediate)
-    if not panel or DeviceInfo.usingTouch then
-        s.questLayout=nil;return
-    end
-    local view=panel.view
-    local content,head,root,layout=view.objectiveContent,view.missionHeadNode,view.leftNode,view.leftNodeVerticalLayoutGroup
-    if IsNull(content) or IsNull(head) or IsNull(root) or IsNull(layout)
-        or type(panel._RebuildLayoutAndAdaptByDevice)~='function' then s.questLayout=nil;return end
-    local state=s.questLayout
-    if not state or state.panel~=panel or state.root~=root then
-        state={panel=panel,root=root};s.questLayout=state
-    end
-    if not s.level or hidden or s.mask%2~=0 or panel.m_isOrderPlaying or not nativeVisible(root)
-        or (not IsNull(panel.animationWrapper) and not IsNull(panel.animationWrapper.curTween))
-        or (not IsNull(view.animationWrapper) and not IsNull(view.animationWrapper.curTween))
-        or (panel.m_tween and panel.m_tween:IsPlaying()) then
-        state.pending=true;state.stamp=nil;return
-    end
-    local contentRect,headRect,rootRect=content.rect,head.rect,root.rect
-    local expected=contentRect.height+headRect.height+layout.padding.vertical+layout.spacing
-    -- After a reveal also reflow the nested ScrollRect/mask, even when the
-    -- outer height is already correct. Native layout owns their relationship.
-    if not state.pending and not (rootRect.height+.5<expected) then state.stamp=nil;return end
-    local stamp=table.concat({contentRect.width,contentRect.height,headRect.height,rootRect.width,rootRect.height,expected},':')
-    if state.stamp~=stamp then
-        state.stamp=stamp;state.after=Time.realtimeSinceStartup+.1;state.tried=false
-    end
-    if state.tried or (not immediate and Time.realtimeSinceStartup<state.after) then return end
-    state.tried=true;state.pending=false
-    local ok,err=pcall(panel._RebuildLayoutAndAdaptByDevice,panel)
-    if not ok and not s.reported.questLayout then
-        s.reported.questLayout=true;s.diagnostics[#s.diagnostics+1]='quest layout: '..tostring(err)
-    end
-    s.bounds[root]=nil;s.hoverGeometry[root]=nil
 end
 -- Button groups have no independent panel exit clip. Fade their renderers without
 -- touching layout, native CanvasGroup alpha, or AIC/inventory mode animations.
@@ -358,12 +314,6 @@ local function animatedHidden(bit,target,wrapper,hidden)
         motion.serial=motion.serial+1;s.animations[object]=nil
         return false
     end
-    -- A native transition may clear our tween without invoking its completion
-    -- callback while leaving the same clip name. The old hidden/visible state
-    -- alone cannot prove that its final pose was reached. Resume only that
-    -- abandoned clip; a different live tween remains owned by the game.
-    if motion.clip and not motion.done and IsNull(wrapper.curTween)
-        and wrapper.curStateName==motion.clip then motion.resume=true end
     -- Let native screen transitions own their animation. Reapply only after
     -- returning to gameplay, without restarting our own in/out clips each tick.
     local gameplay=s.level and s.mask%2==0
@@ -417,22 +367,15 @@ local function revealOverflow(id,rule,info,notification)
     end
     owned.generation=s.generation
 end
-local function observedHidden(bit,targets,hidden)
-    s.observed=s.observed or {}
-    for _,target in ipairs(targets) do
-        if not IsNull(target) then s.observed[bit]=hidden;break end
-    end
-    return hidden
-end
 local function automaticHidden(bit, targets, playing, notification)
     if explicitlyHidden(bit) then
         if s.auto[bit] then s.auto[bit].groupHover=false;s.auto[bit].usable=false end
-        return observedHidden(bit,targets,true) -- Explicit hide always wins.
+        return true -- Explicit hide always wins.
     end
     local rule=s.rules[bit]
-    if not rule then s.auto[bit]=nil;return observedHidden(bit,targets,false) end
+    if not rule then s.auto[bit]=nil;return false end
     if not (rule.autoHide or rule.hideCombat or rule.hideAic or rule.hideDijiang or rule.hideOutside) then
-        s.auto[bit]=nil;return observedHidden(bit,targets,false)
+        s.auto[bit]=nil;return false
     end
     local t=Time.realtimeSinceStartup
     local state=s.auto[bit]
@@ -528,7 +471,7 @@ local function automaticHidden(bit, targets, playing, notification)
     state.notification=notification
     state.native=native and level and s.mask%2==0
     state.hidden=blocked or (rule.autoHide and t-state.last>=(rule.idle or 15))
-    return observedHidden(bit,targets,state.hidden)
+    return state.hidden
 end
 local function questListeners()
     local wanted=s.rules[16] and s.rules[16].revealProgress
@@ -714,7 +657,6 @@ local function applyElements(panels)
                 if fadedHidden(entry.id,target,entry.hidden,excluded) then hide(target,excluded) end
             end
         end
-        if #entry.targets>0 then s.observed[entry.id]=entry.hidden==true end
     end
 end
 local function apply()
@@ -724,7 +666,6 @@ local function apply()
     s.fadeSerial=s.fadeSerial+1;s.fadeOnly=false;s.fadeJobs={}
     s.nextFade=Time.realtimeSinceStartup+1/60
     s.visible={}
-    s.observed={}
     local level=UIUtils and UIUtils.IsPhaseLevelOnTop and UIUtils.IsPhaseLevelOnTop()
     if s.level~=level then s.pathCache={};s.targets={};s.components={};s.wrapperCache={};s.hoverGeometry={};s.bounds={} end
     s.level=level
@@ -765,18 +706,6 @@ local function apply()
     if mini and animatedHidden(16,mini.view.panelCanvas,mini.animationWrapper,questHidden) then hide(mini.view.panelCanvas,nil,true) end
     if quest then fadedHidden(16,quest.view.panelCanvas,false,quest.view.openMissionPanelBtnWrapper,true) end
     if mini then fadedHidden(16,mini.view.panelCanvas,false,nil,true) end
-    local questRule=s.rules[16]
-    if explicitlyHidden(16) or (questRule and (questRule.autoHide or questRule.hideCombat or questRule.hideAic
-        or questRule.hideDijiang or questRule.hideOutside or (questRule.transparency or 0)>0)) then
-        repairQuestLayout(quest,questHidden)
-    elseif s.questLayout then
-        -- A temporary Show can remove the quest rule while other HUD rules keep
-        -- this controller alive. Finish the owned reveal's reflow before retiring it.
-        repairQuestLayout(quest,false)
-        if s.questLayout and not s.questLayout.pending and (s.questLayout.tried or not s.questLayout.stamp) then
-            s.questLayout=nil
-        end
-    end
     local map = panels[PanelId.MiniMap]
     local mapHidden=automaticHidden(32,map and {map.view.main} or {})
     if map then
@@ -888,23 +817,6 @@ function s.report()
     if #s.diagnostics==0 then return '' end
     local result=table.concat(s.diagnostics,'; ');s.diagnostics={}
     return result
-end
--- The native side uses observed visibility to toggle an auto-hidden widget to Show.
--- This reports addon policy, never forces a widget hidden by the game to appear.
-function s.visibility()
-    local states,groups={},{}
-    for id,hidden in pairs(s.observed or {}) do
-        states[id]=hidden
-        local rule=s.rules[id]
-        if type(id)=='string' and rule and rule.group then
-            if groups[rule.group]==nil then groups[rule.group]=hidden
-            else groups[rule.group]=groups[rule.group] and hidden end
-        end
-    end
-    for id,hidden in pairs(groups) do states[id]=hidden end
-    local result={}
-    for id,hidden in pairs(states) do result[#result+1]=tostring(id)..'='..(hidden and '1' or '0')..';' end
-    return table.concat(result)
 end
 function s.set(mask,rules)
     if s.failure then return false,s.failure end

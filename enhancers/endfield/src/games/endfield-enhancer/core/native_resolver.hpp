@@ -5,8 +5,7 @@
 #include "../compatibility/compatibility.hpp"
 
 namespace endfield::native_resolver {
-template <size_t Size>
-struct BytePattern {
+template <size_t Size> struct BytePattern {
   std::array<uint8_t, Size> bytes{}, mask{};
   bool Matches(std::span<const uint8_t> candidate) const {
     if (candidate.size() < Size) return false;
@@ -15,8 +14,7 @@ struct BytePattern {
     return true;
   }
 };
-template <size_t N>
-consteval auto Pattern(const char (&bytes)[N], const char (&mask)[N]) {
+template <size_t N> consteval auto Pattern(const char (&bytes)[N], const char (&mask)[N]) {
   static_assert(N > 1 && N % 2 == 1);
   BytePattern<(N - 1) / 2> result;
   const auto digit = [](char c) -> uint8_t {
@@ -36,16 +34,10 @@ template <size_t N>
 bool Search(std::span<const uint8_t> bytes, const BytePattern<N>& pattern, const uint8_t** match) {
   size_t anchor = 0, length = 0;
   for (size_t i = 0; i < N;) {
-    if (pattern.mask[i] != 255) {
-      ++i;
-      continue;
-    }
+    if (pattern.mask[i] != 255) { ++i; continue; }
     const size_t begin = i;
     while (i < N && pattern.mask[i] == 255) ++i;
-    if (i - begin > length) {
-      anchor = begin;
-      length = i - begin;
-    }
+    if (i - begin > length) { anchor = begin; length = i - begin; }
   }
   if (length < 4) return false;
   auto next = bytes.begin();
@@ -62,8 +54,7 @@ bool Search(std::span<const uint8_t> bytes, const BytePattern<N>& pattern, const
   }
   return true;
 }
-template <size_t N>
-void* FindUnique(HMODULE module, const BytePattern<N>& pattern) {
+template <size_t N> void* FindUnique(HMODULE module, const BytePattern<N>& pattern) {
   const auto image = compatibility::LoadedImage(module);
   const auto* header = image.Header();
   if (!header) return nullptr;

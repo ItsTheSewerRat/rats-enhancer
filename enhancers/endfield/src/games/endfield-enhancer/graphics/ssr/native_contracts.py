@@ -7,17 +7,17 @@ import argparse, hashlib, json, pathlib, re, struct
 from capstone import Cs, CS_ARCH_X86, CS_MODE_64, CS_GRP_JUMP, CS_GRP_CALL
 from capstone.x86 import X86_OP_MEM, X86_REG_RIP, X86_OP_IMM
 
-# Reviewed UnityPlayer.dll SHA256: 8cb5c3b5714e4dd61c2d4bd10024b506e9273bcf4b15c29df3a5dea0050ec9cc
+# Reviewed UnityPlayer.dll SHA256: 79505071f5ca906ab4b0093c34556cbc4ed0164d8b8caa1bea12da0fc0aec89e
 # RVAs are offline evidence only. Runtime uses unique masked instructions.
 TARGETS = [
- ('RenderSsr',0x24caa0,40,0xb0), ('ResetSsr',0x1f0db0,48,0xe2),
- ('ResetHistory',0x1f1790,20,25), ('RenderFullInput',0x24de7c,32,33),
- ('RenderLowInput',0x1851bf5,32,38), ('RenderFullQuality',0x24df6b,32,64),
- ('RenderLowQuality',0x1851ced,32,40), ('RenderOutput',0xf53fb3,32,48),
- ('BuildPyramid',0x40f220,64,124), ('RegisterFull',0xea8ea0,48,195),
- ('RegisterLow',0xea9130,48,77), ('AddRead',0x3d0ad0,111,115),
- ('PyramidSource',0x40f45e,48,57), ('FullDepthInput',0xeac211,180,304),
- ('LowDepthInput',0xeacee1,180,304),
+ ('RenderSsr',0x498ac0,40,0xad), ('ResetSsr',0x2a1e80,48,0xe2),
+ ('ResetHistory',0x2a2780,20,25), ('RenderFullInput',0x2a649c,32,36),
+ ('RenderLowInput',0x182b08c,32,68), ('RenderFullQuality',0x2a4529,32,60),
+ ('RenderLowQuality',0x182b18a,32,44), ('RenderOutput',0xf62fd5,30,30),
+ ('BuildPyramid',0x3fb680,64,124), ('RegisterFull',0xea9200,48,195),
+ ('RegisterLow',0xea9490,48,77), ('AddRead',0x3cc960,64,111),
+ ('PyramidSource',0x3fb8be,48,57), ('FullDepthInput',0xeac571,180,304),
+ ('LowDepthInput',0xead241,180,304),
 ]
 
 def generate(path):
@@ -35,7 +35,7 @@ def generate(path):
             if va<=rva<va+size:return raw+rva-va
         raise ValueError(hex(rva))
     decoder=Cs(CS_ARCH_X86,CS_MODE_64);decoder.detail=True
-    if hashlib.sha256(data).hexdigest() != '8cb5c3b5714e4dd61c2d4bd10024b506e9273bcf4b15c29df3a5dea0050ec9cc': raise ValueError('Unreviewed UnityPlayer build')
+    if hashlib.sha256(data).hexdigest() != '79505071f5ca906ab4b0093c34556cbc4ed0164d8b8caa1bea12da0fc0aec89e': raise ValueError('Unreviewed UnityPlayer build')
     records=[]
     for name,rva,minimum,maximum in TARGETS:
         for length in range(minimum,maximum+1):

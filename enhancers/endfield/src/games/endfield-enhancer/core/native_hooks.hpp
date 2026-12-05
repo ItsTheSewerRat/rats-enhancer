@@ -75,7 +75,7 @@ bool Update(const char* label, Operation operation) {
   failure_target = nullptr;
   const auto report = [label]() {
     char message[512];
-    std::snprintf(message, sizeof(message), "Endfield Enhancer: %s failed at %s: %s (error %ld, target %p, rollback %s).",
+    std::snprintf(message, sizeof(message), "Endfield enhancer: %s failed at %s: %s (error %ld, target %p, rollback %s).",
                   label, failure_stage, MH_StatusToString(failure_status), last_error, failure_target,
                   retry_safe ? "safe" : "failed; restart required");
     static std::string previous;
@@ -136,10 +136,23 @@ bool Update(const char* label, Operation operation) {
     }
     restored &= MH_ApplyQueued() == MH_OK;
     retry_safe = restored;
+    if (restored) {
+      for (const auto& entry : entries) {
+        if (!entry.enabled) {
+          *entry.original = entry.target;
+        }
+      }
+    }
     report();
     return false;
   }
-  for (auto& entry : entries) entry.enabled = entry.requested;
+  for (auto& entry : entries) {
+    entry.enabled = entry.requested;
+    // Cached resolvers expect the native entry after a successful detach.
+    if (!entry.enabled) {
+      *entry.original = entry.target;
+    }
+  }
   // Retain trampolines in this pinned module for callbacks already in flight.
   return true;
 }

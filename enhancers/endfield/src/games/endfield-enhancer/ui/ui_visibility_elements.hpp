@@ -1,5 +1,4 @@
 #pragma once
-#include <atomic>
 
 // Stable game bindings from MainHudCtrl, BattleActionCtrl, SquadIconCtrl and
 // GeneralAbilityCtrl. Resolution never activates a native widget; notification
@@ -16,10 +15,6 @@ struct HudElement {
   const char* badge = "";
   bool remainder = false;
   ui_auto_hide::Settings settings;
-  int hotkey_override = -1;
-  std::atomic_int observed = -1;  // -1 unavailable/unknown, 0 shown, 1 hidden.
-  renodx::utils::settings::Setting* shortcut = nullptr;
-  bool legacy_migrated = false;
 };
 inline HudElement hud_elements[] = {
     {"Map Button Backgrounds", "MapFrame", 64, "MainHud", "view.topLeftBtns", "", false, "", true},
@@ -30,7 +25,7 @@ inline HudElement hud_elements[] = {
     {"Explore / AIC Toggle", "switchMode", 64, "MainHud", "", "switchMode", false},
     {"AIC Placeholder", "emptySwitch", 64, "MainHud", "", "emptySwitch", false},
     {"Production Overview", "hubData", 64, "MainHud", "", "hubData", false},
-    {"AIC Factory Plan", "techTree", 64, "MainHud", "", "techTree", true},
+    {"Technology Tree", "techTree", 64, "MainHud", "", "techTree", true},
     {"Regional Development", "domain", 64, "MainHud", "", "domain", true},
     {"AIC Hub", "hub", 64, "MainHud", "", "hub", false},
     {"Control Center", "controlCenter", 64, "MainHud", "", "controlCenter", true},
@@ -42,22 +37,22 @@ inline HudElement hud_elements[] = {
     {"Weekly Raid Information", "weekRaidTipInfo", 64, "MainHud", "", "weekRaidTipInfo", false},
     {"Racing Rewards", "dungeonRacing", 64, "MainHud", "", "dungeonRacing", false},
     {"Guide", "wikiGuide", 64, "MainHud", "", "wikiGuide", true},
-    {"Protocol Synchronizer", "watch", 128, "MainHud", "", "watch", true},
+    {"Watch / Main Menu", "watch", 128, "MainHud", "", "watch", true},
     {"Simple Menu", "simpleMenu", 128, "MainHud", "", "simpleMenu", false},
     {"Restricted Menu", "simpleMenuForForbidden", 128, "MainHud", "", "simpleMenuForForbidden", false},
-    {"Backpack", "inventory", 128, "MainHud", "", "inventory", true},
-    {"Valuables", "valuableDepot", 128, "MainHud", "", "valuableDepot", true},
-    {"Character", "character", 128, "MainHud", "", "character", true},
-    {"Team", "formation", 128, "MainHud", "", "formation", false},
-    {"Operational Manual", "adventureBook", 128, "MainHud", "", "adventureBook", true},
-    {"Headhunting", "gacha", 128, "MainHud", "", "gacha", true},
+    {"Inventory", "inventory", 128, "MainHud", "", "inventory", true},
+    {"Valuable Depot", "valuableDepot", 128, "MainHud", "", "valuableDepot", true},
+    {"Characters", "character", 128, "MainHud", "", "character", true},
+    {"Formation", "formation", 128, "MainHud", "", "formation", false},
+    {"Adventure Book", "adventureBook", 128, "MainHud", "", "adventureBook", true},
+    {"Recruitment", "gacha", 128, "MainHud", "", "gacha", true},
     {"Weekly Raid", "weekRaid", 64, "MainHud", "", "weekRaid"},
     {"Events", "activityCenter", 128, "MainHud", "", "activityCenter", true},
-    {"Protocol Pass", "battlePass", 128, "MainHud", "", "battlePass", true},
+    {"Battle Pass", "battlePass", 128, "MainHud", "", "battlePass", true},
     {"Shop", "cashShop", 128, "MainHud", "", "cashShop", true},
-    {"Logs (Controller)", "controllerMission", 128, "MainHud", "", "controllerMission", true},
-    {"Messages (Controller)", "controllerSNS", 128, "MainHud", "", "controllerSNS", true},
-    {"Logs", "QuestButton", 64, "MissionHud", "view.openMissionPanelBtnWrapper"},
+    {"Controller Missions", "controllerMission", 128, "MainHud", "", "controllerMission", true},
+    {"Controller Messages", "controllerSNS", 128, "MainHud", "", "controllerSNS", true},
+    {"Quest Button", "QuestButton", 64, "MissionHud", "view.openMissionPanelBtnWrapper"},
     {"Messages", "Messages", 64, "SNSHud", "view.entryBtn", "", true, "view.snsRedDot"},
     {"Skill 1", "Skill1", 4096, "BattleAction", "view.skillButton1.normalCanvasGroup|view.skillButton1.normalKeyHint"},
     {"Ultimate 1", "Ultimate1", 4096, "BattleAction", "view.skillButton1.ultimateCanvasGroup|view.skillButton1.ultKeyHint|view.skillButton1.uspRingSmall"},
@@ -104,4 +99,4 @@ inline HudElement hud_elements[] = {
     {"Dialogue Skip", "DialogueSkip", 2048, "Dialog|DialogTimeline", "view.buttonSkip"},
     {"Dialogue Stop", "DialogueStop", 2048, "Dialog|DialogTimeline", "view.buttonStop"},
 };
-}  // namespace endfield::ui_visibility
+}
