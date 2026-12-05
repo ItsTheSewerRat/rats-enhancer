@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-// WuWa retains its own validated native backend; no Unity code is imported.
 constexpr const char* kPresetLibrarySection="wuwa-enhancer";
 constexpr const char* kProfileSections[]={"wuwa-enhancer-off",kPresetLibrarySection,"wuwa-enhancer-preset2","wuwa-enhancer-preset3"};
 int enhancer_profile=1;
@@ -7,7 +6,8 @@ const char* kConfigSection=kPresetLibrarySection;
 bool background_cursor_requested=false;
 // ReShade normally loads addons at graphics-device creation, after WuWa's splash.
 void ConfigureCursorEarlyLoad(bool requested){
-  constexpr char filename[]="renodx-wuwa-enhancer.addon64";
+  constexpr auto& filename=rats::addon::filename;
+  constexpr char old_filename[]="renodx-wuwa-enhancer.addon64";
   constexpr char key[]="LoadFromDllMain";
   size_t size=0;
   std::string list;
@@ -17,16 +17,17 @@ void ConfigureCursorEarlyLoad(bool requested){
     list.resize(size);
   }
   std::string updated;
-  bool found=false;
+  bool found=false, legacy=false;
   for(size_t pos=0;pos<list.size();){
     const auto end=list.find('\0',pos);
     const auto entry=list.substr(pos,end-pos);
     if(_stricmp(entry.c_str(),filename)==0)found=true;
+    else if(_stricmp(entry.c_str(),old_filename)==0)legacy=true;
     else if(!entry.empty()){updated+=entry;updated.push_back('\0');}
     if(end==list.npos)break;
     pos=end+1;
   }
-  if(found==requested)return;
+  if(found==requested && !legacy)return;
   // Keep the other addons in their existing order.
   if(requested)updated.append(filename,sizeof(filename));
   reshade::set_config_value(nullptr,"ADDON",key,updated.empty()?nullptr:updated.data(),updated.size());
@@ -40,6 +41,7 @@ void InitializeBackgroundCursor(){
   int profile=1;
   reshade::get_config_value(nullptr,kPresetLibrarySection,"Enhancer.Preset",profile);
   LoadBackgroundCursor(std::clamp(profile,0,3));
+  ConfigureCursorEarlyLoad(background_cursor_requested);
 }
 template<class T> void LoadUiValue(const HudControl& group,const char* field,T* value) {
   const auto legacy=std::string("WuWaEnhancer.UI.")+(group.label=="WavesLine"?"Terminal / phone menu":group.label);
@@ -152,15 +154,7 @@ inline std::string LoadedVersion(HMODULE module) {
          + std::to_string(LOWORD(version.dwFileVersionLS));
 }
 
-ImVec4 TintColor(ImGuiCol style, uint32_t tint) {
-  const auto accent = ImVec4(((tint >> 16) & 255) / 255.f, ((tint >> 8) & 255) / 255.f, (tint & 255) / 255.f, 1.f);
-  auto color = ImGui::GetStyleColorVec4(style);
-  float hue, saturation, value, accent_hue, accent_saturation, accent_value;
-  ImGui::ColorConvertRGBtoHSV(accent.x, accent.y, accent.z, accent_hue, accent_saturation, accent_value);
-  ImGui::ColorConvertRGBtoHSV(color.x, color.y, color.z, hue, saturation, value);
-  ImGui::ColorConvertHSVtoRGB(accent_hue, saturation, value, color.x, color.y, color.z);
-  return color;
-}
+using rats::ui::TintColor;
 
 bool DrawLink(const char* label, const char* base, const char* path, uint32_t color, int remaining) {
   ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 5.f);
@@ -245,7 +239,7 @@ void DrawRuntime(reshade::api::effect_runtime* runtime) {
           {"RenoDX Wuthering Waves",GetModuleHandleW(L"renodx-wutheringwaves.addon64")}}}) {
         if(!refreshed || modules[index]!=component.second) {
           modules[index]=component.second;
-          versions[index]=index==0?std::string(kEnhancerVersion):LoadedVersion(component.second);
+          versions[index]=index==0?std::string(rats::addon::version):LoadedVersion(component.second);
         }
         ++index;
       }
@@ -484,9 +478,7 @@ void Draw(reshade::api::effect_runtime* runtime) {
   }
 
   ImGui::PushFont(nullptr,ImGui::GetStyle().FontSizeBase);
-  ImGui::PushID("WuWaEnhancerMenu");
-  ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding,2.f);
-  ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,ImVec2(6.f,2.f));
+  rats::ui::Frame frame;
   const auto matches=[&](const std::string& name){return i18n::Matches(name,search);};
   constexpr const char* profile_names[]={"Off","Preset #1","Preset #2","Preset #3"};
   int selected_profile=enhancer_profile;
@@ -497,49 +489,16 @@ void Draw(reshade::api::effect_runtime* runtime) {
     reshade::set_config_value(nullptr,kPresetLibrarySection,"Enhancer.Preset",selected_profile);
   }
   if(!enhancer_profile){
-    ImGui::PopStyleVar(2);ImGui::PopID();ImGui::PopFont();return;
+    rats::ui::About(i18n::Tr("Account risk"),i18n::Tr(rats::ui::risk_text));
+    ImGui::PopFont();return;
   }
-  ImGui::SetNextItemWidth(-1.f);
-  ImGui::InputTextWithHint("##search",i18n::Tr("Search all settings..."),search,IM_ARRAYSIZE(search));
-  ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.f);
-  ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8.f, 3.f));
-  ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.5f, 0.5f));
-  constexpr const char* pages[] = {"System & About", "UI", "Graphics", "FPS", "CVars", "Camera", "Input"};
-  constexpr uint32_t PAGE_COLORS[]={0xA6B1C2,0x4EA8DE,0x77B99A,0xD8B46A,0xAE91D5,0x71B8C2,0xBD987C};
-  std::array<float, std::size(pages)> widths;
-  const float spacing = ImGui::GetStyle().ItemInnerSpacing.x;
-  const float available_width = ImGui::GetContentRegionAvail().x;
-  float minimum_width = spacing * (std::size(pages) - 1);
-  for (size_t index = 0; index < std::size(pages); ++index) {
-    widths[index] = ImGui::CalcTextSize(i18n::Tr(pages[index])).x + ImGui::GetStyle().FramePadding.x * 2.f;
-    minimum_width += widths[index];
-  }
-  if (search[0] != '\0') {
-    if (ImGui::SmallButton(i18n::Label("Clear search"))) search[0] = '\0';
-  } else {
-    const bool overflow = minimum_width > available_width;
-    const float extra_width = std::max(0.f, available_width - minimum_width) / std::size(pages);
-    const float height = ImGui::GetFrameHeight() + (overflow ? ImGui::GetStyle().ScrollbarSize : 0.f);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.f, 0.f));
-    ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 0.f);
-    ImGui::SetNextWindowContentSize(ImVec2(std::max(minimum_width, available_width), ImGui::GetFrameHeight()));
-    if (ImGui::BeginChild("Pages", ImVec2(available_width, height), ImGuiChildFlags_None,
-                          ImGuiWindowFlags_NoBackground | (overflow ? ImGuiWindowFlags_HorizontalScrollbar | ImGuiWindowFlags_AlwaysHorizontalScrollbar : ImGuiWindowFlags_NoScrollbar))) {
-      if (!overflow) ImGui::SetScrollX(0.f);
-      for (int index = 0; index < static_cast<int>(std::size(pages)); ++index) {
-        if (index != 0) ImGui::SameLine(0.f, spacing);
-        ImGui::PushStyleColor(ImGuiCol_Button, TintColor(page == index ? ImGuiCol_TabSelected : ImGuiCol_Tab, PAGE_COLORS[index]));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, TintColor(ImGuiCol_TabHovered, PAGE_COLORS[index]));
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive, TintColor(ImGuiCol_TabSelected, PAGE_COLORS[index]));
-        if (ImGui::Button(i18n::Label(pages[index]), ImVec2(widths[index] + extra_width, ImGui::GetFrameHeight()))) page = index;
-        ImGui::PopStyleColor(3);
-      }
-    }
-    ImGui::EndChild();
-    ImGui::PopStyleVar(2);
-  }
-  ImGui::PopStyleVar(3);
-  ImGui::Spacing();
+  const rats::ui::Page pages[] = {
+    {i18n::Label("System & About"),0xA6B1C2}, {i18n::Label("UI"),0x4EA8DE},
+    {i18n::Label("Graphics"),0x77B99A}, {i18n::Label("FPS"),0xD8B46A},
+    {i18n::Label("CVars"),0xAE91D5}, {i18n::Label("Camera"),0x71B8C2},
+    {i18n::Label("Input"),0xBD987C}
+  };
+  rats::ui::Navigation(page,search,pages,i18n::Tr("Search all settings..."),i18n::Label("Clear search"));
   if(page==1 || search[0])ui_menu_binding_until.store(GetTickCount64()+500);
 
   bool found_section=false;
@@ -567,7 +526,7 @@ void Draw(reshade::api::effect_runtime* runtime) {
     DrawCpuTimings();
     ImGui::Spacing();
   }
-  if(section("About",0,matches("About credits support version WuWa Enhancer"))) {
+  if(section("About",0,matches("About credits support version WuWa Enhancer Account risk"))) {
     ImGui::TextWrapped("%s",i18n::Tr("WuWa Enhancer by ItsTheSewerRat"));
     ImGui::SeparatorText(i18n::Tr("Credits & thanks"));
     if(ImGui::BeginTable("credits",2,ImGuiTableFlags_SizingStretchProp|ImGuiTableFlags_RowBg|ImGuiTableFlags_NoSavedSettings)) {
@@ -584,13 +543,12 @@ void Draw(reshade::api::effect_runtime* runtime) {
       ImGui::EndTable();
     }
     ImGui::Spacing();ImGui::Separator();
-    ImGui::Text(i18n::Tr("Enhancer Build: %s"),kEnhancerVersion);
-    ImGui::TextWrapped(i18n::Tr("Built %s at %s"),__DATE__,__TIME__);
+    rats::ui::About(i18n::Tr("Account risk"),i18n::Tr(rats::ui::risk_text));
     ImGui::Spacing();
   }
   if(section("Links",0,matches("Links Discord GitHub Mods Ko-fi Support"))) {
     DrawLink("Discord","https://discord.com/invite/","renodx",0x5865F2,3);ImGui::SameLine();
-    DrawLink("GitHub","https://github.com/","ItsTheSewerRat/RenoDX",0x2B3137,2);ImGui::SameLine();
+    DrawLink("GitHub","https://github.com/","ItsTheSewerRat/rats-enhancer",0x2B3137,2);ImGui::SameLine();
     DrawLink("More Mods","https://github.com/","clshortfuse/renodx/wiki/Mods",0x2B3137,1);
     DrawLink("Ko-fi Rat","https://ko-fi.com/","itsarat",0xFF5A16,2);ImGui::SameLine();
     DrawLink("Ko-fi ShortFuse","https://ko-fi.com/","shortfuse",0xFF5A16,1);
@@ -923,5 +881,5 @@ void Draw(reshade::api::effect_runtime* runtime) {
     }
   }
   if(!found_section)ImGui::TextWrapped("%s",i18n::Tr("No matching settings. Try minimap, party or UI."));
-  ImGui::PopStyleVar(2);ImGui::PopID();ImGui::PopFont();
+  ImGui::PopFont();
 }
