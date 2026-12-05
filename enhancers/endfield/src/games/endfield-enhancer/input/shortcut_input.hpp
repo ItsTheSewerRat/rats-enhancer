@@ -13,12 +13,12 @@ inline bool Matches(reshade::api::effect_runtime* runtime, int binding, int modi
 }
 
 // Single-key toggles tolerate held modifiers unless an active shortcut reserves
-// a matching chord. Capture retains exact modifier matching.
-inline bool Pressed(reshade::api::effect_runtime* runtime, int binding, int modifiers) {
+// a matching chord. Capture and continuous movement retain their own matching rules.
+inline bool Pressed(reshade::api::effect_runtime* runtime, int binding, int modifiers, bool freecam_active) {
   if (Matches(runtime, binding, modifiers, true)) return true;
   const int key = binding & 255;
   if (!key || (binding & ~255) || !runtime->is_key_pressed(key)) return false;
-  const size_t count = std::size(keys);
+  const size_t count = freecam_active ? std::size(keys) : global_shortcut_count;
   for (size_t i = 0; i < count; ++i) {
     auto* other = renodx::utils::settings::FindSetting(keys[i]);
     if (other && (other->value_as_int & 255) == key && (other->value_as_int & ~255)

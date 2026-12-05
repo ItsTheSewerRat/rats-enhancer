@@ -10,9 +10,7 @@ namespace endfield::runtime_status {
 // AMD and Intel retain their complete adapter-specific driver package version;
 // their Vulkan version encoding must not be interpreted as NVIDIA's scheme.
 inline std::string FormatDriverVersion(uint32_t vendor, uint64_t windows_version, uint32_t nvidia_version = 0) {
-  const char* name = vendor == 0x10de ? "NVIDIA " : vendor == 0x1002 ? "AMD "
-                                                : vendor == 0x8086   ? "Intel "
-                                                                     : "";
+  const char* name = vendor == 0x10de ? "NVIDIA " : vendor == 0x1002 ? "AMD " : vendor == 0x8086 ? "Intel " : "";
   char text[96];
   if (vendor == 0x10de) {
     if (!nvidia_version && windows_version)
@@ -28,4 +26,4 @@ inline std::string FormatDriverVersion(uint32_t vendor, uint64_t windows_version
                 unsigned((windows_version >> 16) & 0xffff), unsigned(windows_version & 0xffff));
   return text;
 }
-}  // namespace endfield::runtime_status
+}

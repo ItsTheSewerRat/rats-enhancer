@@ -9,6 +9,9 @@ namespace endfield::uncensor {
 inline std::atomic_bool allocation_failed = false;
 inline float enabled = 0.f;
 inline std::atomic_bool active = false;
+inline std::atomic_bool force_body_visible = false;
+inline std::atomic<void*> obstruction_camera{nullptr};
+inline std::atomic<ULONGLONG> obstruction_stamp{0};
 inline bool installed = false;
 inline bool unavailable = false;
 inline std::array<uint8_t, 19> installed_entry{};
@@ -24,9 +27,12 @@ inline bool ValidateTargets(const uint8_t* base, const void* pitch, const void* 
 }
 
 inline void HookedProcessPitch(void* camera, enhancer::detail::MethodInfo* method) {
+  // ForceClearDither would undo the scenery fade as well as the body fade.
+  if (camera && camera == obstruction_camera.load() && GetTickCount64() - obstruction_stamp.load() < 100
+      && (active.load() || force_body_visible.load()) && !enhancer::detail::shutting_down.load()) return;
   process_pitch(camera, method);
 
-  if (camera != nullptr && active.load(std::memory_order_relaxed)
+  if (camera != nullptr && (active.load(std::memory_order_relaxed) || force_body_visible.load(std::memory_order_relaxed))
       && !enhancer::detail::shutting_down.load(std::memory_order_relaxed)) {
     reinterpret_cast<CameraMethod>(NativePointer(clear_method))(camera, clear_method);
   }
@@ -41,13 +47,9 @@ inline bool UpdateHook(bool attach) {
 inline void Shutdown();
 inline void OnPresent() {
   using namespace enhancer::detail;
-  if (enabled < .5f) {
-    if (!installed) return;
-    Shutdown();
-    return;
-  }
+  if (enabled < .5f && !force_body_visible.load()) { Shutdown(); return; }
   active.store(enabled >= 0.5f && !unavailable, std::memory_order_relaxed);
-  if (shutting_down.load(std::memory_order_relaxed) || enabled < 0.5f
+  if (shutting_down.load(std::memory_order_relaxed) || (enabled < 0.5f && !force_body_visible.load(std::memory_order_relaxed))
       || installed || unavailable || (present_count != 1 && present_count % 120 != 0)) return;
   if (!compatibility::Allowed(compatibility::Feature::Uncensor) || !ResolveApi()) return;
   Il2CppImage image = FindImage("Gameplay.Beyond.dll");
@@ -94,4 +96,4 @@ inline void Shutdown() {
   }
   enhancer::detail::Log(reshade::log::level::error, "Endfield enhancer: Uncensor camera hook detach failed.");
 }
-}  // namespace endfield::uncensor
+}

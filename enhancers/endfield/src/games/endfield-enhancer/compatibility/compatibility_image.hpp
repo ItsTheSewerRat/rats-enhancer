@@ -57,4 +57,4 @@ struct Image {
     return false;
   }
 };
-}  // namespace endfield::compatibility
+}

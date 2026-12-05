@@ -1,7 +1,5 @@
 #pragma once
 
-#include "renderer_addon.hpp"
-
 #include "../ui/localization/localization.hpp"
 
 #include <array>
@@ -37,9 +35,8 @@ inline std::string LoadedVersion(HMODULE module) {
   if (version.dwSignature != VS_FFI_SIGNATURE) return "Loaded (version unavailable)";
   return std::to_string(HIWORD(version.dwFileVersionMS)) + "."
          + std::to_string(LOWORD(version.dwFileVersionMS)) + "."
-         + std::to_string(HIWORD(version.dwFileVersionLS))
-         + (module == addon_module && LOWORD(version.dwFileVersionLS) == 0
-                ? std::string{} : "." + std::to_string(LOWORD(version.dwFileVersionLS)));
+         + std::to_string(HIWORD(version.dwFileVersionLS)) + "."
+         + std::to_string(LOWORD(version.dwFileVersionLS));
 }
 
 inline std::string DriverVersion(reshade::api::device* device) {
@@ -68,57 +65,61 @@ inline std::string DriverVersion(reshade::api::device* device) {
   return FormatDriverVersion(vendor, 0);
 }
 
-inline void DrawRuntimeInfoRow(const char* label, const std::string& value) {
-  static std::string copied_value;
-  static double copied_until = 0.;
-  ImGui::TableNextRow();
-  for (const char* text : {label, value.c_str()}) {
-    ImGui::TableNextColumn();
-    ImGui::TextWrapped("%s", text);
-    if (ImGui::IsItemHovered()) {
-      ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-      if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
-        ImGui::SetClipboardText(value.c_str());
-        copied_value = value;
-        copied_until = ImGui::GetTime() + 1.5;
-      }
-      ImGui::SetTooltip("%s", (copied_value == value && ImGui::GetTime() < copied_until ? "Copied" : "Click to copy"));
-    }
-  }
-}
-
 inline void Draw(reshade::api::device* device) {
-  if (!ImGui::BeginTable("RuntimeProperties", 2, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_NoSavedSettings)) return;
-  ImGui::TableSetupColumn("Property", ImGuiTableColumnFlags_WidthStretch, .55f);
-  ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch, .45f);
+
+  if (ImGui::BeginTable("RuntimeModules", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
+    ImGui::TableSetupColumn(endfield::localization::Label("Module").c_str(), ImGuiTableColumnFlags_WidthStretch, 1.5f);
+    ImGui::TableSetupColumn(endfield::localization::Label("Status").c_str(), ImGuiTableColumnFlags_WidthStretch, 0.7f);
+    ImGui::TableSetupColumn(endfield::localization::Label("Version").c_str(), ImGuiTableColumnFlags_WidthStretch, 1.f);
+    ImGui::TableHeadersRow();
+    const auto draw_module = [](const char* label, HMODULE handle, bool show_version = true) {
+      ImGui::TableNextRow();
+      ImGui::TableNextColumn();
+      ImGui::TextWrapped("%s", label);
+      ImGui::TableNextColumn();
+      ImGui::TextUnformatted(localization::Translate(handle != nullptr ? "Loaded" : "Not loaded"));
+      ImGui::TableNextColumn();
+      if (!show_version) return;
+      if (handle == nullptr) {
+        ImGui::TextUnformatted("--");
+
+      } else {
+        const auto version = LoadedVersion(handle);
+        ImGui::TextWrapped("%s", version.starts_with("Loaded") ? localization::Translate("Unavailable") : version.c_str());
+      }
+    };
+    constexpr struct {
+      const wchar_t* file;
+      const char* label;
+    } modules[] = {
+        {L"renodx-endfield.addon64", "renodx-endfield.addon64"},
+        {L"sl.interposer.dll", "Streamline (sl.interposer.dll)"}};
+    ImGui::TableNextRow();
+    ImGui::TableNextColumn();
+    ImGui::TextUnformatted(localization::Translate("Renderer"));
+    ImGui::TableNextColumn();
+    ImGui::TextUnformatted(localization::Translate(device != nullptr ? "Initialized" : "Unavailable"));
+    ImGui::TableNextColumn();
+    ImGui::TextUnformatted(device == nullptr ? "--"
+        : device->get_api() == reshade::api::device_api::vulkan ? "Vulkan"
+        : device->get_api() == reshade::api::device_api::d3d11 ? "DX11" : "--");
+    for (const auto& module : modules) draw_module(module.label, GetModuleHandleW(module.file));
+    draw_module("NVIDIA DLSS", GetModuleHandleW(L"nvngx_dlss.dll"));
+    ImGui::EndTable();
+  }
   std::array<char, 256> gpu = {};
-  if (device && device->get_property(reshade::api::device_properties::description, gpu.data())) {
+  if (device != nullptr && device->get_property(reshade::api::device_properties::description, gpu.data())) {
     gpu.back() = '\0';
-    DrawRuntimeInfoRow("GPU", gpu.data());
-  } else DrawRuntimeInfoRow("GPU", "Unavailable");
+    ImGui::Text(endfield::localization::Translate("GPU: %s"), gpu.data());
+  } else {
+    ImGui::TextUnformatted(endfield::localization::Translate("GPU: Unavailable"));
+  }
   static reshade::api::device* driver_device = nullptr;
   static std::string driver_version = "Unavailable";
   if (driver_device != device) {
     driver_device = device;
     driver_version = DriverVersion(device);
   }
-  DrawRuntimeInfoRow("GPU Driver", driver_version);
-  DrawRuntimeInfoRow("Graphics API", device == nullptr ? "Unavailable"
-      : device->get_api() == reshade::api::device_api::vulkan ? "Vulkan"
-      : device->get_api() == reshade::api::device_api::d3d11 ? "DX11" : "Unavailable");
-  ImGui::EndTable();
-  if (!ImGui::BeginTable("RuntimeModules", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_NoSavedSettings)) return;
-  ImGui::TableSetupColumn("Component", ImGuiTableColumnFlags_WidthStretch, .55f);
-  ImGui::TableSetupColumn("Version", ImGuiTableColumnFlags_WidthStretch, .45f);
-  ImGui::TableHeadersRow();
-  DrawRuntimeInfoRow("Endfield Enhancer", LoadedVersion(addon_module));
-  DrawRuntimeInfoRow("RenoDX Endfield", LoadedVersion(endfield::RendererAddon()));
-  for (const auto& module : std::array<std::pair<const char*, const wchar_t*>, 2>{{
-           {"Streamline", L"sl.interposer.dll"},
-           {"NVIDIA DLSS", L"nvngx_dlss.dll"}}}) {
-    DrawRuntimeInfoRow(module.first, LoadedVersion(GetModuleHandleW(module.second)));
-  }
-  ImGui::EndTable();
-  ImGui::Spacing();
+  ImGui::TextWrapped(endfield::localization::Translate("GPU Driver: %s"), localization::Message(driver_version).c_str());
 }
 }

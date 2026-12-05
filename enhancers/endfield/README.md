@@ -1,7 +1,7 @@
-# Endfield Enhancer
+# Endfield Enhancer 1.6.0 (legacy)
 
-Graphics, entity visibility, HUD and input controls for Arknights: Endfield. [Feature details and compatibility](src/games/endfield-enhancer/README.md).
+This branch preserves the full Endfield Enhancer, including its camera, native menu, screenshot and tracker features. The maintained edition is on the `endfield` branch.
 
-Install ReShade with full add-on support. Place `renodx-endfield-enhancer.addon64` beside the game's ReShade DLL. Both editions use this filename. Install one edition at a time.
+Run `./scripts/build.ps1 -Game endfield -Test` from the root. The legacy build generates Vulkan declarations from the pinned glad registry and sets up its Python dependencies in a private build environment. The optional historical Vulkan loader is available through the CMake option `RATS_ENDFIELD_LEGACY_LOADER`.
 
-Run `./scripts/build.ps1 -Game endfield -Test` from the repository root. DX11 shaders are generated from the supplied HLSL using the Windows SDK's FXC compiler. The private RenoDX utility snapshot in `src/utils` preserves the released addon's allocator compatibility. Third-party notices are in [licenses](licenses/).
+The addon uses the original filename `renodx-endfield-enhancer.addon64`. Install one edition at a time beside Endfield's ReShade DLL. Third-party notices are in [licenses](licenses/).

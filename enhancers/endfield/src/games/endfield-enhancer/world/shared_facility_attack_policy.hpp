@@ -46,4 +46,4 @@ inline bool ParseEntities(std::string_view text, std::vector<uint64_t>* entities
   *entities = std::move(parsed);
   return true;
 }
-}  // namespace endfield::shared_facilities::combat
+}

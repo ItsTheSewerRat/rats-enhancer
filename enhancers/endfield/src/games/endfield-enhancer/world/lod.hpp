@@ -96,7 +96,7 @@ inline bool ApplyForceHighestGeometryLod() {
   pipeline_object = current_pipeline;
 
   Il2CppMethod toggle = nullptr;
-  if (enabled || force_lod0_applied) {
+  if ((enabled && !force_lod0_applied) || (!enabled && force_lod0_applied)) {
     const auto pipeline_class = object_get_class(current_pipeline);
     toggle = pipeline_class ? class_get_method_from_name(
                                   pipeline_class, enabled ? "EnableForceLOD0" : "DisableForceLOD0", 0)
@@ -111,11 +111,7 @@ inline bool ApplyForceHighestGeometryLod() {
       maximum_lod_captured = true;
     }
     if (current_level != 0 && !WriteInt(set_maximum_lod_level, 0)) return Fail("Setting maximumLODLevel failed; retrying.");
-    // The game's art-tag settings refresh resets the HG biases on the same
-    // pipeline. Reassert on the existing one-second LuaManager tick, including
-    // when maximumLODLevel is still zero. The applied flag tracks restoration
-    // ownership, not the current native culling state.
-    if (!InvokeVoid(toggle, current_pipeline)) return Fail("EnableForceLOD0 call failed; retrying.");
+    if (!force_lod0_applied && !InvokeVoid(toggle, current_pipeline)) return Fail("EnableForceLOD0 call failed; retrying.");
     if (!force_lod0_applied || last_failure) {
       Log(reshade::log::level::info, "Endfield LOD: override applied.");
     }

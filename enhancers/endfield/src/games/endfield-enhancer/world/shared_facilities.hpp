@@ -26,7 +26,7 @@ inline void OnPresent() {
 inline constexpr char kScript[] = R"lua(
 local ok, result = xpcall(function()
 if not LuaUpdate or not Time then return false end
-local name = '__RenoDXMiniSharedFacilities'
+local name = '__RenoDXSharedFacilities'
 if rawget(_G, name) then return true end
 local factory = CS.Beyond.Gameplay.Factory
 local extension = factory.Unsafe.EntityExtensions
@@ -36,6 +36,7 @@ if type(getExtData) ~= 'function' then error('GetExtData is not exposed to Lua')
 if type(setVisibility) ~= 'function' then error('SetVisibilityWithNotify is not exposed to Lua') end
 local manager = CS.UnityEngine.HyperGryph.ECS.EntityManager
 local game = CS.Beyond.Gameplay.GameInstance
+local action = CS.Beyond.Gameplay.Actions.GameAction
 local visibility = factory.Visibility
 -- The inspected setter operates on all 32 bits. Do not borrow EXTERNAL:
 -- cutscenes use it. Never acquire an already-cleared bit from another mod.
@@ -214,11 +215,7 @@ local function apply()
     local searched, classified = started, started
     local wanted, categories = {}, {}
     if s.mask ~= 0 and not s.failure then
-        -- GameAction now converts this query to List<UnitId>. Visibility and
-        -- restoration require the original generation-bearing ECS entities.
-        local remote = game.remoteFactoryManager
-        if not remote then return end
-        local entities = remote:GetLogicSocialEntityInCurMap(em, owner, nil)
+        local entities = action.FacSearchSocialEntitiesInCurMap(owner, nil)
         if profile then searched=clock.realtimeSinceStartupAsDouble or clock.realtimeSinceStartup end
         if entities then
             for i = 0, entities.Count - 1 do
@@ -326,4 +323,4 @@ if not ok then print('RenoDX shared facilities: ' .. tostring(result)) end
 if not ok then return false, tostring(result) end
 return result
 )lua";
-}  // namespace endfield::shared_facilities
+}

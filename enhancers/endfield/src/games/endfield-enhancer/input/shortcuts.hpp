@@ -1,24 +1,38 @@
 #pragma once
 
-#include <unordered_map>
-#include <vector>
-
-#include "../../../utils/settings.hpp"
 #include "../ui/localization/localization.hpp"
+
+#include "../tracker/tracker.hpp"
+#include "../audio/field_player.hpp"
+#include "../ui/utility_wheel.hpp"
 
 namespace endfield::shortcuts {
 using renodx::utils::settings::Setting;
-static Setting* capturing = nullptr;
-static int capture_frame = 0;
-static int capture_started = 0;
-inline std::vector<std::string> keys;
-inline std::vector<Setting*> bindings;
-inline std::unordered_map<Setting*, std::function<void()>> actions;
-inline Setting* Create(const std::string& key, float default_key, const std::string& label, const char* section) {
-  keys.push_back(key);
-  auto* setting = new Setting{.key = key, .value_type = renodx::utils::settings::SettingValueType::INTEGER, .default_value = default_key, .label = label, .section = section, .max = 2047.f};
-  bindings.push_back(setting);
-  return setting;
+inline Setting* capturing = nullptr;
+inline int capture_frame = 0;
+inline int capture_started = 0;
+inline std::string message;
+inline Setting* message_owner = nullptr;
+inline constexpr size_t global_shortcut_count = 26;
+inline constexpr const char* keys[] = {"ShortcutFreeCamera", "ShortcutHideUI", "ShortcutFirstPerson",
+                                       "ShortcutHideUID", "ShortcutHideLatencyBar", "ShortcutHidePing", "ShortcutHideQuestLog",
+                                       "ShortcutHideMap", "ShortcutHideMapButtons", "ShortcutHideMenuButtons", "ShortcutHideUtilityWheel", "ShortcutHideLowEnergy", "ShortcutTracker", "ShortcutFieldPlayerHidden",
+                                       "ShortcutWorldFreeze", "ShortcutPlayerNext", "ShortcutPlayerPrevious", "ShortcutPlayerPause",
+                                       "ShortcutIsometric", "ShortcutIsometricMode", "ShortcutIsometricLeft", "ShortcutIsometricRight", "ShortcutIsometricUp", "ShortcutIsometricDown",
+                                       "ShortcutUtilityWheelPage", "ShortcutFreeCameraFreeze",
+                                       "ShortcutFreeExit", "ShortcutFreeForward", "ShortcutFreeBackward", "ShortcutFreeLeft", "ShortcutFreeRight",
+                                       "ShortcutFreeDown", "ShortcutFreeUp", "ShortcutFreeBoost", "ShortcutFreeSlow"};
+
+inline Setting* Create(const char* key, float default_key, const char* label, const char* section) {
+  return new Setting{.key = key, .value_type = renodx::utils::settings::SettingValueType::INTEGER, .default_value = default_key, .label = label, .section = section, .max = 2047.f};
+}
+
+inline bool Conflicts(const Setting* setting, const Setting* other, int binding) {
+  if (!binding || !other || other == setting || other->value_as_int != binding) return false;
+  if (setting->section == other->section) return setting->section != "UI Keybinds";
+
+  return !(setting->section == "Freecam Keybinds" && setting->key != "ShortcutFreeCamera" && setting->key != "ShortcutFreeCameraFreeze")
+         && !(other->section == "Freecam Keybinds" && other->key != "ShortcutFreeCamera" && other->key != "ShortcutFreeCameraFreeze");
 }
 
 #include "./shortcut_input.hpp"
@@ -53,66 +67,48 @@ inline std::string Name(int binding) {
   return result;
 }
 
-inline Setting* FindBinding(const float* target) {
-  if (!target || !renodx::utils::settings::settings) return nullptr;
-  for (const auto* setting : *renodx::utils::settings::settings) {
-    if (setting->binding == target)
-      return renodx::utils::settings::FindSetting("Shortcut" + setting->key);
-  }
-  return nullptr;
-}
-
-// Register the remaining binary feature controls using their existing setting keys.
-inline void InitializeFeatureBindings() {
-  auto* settings = renodx::utils::settings::settings;
-  const auto count = settings->size();
-  for (size_t i = 0; i < count; ++i) {
-    const auto* target = (*settings)[i];
-    if (!target->binding || target->labels.size() != 2 || FindBinding(target->binding)) continue;
-    settings->push_back(Create("Shortcut" + target->key, 0, "Toggle " + target->label, "Feature Shortcuts"));
-  }
-}
-
-inline void DrawBinding(Setting* setting) {
+inline bool Draw(Setting* setting) {
   bool changed = false;
   ImGui::PushID(setting->key.c_str());
-  if (ImGui::Button((endfield::localization::Message(setting->value_as_int ? Name(setting->value_as_int) : "Bind") + "###binding").c_str(), ImVec2(-1, 0)))
-    ImGui::OpenPopup("shortcut");
-  ImGui::SetItemTooltip("%s: %s", endfield::localization::Translate(setting->label), Name(setting->value_as_int).c_str());
-  if (ImGui::BeginPopup("shortcut")) {
-    ImGui::TextUnformatted(endfield::localization::Message(Name(setting->value_as_int)).c_str());
-    if (capturing == setting) {
-      capture_frame = ImGui::GetFrameCount();
-      ImGui::SetNextFrameWantCaptureKeyboard(true);
-      ImGui::TextWrapped("%s", endfield::localization::Translate("Press a key or mouse button. Tap and release a modifier to bind it alone. Escape cancels; Delete clears."));
-      if (ImGui::Button(endfield::localization::Label("Cancel").c_str())) capturing = nullptr;
-    } else if (ImGui::Button(endfield::localization::Label("Set hotkey").c_str())) {
-      capturing = setting;
-      capture_frame = capture_started = ImGui::GetFrameCount();
+  if (ImGui::Button((endfield::localization::Message(capturing == setting ? "Press a key..." : Name(setting->value_as_int)) + "###binding").c_str(), ImVec2(180, 0))) {
+    capturing = setting;
+    capture_started = ImGui::GetFrameCount();
+    message.clear();
+  }
+  ImGui::SameLine();
+  ImGui::TextUnformatted(endfield::localization::Translate(setting->label));
+  ImGui::SameLine();
+  if (ImGui::SmallButton(endfield::localization::Label("Clear").c_str())) {
+    setting->Set(0)->Write();
+    capturing = nullptr;
+    message.clear();
+    changed = true;
+  }
+  ImGui::SameLine();
+  if (ImGui::SmallButton(endfield::localization::Label("Reset").c_str())) {
+    bool conflict = false;
+    for (const char* key : keys) {
+      auto* other = renodx::utils::settings::FindSetting(key);
+      if (Conflicts(setting, other, static_cast<int>(setting->default_value))) conflict = true;
     }
-    ImGui::SameLine();
-    if (ImGui::Button(endfield::localization::Label("Clear").c_str())) {
-      setting->Set(0)->Write();
-      capturing = nullptr;
-      changed = true;
-      ImGui::CloseCurrentPopup();
-    }
-    ImGui::SameLine();
-    if (ImGui::Button(endfield::localization::Label("Reset").c_str())) {
+    if (conflict) {
+      message_owner = setting;
+      message = "That shortcut is already assigned. Clear its other binding first.";
+    } else {
       setting->Set(setting->default_value)->Write();
       capturing = nullptr;
+      message.clear();
       changed = true;
-      ImGui::CloseCurrentPopup();
     }
-    ImGui::EndPopup();
-  } else if (capturing == setting) {
-    capturing = nullptr;
   }
+  if (capturing == setting) {
+    capture_frame = ImGui::GetFrameCount();
+    ImGui::SetNextFrameWantCaptureKeyboard(true);
+    ImGui::TextWrapped("%s", endfield::localization::Translate("Press a key or mouse button. Tap and release a modifier to bind it alone. Escape cancels; Delete clears."));
+  }
+  if (message_owner == setting && !message.empty()) ImGui::TextWrapped("%s", endfield::localization::Translate(message));
   ImGui::PopID();
-  if (changed) {
-    renodx::utils::settings::SaveSettings();
-    renodx::utils::settings::SaveGlobalSettings();
-  }
+  return changed;
 }
 
 inline void Set(Setting* setting, float value) {
@@ -129,18 +125,21 @@ inline void Set(Setting* setting, float value) {
 
 inline void OnFrame(reshade::api::effect_runtime* runtime) {
   using namespace renodx::utils::settings;
-  if (!capturing) {
-    bool assigned = false;
-    for (const auto* binding : bindings) assigned |= binding->value_as_int != 0;
-    if (!assigned) return;
-  }
   const bool focused = runtime->get_hwnd() == GetForegroundWindow();
   if (!focused || (capturing && ImGui::GetFrameCount() > capture_frame + 1)) {
     capturing = nullptr;
+    message.clear();
   }
   int modifiers = (runtime->is_key_down(VK_CONTROL) ? 256 : 0)
                   | (runtime->is_key_down(VK_SHIFT) ? 512 : 0)
                   | (runtime->is_key_down(VK_MENU) ? 1024 : 0);
+  namespace iso_input = camera::detail::isometric_input;
+  iso_input::allowed.store(focused && !capturing && !field_player::editing.load()
+      && !ImGui::GetIO().WantCaptureKeyboard && !ImGui::GetIO().WantCaptureMouse);
+  iso_input::modifiers.store(modifiers);
+  iso_input::left_binding.store(renodx::utils::settings::FindSetting("ShortcutIsometricLeft")->value_as_int);
+  iso_input::right_binding.store(renodx::utils::settings::FindSetting("ShortcutIsometricRight")->value_as_int);
+  const bool was_capturing = capturing != nullptr;
   if (capturing && ImGui::GetFrameCount() > capture_started) {
     runtime->block_input_next_frame();
     for (int key = 1; key < 256; ++key) {
@@ -149,38 +148,143 @@ inline void OnFrame(reshade::api::effect_runtime* runtime) {
       if (modifier ? !runtime->is_key_released(key) : !Matches(runtime, key | modifiers, modifiers, true)) continue;
       if (key == VK_ESCAPE) {
         capturing = nullptr;
+        message.clear();
         break;
       }
       if (key == VK_LWIN || key == VK_RWIN) continue;
-      int binding_modifiers = modifiers;
-      if (key == VK_CONTROL) binding_modifiers &= ~256;
-      if (key == VK_SHIFT) binding_modifiers &= ~512;
-      if (key == VK_MENU) binding_modifiers &= ~1024;
-      const int binding = (key == VK_DELETE ? 0 : key | binding_modifiers);
-      Set(capturing, static_cast<float>(binding));
-      capturing = nullptr;
-      SaveSettings();
-      SaveGlobalSettings();
+      const int binding = key == VK_DELETE ? 0 : key | modifiers;
+      bool conflict = false;
+      for (const char* name : keys) {
+        auto* other = FindSetting(name);
+        if (Conflicts(capturing, other, binding)) conflict = true;
+      }
+      if (conflict) {
+        message_owner = capturing;
+        message = "That shortcut is already assigned. Choose another key combination.";
+      } else {
+        Set(capturing, static_cast<float>(binding));
+        capturing = nullptr;
+        message.clear();
+        SaveSettings();
+        SaveGlobalSettings();
+      }
       break;
     }
-  } else if (!capturing && focused && !runtime->is_key_down(VK_LWIN) && !runtime->is_key_down(VK_RWIN)
+  } else if (!capturing && !field_player::editing.load() && focused && !runtime->is_key_down(VK_LWIN) && !runtime->is_key_down(VK_RWIN)
              && !ImGui::GetIO().WantCaptureKeyboard && !ImGui::GetIO().WantCaptureMouse) {
-    bool changed = false;
-    for (auto* binding : bindings) {
-      if (!Pressed(runtime, binding->value_as_int, modifiers)) continue;
-      if (const auto action = actions.find(binding); action != actions.end()) {
-        action->second();
-        continue;
+    bool settings_changed = false;
+    const auto active_view = camera::detail::ReadValues();
+    const auto scroll_stamp = camera::isometric_scroll_stamp.load(std::memory_order_acquire);
+    const auto gameplay_stamp = camera::isometric_gameplay_stamp.load(std::memory_order_acquire);
+    if (active_view.isometric && !camera::detail::freecam::requested.load()
+        && !camera::detail::freecam::active.load() && scroll_stamp && GetTickCount64() - scroll_stamp < 250) {
+      int16_t wheel = 0;
+      runtime->get_mouse_cursor_position(nullptr, nullptr, &wheel);
+      if (wheel) {
+        auto* distance = FindSetting(!active_view.isometric_arpg ? "CameraTopDownDistance" : "CameraIsometricDistance");
+        if (distance) {
+          const float value = std::clamp(distance->GetValue() - static_cast<float>(wheel), 3.f, 60.f);
+          if (value != distance->GetValue()) {
+            Set(distance, value);
+            settings_changed = true;
+          }
+        }
       }
-      auto* target = FindSetting(binding->key.substr(sizeof("Shortcut") - 1));
-      if (!target || (target->is_enabled && !target->is_enabled())) continue;
-      Set(target, target->GetValue() >= .5f ? 0.f : 1.f);
-      changed = true;
     }
-    if (changed) {
+    for (size_t i = 0; i < global_shortcut_count; ++i) {
+      auto* binding = FindSetting(keys[i]);
+      if (!binding || !Pressed(runtime, binding->value_as_int, modifiers, camera::detail::freecam::active.load())) continue;
+      bool consumed = false;
+      if (camera::detail::freecam::active.load()) {
+        for (size_t j = global_shortcut_count; j < std::size(keys); ++j) {
+          auto* control = FindSetting(keys[j]);
+          if (control && (control->value_as_int & 255) == (binding->value_as_int & 255)
+              && (j == global_shortcut_count
+                      ? Pressed(runtime, control->value_as_int, modifiers, true)
+                      : Matches(runtime, control->value_as_int, modifiers, false))) consumed = true;
+        }
+      }
+      if (consumed) continue;
+      if (i == 0) {
+        namespace freecam = camera::detail::freecam;
+        if (!camera::unavailable) freecam::requested.store(!freecam::requested.load());
+      } else if (binding->key == "ShortcutFreeCameraFreeze") {
+        if (!camera::unavailable && !ui_visibility::unavailable.load()
+            && compatibility::Allowed(compatibility::Feature::Camera)
+            && compatibility::Allowed(compatibility::Feature::LuaBridge)) world_freeze::ToggleWithFreecam();
+      } else if (binding->key == "ShortcutWorldFreeze") {
+        namespace freecam = camera::detail::freecam;
+        if (freecam::active.load() && freecam::requested.load()) {
+          const bool enabled = !world_freeze::requested.load();
+          world_freeze::status.store(enabled ? 1 : 4);
+          world_freeze::requested.store(enabled);
+        }
+      } else if (binding->section == "Field Player Keybinds") {
+        if (field_player::requested.load()) {
+          int idle = 0;
+          field_player::control.compare_exchange_strong(idle, binding->key == "ShortcutPlayerNext" ? 1
+              : binding->key == "ShortcutPlayerPrevious" ? 2 : 3);
+        }
+      } else if (binding->section == "Isometric Keybinds") {
+        const auto& key = binding->key;
+        const bool toggle = key == "ShortcutIsometric";
+        const bool mode = key == "ShortcutIsometricMode";
+        const bool side = key == "ShortcutIsometricLeft" || key == "ShortcutIsometricRight";
+        // Alt exposes the native cursor. Rotation must not inherit the wheel
+        // gate, which deliberately leaves visible-cursor scrolling to UI.
+        if (side && (!gameplay_stamp || GetTickCount64() - gameplay_stamp >= 250)) continue;
+        if (side && !camera::detail::isometric_input::ready.load()) continue;
+        if (toggle || ((mode ? camera::isometric >= .5f : active_view.isometric) && !camera::detail::freecam::active.load())) {
+          const bool top_down = !active_view.isometric_arpg;
+          auto* target = FindSetting(toggle ? "CameraIsometric" : mode ? "CameraIsometricMode"
+                                    : side ? (top_down ? "CameraTopDownSide" : "CameraIsometricSide")
+                                           : (top_down ? "CameraTopDownAngle" : "CameraIsometricAngle"));
+          if (target) {
+            float value = target->GetValue();
+            if (toggle || mode) value = value >= .5f ? 0.f : 1.f;
+            else if (side) value = std::remainder(value + (key == "ShortcutIsometricLeft" ? 45.f : -45.f), 360.f);
+            else value = std::clamp(value + (key == "ShortcutIsometricUp" ? 5.f : -5.f), top_down ? 60.f : 20.f, top_down ? 90.f : 80.f);
+            Set(target, value);
+            settings_changed = true;
+          }
+        }
+      } else if (binding->key == "ShortcutUtilityWheelPage") {
+        if (utility_wheel::enabled >= .5f && utility_wheel::requested.load(std::memory_order_acquire)) {
+          utility_wheel::next_page_request.store(GetTickCount64(), std::memory_order_release);
+        }
+      } else if (binding->key == "ShortcutTracker") {
+        auto* target = FindSetting("ActivityTrackerEnabled");
+        if (target && (!target->is_enabled || target->is_enabled())) {
+          Set(target, target->GetValue() >= .5f ? 0.f : 1.f);
+          settings_changed = true;
+        }
+
+      } else {
+        auto* target = FindSetting(i == 2 ? "CameraFirstPerson" : binding->key.substr(sizeof("Shortcut") - 1));
+        if (target && (!target->is_enabled || target->is_enabled())) {
+          if (i == 2 && target->GetValue() < .5f) {
+            camera::detail::freecam::requested.store(false);
+          }
+          Set(target, target->GetValue() >= .5f ? 0.f : 1.f);
+          settings_changed = true;
+        }
+      }
+      if (binding->section != "UI Keybinds") break;
+    }
+    if (settings_changed) {
       SaveSettings();
       SaveGlobalSettings();
     }
   }
+  camera::detail::freecam::Controls controls;
+  bool* actions[] = {&controls.exit, &controls.forward, &controls.backward, &controls.left, &controls.right,
+                     &controls.down, &controls.up, &controls.boost, &controls.slow};
+  for (size_t i = 0; i < std::size(actions); ++i) {
+    auto* binding = FindSetting(keys[i + global_shortcut_count]);
+    *actions[i] = binding && (i == 0
+                                 ? Pressed(runtime, binding->value_as_int, modifiers, camera::detail::freecam::active.load())
+                                 : Matches(runtime, binding->value_as_int, modifiers, false));
+  }
+  camera::detail::freecam::OnFrame(runtime, controls, !was_capturing);
 }
-}  // namespace endfield::shortcuts
+}

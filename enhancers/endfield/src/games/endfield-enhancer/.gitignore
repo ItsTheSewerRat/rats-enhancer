@@ -1,10 +1,5 @@
-*.log
-*.exe
-*.obj
-*.pdb
-*.ilk
-*.lib
-*.exp
-tests/output/
-build-local.cmd
-configure-local.cmd
+# Keep the addon regression suites versioned despite the repository-wide tests/ rule.
+!tests/
+!tests/**
+__pycache__/
+/AGENTS.md

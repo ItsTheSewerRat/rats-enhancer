@@ -1,0 +1,3336 @@
+{
+  "  Claim": [
+    "tracker/tracker.hpp:1125"
+  ],
+  "  Completed": [
+    "tracker/tracker.hpp:1125",
+    "tracker/tracker.hpp:1126"
+  ],
+  "  In Progress": [
+    "tracker/tracker.hpp:1125",
+    "tracker/tracker.hpp:1126"
+  ],
+  " - Claim": [
+    "tracker/tracker.hpp:1082",
+    "tracker/tracker.hpp:711"
+  ],
+  " [excluded from total]": [
+    "tracker/tracker.hpp:544"
+  ],
+  " | %lldh %02lldm": [
+    "tracker/tracker.hpp:1186"
+  ],
+  " | Delivering": [
+    "tracker/tracker.hpp:1179"
+  ],
+  " | Expired": [
+    "tracker/tracker.hpp:1179"
+  ],
+  " | Full": [
+    "tracker/tracker.hpp:1131"
+  ],
+  " | Full %lldh %02lldm": [
+    "tracker/tracker.hpp:1133"
+  ],
+  " | Pick Up Package": [
+    "tracker/tracker.hpp:1178"
+  ],
+  "%.0f FPS": [
+    "addon.cpp:243",
+    "addon.cpp:266",
+    "addon.cpp:289"
+  ],
+  "%.0f degrees": [
+    "addon.cpp:1107"
+  ],
+  "%.0f m": [
+    "addon.cpp:1790"
+  ],
+  "%.1f deg": [
+    "addon.cpp:578",
+    "addon.cpp:598",
+    "addon.cpp:618",
+    "addon.cpp:833",
+    "addon.cpp:865",
+    "addon.cpp:876",
+    "addon.cpp:908"
+  ],
+  "%.1f m": [
+    "addon.cpp:844",
+    "addon.cpp:887"
+  ],
+  "%.1f m/s": [
+    "addon.cpp:439"
+  ],
+  "%.1f s": [
+    "addon.cpp:1762",
+    "addon.cpp:964"
+  ],
+  "%.1f%% Complete%s": [
+    "tracker/tracker.hpp:1082"
+  ],
+  "%.1fx": [
+    "addon.cpp:1593",
+    "addon.cpp:1620",
+    "addon.cpp:1647",
+    "addon.cpp:1674"
+  ],
+  "%.2f m": [
+    "addon.cpp:1119",
+    "addon.cpp:1131",
+    "addon.cpp:518",
+    "addon.cpp:538",
+    "addon.cpp:558",
+    "addon.cpp:664",
+    "addon.cpp:718"
+  ],
+  "%.2f ms": [
+    "addon.cpp:1897"
+  ],
+  "%.2f s": [
+    "addon.cpp:1748",
+    "addon.cpp:1840",
+    "addon.cpp:676"
+  ],
+  "%.2fx": [
+    "addon.cpp:478"
+  ],
+  "%d Ready / %d %s": [
+    "tracker/tracker.hpp:1121"
+  ],
+  "%s  %02lldh %02lldm": [
+    "tracker/tracker.hpp:916"
+  ],
+  "%s  %lldd %02lld:%02lld": [
+    "tracker/tracker.hpp:917"
+  ],
+  "%s / %s  |  %s %lldh %02lldm": [
+    "tracker/tracker.hpp:1104"
+  ],
+  "%s / %s Delivered%s": [
+    "tracker/tracker.hpp:1177"
+  ],
+  "%s / %s Muck": [
+    "tracker/tracker.hpp:1123"
+  ],
+  "%s Claimable": [
+    "tracker/tracker.hpp:1081"
+  ],
+  "%s in %lld:%02lld:%02lld": [
+    "tracker/tracker.hpp:735"
+  ],
+  "%s remaining this week": [
+    "tracker/tracker.hpp:723"
+  ],
+  "%s unfinished / %s slots; %s available, %d in progress": [
+    "tracker/tracker.hpp:719"
+  ],
+  "%s ~%lldh %02lldm": [
+    "tracker/tracker_format.hpp:18"
+  ],
+  "%s: %02lldh %02lldm": [
+    "tracker/tracker.hpp:485"
+  ],
+  "%s: %lldd %02lld:%02lld:%02lld": [
+    "tracker/tracker.hpp:486"
+  ],
+  "%s: unavailable": [
+    "tracker/tracker.hpp:482"
+  ],
+  "(inherited)": [
+    "ui/ui_visibility.hpp:162"
+  ],
+  "+ / - Edit playlist": [
+    "audio/field_player_script.hpp:266"
+  ],
+  "0 keeps the original opacity; 100 is invisible. Transparent controls remain interactive.": [
+    "ui/ui_visibility.hpp:200"
+  ],
+  "< Playlists": [
+    "audio/field_player_script.hpp:204"
+  ],
+  "A clue exchange is underway, its reward collection was observed, or missing clues were skipped today.": [
+    "tracker/tracker.hpp:515"
+  ],
+  "A hook allocation failed. You can retry without resetting your settings.": [
+    "addon.cpp:207"
+  ],
+  "ACTIVITY AVAILABLE": [
+    "tracker/tracker_hud_script.hpp:523"
+  ],
+  "ACTIVITY RECORD": [
+    "tracker/tracker_hud_script.hpp:639"
+  ],
+  "ACTIVITY SKIPPED": [
+    "tracker/tracker_hud_script.hpp:524"
+  ],
+  "ACTIVITY UPDATED": [
+    "tracker/tracker_hud_script.hpp:523",
+    "tracker/tracker_hud_script.hpp:528"
+  ],
+  "ADDED TO DAILIES": [
+    "tracker/tracker_hud_script.hpp:368"
+  ],
+  "AIC Hub": [
+    "ui/ui_visibility_elements.hpp:30"
+  ],
+  "AIC Placeholder": [
+    "ui/ui_visibility_elements.hpp:26"
+  ],
+  "ALL TRACKED ACTIVITIES COMPLETE": [
+    "tracker/tracker.hpp:1227"
+  ],
+  "AMD {0}": [
+    "ui/localization/messages.json"
+  ],
+  "ARPG": [
+    "addon.cpp:642",
+    "addon.cpp:829",
+    "addon.cpp:840",
+    "addon.cpp:851",
+    "addon.cpp:861",
+    "addon.cpp:944"
+  ],
+  "About": [
+    "addon.cpp:1934",
+    "ui/menu.hpp:174"
+  ],
+  "About Endfield Enhancer": [
+    "addon.cpp:1933"
+  ],
+  "Active": [
+    "ui/utility_wheel.hpp:191"
+  ],
+  "Activity Animations": [
+    "tracker/tracker.hpp:791"
+  ],
+  "Activity Record": [
+    "addon.cpp:1487",
+    "addon.cpp:1488",
+    "addon.cpp:1509",
+    "addon.cpp:1519",
+    "addon.cpp:1520",
+    "compatibility/compatibility.hpp:77",
+    "ui/menu.hpp:158",
+    "ui/menu.hpp:176",
+    "ui/ui_visibility.hpp:87",
+    "ui/ui_visibility.hpp:96"
+  ],
+  "Activity Record Auto-Hide": [
+    "addon.cpp:1505"
+  ],
+  "Add songs": [
+    "audio/field_player_script.hpp:229"
+  ],
+  "Adds management shortcuts and native team switching to the utility wheel.": [
+    "addon.cpp:1177"
+  ],
+  "Adds rotation while keeping normal mouse and controller input.": [
+    "addon.cpp:575",
+    "addon.cpp:595",
+    "addon.cpp:615"
+  ],
+  "Adjust camera and first person settings.": [
+    "ui/menu.hpp:165"
+  ],
+  "Adjust entity population and visibility.": [
+    "ui/menu.hpp:163"
+  ],
+  "Adjust rendering quality.": [
+    "ui/menu.hpp:162"
+  ],
+  "Adjust the opening height.": [
+    "addon.cpp:762"
+  ],
+  "Adjust the opening width.": [
+    "addon.cpp:750"
+  ],
+  "Adjusts how far NPC models remain loaded.": [
+    "addon.cpp:1589"
+  ],
+  "Adjusts how far enemies remain loaded.": [
+    "addon.cpp:1643"
+  ],
+  "Adjusts how quickly background NPCs load.": [
+    "addon.cpp:1850"
+  ],
+  "Adjusts the loading distance for background crowds.": [
+    "addon.cpp:1616"
+  ],
+  "Adjusts the loading distance for interactive objects, such as teleporters.": [
+    "addon.cpp:1670"
+  ],
+  "Adventure Book": [
+    "ui/ui_visibility_elements.hpp:47"
+  ],
+  "After Cultivation": [
+    "tracker/tracker_format.hpp:16"
+  ],
+  "After Planting": [
+    "tracker/tracker_format.hpp:16"
+  ],
+  "After Watering": [
+    "tracker/tracker_format.hpp:16"
+  ],
+  "All Coordinates": [
+    "ui/camera_bookmarks.hpp:180"
+  ],
+  "All Sections": [
+    "tracker/tracker.hpp:231"
+  ],
+  "All Tags": [
+    "ui/camera_bookmarks.hpp:185"
+  ],
+  "All sections": [
+    "tracker/tracker.hpp:771"
+  ],
+  "All slots available": [
+    "tracker/tracker.hpp:642"
+  ],
+  "Allowance used: %s / %s": [
+    "tracker/tracker.hpp:728"
+  ],
+  "Also switch to the combat view during attacks and skills.": [
+    "addon.cpp:974"
+  ],
+  "Alt + {0}": [
+    "ui/localization/messages.json"
+  ],
+  "Ambient NPC Distance": [
+    "addon.cpp:1614"
+  ],
+  "Ambient Occlusion": [
+    "addon.cpp:1376",
+    "ui/menu.hpp:188"
+  ],
+  "An output collection was observed in each selected manufacturing cabin this server day.": [
+    "tracker/tracker.hpp:514"
+  ],
+  "Animation Facing": [
+    "addon.cpp:1080"
+  ],
+  "Apply Tags": [
+    "ui/camera_bookmarks.hpp:235"
+  ],
+  "Archery Range": [
+    "tracker/tracker_model.hpp:17"
+  ],
+  "At capacity": [
+    "tracker/tracker.hpp:735"
+  ],
+  "Attack Button": [
+    "ui/ui_visibility_elements.hpp:74"
+  ],
+  "Auto-Hide": [
+    "addon.cpp:1506"
+  ],
+  "Auto-Watering": [
+    "tracker/tracker.hpp:436",
+    "tracker/tracker_hud_script.hpp:559"
+  ],
+  "Auto-hide": [
+    "ui/ui_visibility.hpp:137",
+    "ui/ui_visibility.hpp:156"
+  ],
+  "Auto-hide after idle timeout": [
+    "ui/ui_auto_hide.hpp:94",
+    "ui/ui_visibility.hpp:203"
+  ],
+  "Auto-hide delay (seconds)": [
+    "ui/ui_auto_hide.hpp:96",
+    "ui/ui_visibility.hpp:206"
+  ],
+  "Automatic rules apply while the element's manual Hide toggle is off.": [
+    "addon.cpp:1498"
+  ],
+  "Background FPS Limit": [
+    "addon.cpp:283"
+  ],
+  "Battle Pass": [
+    "ui/ui_visibility_elements.hpp:51"
+  ],
+  "Blend into the conversation camera and back.": [
+    "addon.cpp:821"
+  ],
+  "Body": [
+    "addon.cpp:1083"
+  ],
+  "CLAIM": [
+    "tracker/tracker_format.hpp:44",
+    "tracker/tracker_format.hpp:55"
+  ],
+  "COMPLETE (+1 daily)": [
+    "tracker/tracker.hpp:532"
+  ],
+  "Cabin Collection: {0}": [
+    "tracker/tracker.hpp:1277"
+  ],
+  "Cabin Output Collected": [
+    "tracker/tracker_hud_script.hpp:544"
+  ],
+  "Cabin Output Ready": [
+    "tracker/tracker_hud_script.hpp:544"
+  ],
+  "Cabin Production Updated": [
+    "tracker/tracker_hud_script.hpp:544"
+  ],
+  "Camera": [
+    "addon.cpp:449",
+    "ui/menu.hpp:158"
+  ],
+  "Camera Collision": [
+    "addon.cpp:650"
+  ],
+  "Camera Controls": [
+    "addon.cpp:1137",
+    "addon.cpp:1143",
+    "addon.cpp:1149",
+    "addon.cpp:1155",
+    "addon.cpp:351",
+    "addon.cpp:374",
+    "addon.cpp:436",
+    "addon.cpp:447",
+    "addon.cpp:457",
+    "addon.cpp:474",
+    "addon.cpp:494",
+    "ui/menu.hpp:178"
+  ],
+  "Camera Distance": [
+    "addon.cpp:839",
+    "addon.cpp:882"
+  ],
+  "Camera Motion": [
+    "addon.cpp:1090"
+  ],
+  "Camera Position": [
+    "addon.cpp:514",
+    "addon.cpp:534",
+    "addon.cpp:554",
+    "ui/menu.hpp:185"
+  ],
+  "Camera Rotation": [
+    "addon.cpp:574",
+    "addon.cpp:594",
+    "addon.cpp:614",
+    "ui/menu.hpp:186"
+  ],
+  "Camera Save Name": [
+    "ui/camera_bookmarks.hpp:144"
+  ],
+  "Camera controls unavailable for this game build or modified camera code.": [
+    "addon.cpp:1136"
+  ],
+  "Camera field of view outside first person.": [
+    "addon.cpp:495"
+  ],
+  "Camera mesh": [
+    "compatibility/compatibility.hpp:67"
+  ],
+  "Camera operation failed. Check that freecam and the character are available.": [
+    "ui/camera_bookmarks.hpp:275"
+  ],
+  "Camera position loaded.": [
+    "ui/camera_bookmarks.hpp:274"
+  ],
+  "Camera position saved.": [
+    "ui/camera_bookmarks.hpp:273"
+  ],
+  "Camera state was not valid; the original camera was preserved.": [
+    "addon.cpp:1154"
+  ],
+  "Camera-Facing Labels": [
+    "addon.cpp:809"
+  ],
+  "Cancel": [
+    "audio/field_player_script.hpp:245"
+  ],
+  "Cap": [
+    "tracker/tracker.hpp:1105"
+  ],
+  "Capped": [
+    "tracker/tracker.hpp:735"
+  ],
+  "Capture performance (30 seconds)": [
+    "addon.cpp:199"
+  ],
+  "Capturing. Close the overlay and reproduce the stutter.": [
+    "addon.cpp:203"
+  ],
+  "Change View During Combat": [
+    "addon.cpp:930"
+  ],
+  "Change View When Attacking": [
+    "addon.cpp:972"
+  ],
+  "Character Coordinates": [
+    "ui/camera_bookmarks.hpp:147",
+    "ui/camera_bookmarks.hpp:221"
+  ],
+  "Character Foot Bar": [
+    "ui/ui_visibility_elements.hpp:77"
+  ],
+  "Character Only": [
+    "ui/camera_bookmarks.hpp:184"
+  ],
+  "Character: {0}": [
+    "ui/camera_bookmarks.hpp:37"
+  ],
+  "Characters": [
+    "ui/ui_visibility_elements.hpp:45"
+  ],
+  "Choose a circular or oval opening.": [
+    "addon.cpp:728"
+  ],
+  "Choose a group, then edit its defaults or override an individual element. Hide takes priority over reveal rules.": [
+    "ui/ui_visibility.hpp:85"
+  ],
+  "Choose one gameplay camera mode. Each mode keeps its own settings.": [
+    "addon.cpp:324"
+  ],
+  "Circle": [
+    "addon.cpp:729"
+  ],
+  "Claim Rewards": [
+    "tracker/tracker_script.hpp:765"
+  ],
+  "Clear": [
+    "input/shortcuts.hpp:81"
+  ],
+  "Clear Filters": [
+    "ui/camera_bookmarks.hpp:205"
+  ],
+  "Clear saved Hide setting": [
+    "ui/ui_visibility.hpp:120"
+  ],
+  "Clear search": [
+    "ui/menu.hpp:209"
+  ],
+  "Clear the trial to reach the daily goal. Abandoning does not count.": [
+    "tracker/tracker.hpp:512"
+  ],
+  "Click Destination": [
+    "tracker/tracker.hpp:612"
+  ],
+  "Closes the opening left by the hidden head.": [
+    "addon.cpp:1018"
+  ],
+  "Closest First": [
+    "addon.cpp:1730"
+  ],
+  "Clue Exchange Started": [
+    "tracker/tracker_hud_script.hpp:551"
+  ],
+  "Clue exchange": [
+    "tracker/tracker_script.hpp:599"
+  ],
+  "Clues: {0}": [
+    "tracker/tracker_hud_script.hpp:552"
+  ],
+  "Collect Muck to reach your goal.": [
+    "tracker/tracker.hpp:511"
+  ],
+  "Collect exchange rewards": [
+    "tracker/tracker.hpp:444"
+  ],
+  "Collect music at the Phonograph": [
+    "audio/field_player_script.hpp:261"
+  ],
+  "Collectable": [
+    "tracker/tracker.hpp:447"
+  ],
+  "Collected": [
+    "tracker/tracker.hpp:1122",
+    "tracker/tracker.hpp:1168",
+    "tracker/tracker.hpp:1171"
+  ],
+  "Collection": [
+    "audio/field_player_script.hpp:201"
+  ],
+  "Collision Recovery Delay": [
+    "addon.cpp:671"
+  ],
+  "Combat HUD": [
+    "ui/ui_visibility.hpp:41"
+  ],
+  "Combat HUD Backgrounds": [
+    "ui/ui_visibility_elements.hpp:22"
+  ],
+  "Combat View": [
+    "addon.cpp:941"
+  ],
+  "Combo Skills": [
+    "ui/ui_visibility_elements.hpp:73"
+  ],
+  "Compact Mode": [
+    "tracker/tracker.hpp:790"
+  ],
+  "Complete for this reset period": [
+    "tracker/tracker.hpp:650"
+  ],
+  "Complete once per day after harvesting and any required replanting.": [
+    "tracker/tracker.hpp:509"
+  ],
+  "Complete the current daily world quest.": [
+    "tracker/tracker.hpp:518"
+  ],
+  "Completed": [
+    "tracker/tracker.hpp:1122",
+    "tracker/tracker.hpp:1168",
+    "tracker/tracker.hpp:1171"
+  ],
+  "Completion Debug": [
+    "tracker/tracker.hpp:496"
+  ],
+  "Configure automatic activity tracking and server reset timers.": [
+    "ui/menu.hpp:168"
+  ],
+  "Configure the utility wheel and game UI visibility.": [
+    "ui/menu.hpp:166"
+  ],
+  "Confirm": [
+    "audio/field_player_script.hpp:282"
+  ],
+  "Confirm Delete": [
+    "ui/camera_bookmarks.hpp:261"
+  ],
+  "Connection / Account": [
+    "ui/ui_visibility.hpp:43"
+  ],
+  "Context and reveal rules": [
+    "ui/ui_visibility.hpp:215"
+  ],
+  "Context rules": [
+    "ui/ui_visibility.hpp:138",
+    "ui/ui_visibility.hpp:157"
+  ],
+  "Contingency Contract Information": [
+    "ui/ui_visibility_elements.hpp:36"
+  ],
+  "Control Center": [
+    "ui/ui_visibility_elements.hpp:31"
+  ],
+  "Controller Messages": [
+    "ui/ui_visibility_elements.hpp:54"
+  ],
+  "Controller Missions": [
+    "ui/ui_visibility_elements.hpp:53"
+  ],
+  "Controls animation culling for off-camera and obscured NPCs.": [
+    "addon.cpp:1806"
+  ],
+  "Controls background blur strength.": [
+    "addon.cpp:1475"
+  ],
+  "Controls depth-of-field resolution: Vanilla uses half resolution; Full uses full resolution.": [
+    "addon.cpp:1425"
+  ],
+  "Controls foreground blur strength.": [
+    "addon.cpp:1461"
+  ],
+  "Controls the distance from the camera that remains in focus.": [
+    "addon.cpp:1447"
+  ],
+  "Corrects RenoDX Improved SSR at full resolution on DX11 or Vulkan. Requires RenoDX Improved SSR On. Off leaves RenoDX in control.": [
+    "addon.cpp:1406"
+  ],
+  "Could not read saved camera positions. The file has not been changed.": [
+    "ui/camera_bookmarks.hpp:139"
+  ],
+  "Could not read the character or map name. Try saving again in gameplay.": [
+    "ui/camera_bookmarks.hpp:277"
+  ],
+  "Could not write camera positions. Existing saves were preserved.": [
+    "ui/camera_bookmarks.hpp:276"
+  ],
+  "Count Replanting as Daily": [
+    "tracker/tracker.hpp:633"
+  ],
+  "Counts as Daily": [
+    "tracker/tracker.hpp:643"
+  ],
+  "Create": [
+    "audio/field_player_script.hpp:240",
+    "audio/field_player_script.hpp:281"
+  ],
+  "Created by ItsTheSewerRat": [
+    "addon.cpp:1940"
+  ],
+  "Credits, support and addon version.": [
+    "addon.cpp:1935"
+  ],
+  "Crop Growing": [
+    "tracker/tracker_hud_script.hpp:559"
+  ],
+  "Crop Harvested": [
+    "tracker/tracker_hud_script.hpp:554"
+  ],
+  "Crop Planted": [
+    "tracker/tracker_hud_script.hpp:556"
+  ],
+  "Crop Watered": [
+    "tracker/tracker_hud_script.hpp:555"
+  ],
+  "Crowd Loading Priority": [
+    "addon.cpp:1727"
+  ],
+  "Ctrl + {0}": [
+    "ui/localization/messages.json"
+  ],
+  "Culling Starts at LOD": [
+    "addon.cpp:1819"
+  ],
+  "Cultivation Needed": [
+    "tracker/tracker_hud_script.hpp:558"
+  ],
+  "Current: %s / %s; game state: %d": [
+    "tracker/tracker.hpp:545"
+  ],
+  "Custom Tags": [
+    "ui/camera_bookmarks.hpp:154",
+    "ui/camera_bookmarks.hpp:234"
+  ],
+  "Customize keyboard shortcuts.": [
+    "ui/menu.hpp:167"
+  ],
+  "Cut away scenery blocking your character.": [
+    "addon.cpp:702"
+  ],
+  "DAILY  {0} / {1}": [
+    "tracker/tracker.hpp:1232"
+  ],
+  "DAILY COMPLETE": [
+    "tracker/tracker_hud_script.hpp:368",
+    "tracker/tracker_hud_script.hpp:523",
+    "tracker/tracker_hud_script.hpp:585"
+  ],
+  "DELIVERY COMPLETE": [
+    "tracker/tracker_hud_script.hpp:368",
+    "tracker/tracker_hud_script.hpp:585"
+  ],
+  "DELIVERY UPDATED": [
+    "tracker/tracker_hud_script.hpp:585"
+  ],
+  "Daily": [
+    "tracker/tracker_model.hpp:17"
+  ],
+  "Daily Activity": [
+    "tracker/tracker_script.hpp:228"
+  ],
+  "Daily Activity: {0}": [
+    "tracker/tracker_hud_script.hpp:532"
+  ],
+  "Daily Before Cycle End": [
+    "tracker/tracker.hpp:621"
+  ],
+  "Daily Before Deadline": [
+    "tracker/tracker.hpp:621"
+  ],
+  "Daily Credits": [
+    "tracker/tracker_model.hpp:17"
+  ],
+  "Daily Credits Available": [
+    "tracker/tracker_hud_script.hpp:539"
+  ],
+  "Daily Credits Claimed": [
+    "tracker/tracker_hud_script.hpp:539"
+  ],
+  "Daily Deliveries": [
+    "tracker/tracker_script.hpp:827"
+  ],
+  "Daily Done": [
+    "tracker/tracker.hpp:451"
+  ],
+  "Daily Harvesting": [
+    "tracker/tracker_model.hpp:17"
+  ],
+  "Daily Not Due": [
+    "tracker/tracker.hpp:451"
+  ],
+  "Daily Only at Allowance Cap": [
+    "tracker/tracker.hpp:638"
+  ],
+  "Daily Pending": [
+    "tracker/tracker.hpp:451",
+    "tracker/tracker_hud_script.hpp:732"
+  ],
+  "Daily Quest": [
+    "tracker/tracker_model.hpp:17"
+  ],
+  "Daily Rewards Claimed": [
+    "tracker/tracker_hud_script.hpp:532"
+  ],
+  "Daily Rewards Ready": [
+    "tracker/tracker_hud_script.hpp:532"
+  ],
+  "Daily Skipped": [
+    "tracker/tracker.hpp:451"
+  ],
+  "Daily Training": [
+    "tracker/tracker_script.hpp:524"
+  ],
+  "Daily Training: {0} Stars": [
+    "tracker/tracker_hud_script.hpp:530"
+  ],
+  "Daily Unknown": [
+    "tracker/tracker.hpp:451"
+  ],
+  "Daily credit reward": [
+    "tracker/tracker_script.hpp:1040"
+  ],
+  "Daily job goal reached and selected deliveries completed.": [
+    "tracker/tracker.hpp:504"
+  ],
+  "Daily training menu": [
+    "tracker/tracker.hpp:611"
+  ],
+  "Daily: %d / %d tracked activities complete": [
+    "tracker/tracker.hpp:493"
+  ],
+  "Days before reset to count unfinished entries as dailies. 0 disables.": [
+    "tracker/tracker.hpp:625"
+  ],
+  "Days before the current Echoes cycle ends to count unfinished fights as dailies. 0 disables.": [
+    "tracker/tracker.hpp:624"
+  ],
+  "Decrease Viewing Angle": [
+    "addon.cpp:403"
+  ],
+  "Default": [
+    "addon.cpp:1730",
+    "addon.cpp:944"
+  ],
+  "Delay returning to the selected gameplay view. Uncheck to return immediately.": [
+    "ui/menu.hpp:60"
+  ],
+  "Delete": [
+    "audio/field_player_script.hpp:225",
+    "audio/field_player_script.hpp:282"
+  ],
+  "Delete Camera Position": [
+    "ui/camera_bookmarks.hpp:258"
+  ],
+  "Delivering": [
+    "tracker/tracker.hpp:1167"
+  ],
+  "Delivery Accepted": [
+    "tracker/tracker_hud_script.hpp:580"
+  ],
+  "Delivery Completed": [
+    "tracker/tracker_hud_script.hpp:541",
+    "tracker/tracker_hud_script.hpp:579"
+  ],
+  "Delivery Ended": [
+    "tracker/tracker_hud_script.hpp:582"
+  ],
+  "Delivery Expired": [
+    "tracker/tracker_hud_script.hpp:582"
+  ],
+  "Delivery Started": [
+    "tracker/tracker_hud_script.hpp:541"
+  ],
+  "Depot Job: {0}": [
+    "tracker/tracker.hpp:1273"
+  ],
+  "Depot Jobs and Deliveries": [
+    "tracker/tracker_model.hpp:17"
+  ],
+  "Depth of Field": [
+    "addon.cpp:1424",
+    "addon.cpp:1435",
+    "addon.cpp:1446",
+    "addon.cpp:1460",
+    "addon.cpp:1474",
+    "ui/menu.hpp:191"
+  ],
+  "Dialogue / Story Controls": [
+    "ui/ui_visibility.hpp:39"
+  ],
+  "Dialogue Auto": [
+    "ui/ui_visibility_elements.hpp:97"
+  ],
+  "Dialogue Hide Button": [
+    "ui/ui_visibility_elements.hpp:98"
+  ],
+  "Dialogue Log": [
+    "ui/ui_visibility_elements.hpp:96"
+  ],
+  "Dialogue Skip": [
+    "ui/ui_visibility_elements.hpp:99"
+  ],
+  "Dialogue Stop": [
+    "ui/ui_visibility_elements.hpp:100"
+  ],
+  "Dijiang Control Nexus": [
+    "ui/utility_wheel.hpp:185"
+  ],
+  "Disabled pages are skipped. Changing page settings cancels any pending wheel action.": [
+    "addon.cpp:1216"
+  ],
+  "Disables camera-driven character transparency. May also affect proximity fading.": [
+    "addon.cpp:1921"
+  ],
+  "Distance Offset": [
+    "addon.cpp:553"
+  ],
+  "DoF Resolution": [
+    "addon.cpp:1423"
+  ],
+  "Downward camera angle in ARPG mode.": [
+    "addon.cpp:830"
+  ],
+  "Downward camera angle in Top Down mode.": [
+    "addon.cpp:873"
+  ],
+  "Due items: %d; completed: %d": [
+    "tracker/tracker.hpp:534"
+  ],
+  "Due: %s; complete: %s; current reset: %s": [
+    "tracker/tracker.hpp:551"
+  ],
+  "Dungeon Exit": [
+    "ui/ui_visibility_elements.hpp:33"
+  ],
+  "Dungeon Information": [
+    "ui/ui_visibility_elements.hpp:35"
+  ],
+  "EFMI / XXMI Compatibility (Experimental)": [
+    "addon.cpp:1005"
+  ],
+  "EXCLUDED": [
+    "tracker/tracker.hpp:532"
+  ],
+  "Each region used one refill of allowance, is empty, or has room for the next refill.": [
+    "tracker/tracker.hpp:506"
+  ],
+  "Each selected settlement had an observed trade this server day leaving funds below 10%; completion clears at daily reset.": [
+    "tracker/tracker.hpp:505"
+  ],
+  "Earn all three stars in each fight of the current cycle.": [
+    "tracker/tracker.hpp:520"
+  ],
+  "Earn all three stars in the highest unlocked Archery tier; lower tiers are included automatically.": [
+    "tracker/tracker.hpp:513"
+  ],
+  "Echoes of War": [
+    "tracker/tracker_model.hpp:17"
+  ],
+  "Eco-Farm: {0}": [
+    "tracker/tracker.hpp:1279"
+  ],
+  "Eco-Farms": [
+    "tracker/tracker_model.hpp:17"
+  ],
+  "Edge Softness": [
+    "addon.cpp:772"
+  ],
+  "Edit Tags": [
+    "ui/camera_bookmarks.hpp:227"
+  ],
+  "Elastic Goods": [
+    "tracker/tracker_model.hpp:17"
+  ],
+  "Elastic Goods: {0}": [
+    "tracker/tracker.hpp:1275"
+  ],
+  "Element": [
+    "ui/ui_visibility.hpp:128"
+  ],
+  "Enable FPS limit.": [
+    "ui/menu.hpp:62"
+  ],
+  "Enable Utility Wheel Pages": [
+    "addon.cpp:1175"
+  ],
+  "Enable this camera override.": [
+    "ui/menu.hpp:65"
+  ],
+  "Enables high-quality depth of field with manual controls.": [
+    "addon.cpp:1436"
+  ],
+  "Ends in {0}d {1}h": [
+    "tracker/tracker.hpp:1027",
+    "tracker/tracker.hpp:705"
+  ],
+  "Enemy Load Distance": [
+    "addon.cpp:1641"
+  ],
+  "Entities": [
+    "ui/menu.hpp:158"
+  ],
+  "Entity Population & Distance": [
+    "addon.cpp:1553",
+    "addon.cpp:1564",
+    "addon.cpp:1578",
+    "addon.cpp:1588",
+    "addon.cpp:1605",
+    "addon.cpp:1615",
+    "addon.cpp:1632",
+    "addon.cpp:1642",
+    "addon.cpp:1659",
+    "addon.cpp:1669",
+    "addon.cpp:1683",
+    "addon.cpp:1689",
+    "ui/menu.hpp:192"
+  ],
+  "Entity distance unavailable; check ReShade.log.": [
+    "addon.cpp:1682"
+  ],
+  "Environment Monitoring": [
+    "tracker/tracker_model.hpp:17"
+  ],
+  "Estimated Harvest": [
+    "tracker/tracker.hpp:735"
+  ],
+  "Event timers and supported objectives; no inferred event-wide completion.": [
+    "tracker/tracker.hpp:519"
+  ],
+  "Events": [
+    "ui/ui_visibility_elements.hpp:50"
+  ],
+  "Events (Beta)": [
+    "tracker/tracker_model.hpp:17"
+  ],
+  "Exchange Reward Collected": [
+    "tracker/tracker_hud_script.hpp:551"
+  ],
+  "Exchange Reward Ready": [
+    "tracker/tracker_hud_script.hpp:552"
+  ],
+  "Exchange in progress": [
+    "tracker/tracker.hpp:444"
+  ],
+  "Exit Freecam": [
+    "addon.cpp:408"
+  ],
+  "Expand missing missions during the selected deadline window.": [
+    "tracker/tracker.hpp:630"
+  ],
+  "Expires": [
+    "tracker/tracker.hpp:735"
+  ],
+  "Expires in {0}d {1}h": [
+    "tracker/tracker.hpp:1000"
+  ],
+  "Explore / AIC Toggle": [
+    "ui/ui_visibility_elements.hpp:25"
+  ],
+  "Extend Look Range": [
+    "addon.cpp:1027"
+  ],
+  "Extra space around the view for earlier loading.": [
+    "addon.cpp:1772"
+  ],
+  "Eye Forward Offset": [
+    "addon.cpp:1126"
+  ],
+  "Eye Height Adjustment": [
+    "addon.cpp:1114"
+  ],
+  "FIELD PLAYER MK-I": [
+    "audio/field_player_script.hpp:172"
+  ],
+  "FPS Limit": [
+    "addon.cpp:220",
+    "addon.cpp:237",
+    "addon.cpp:238",
+    "addon.cpp:261",
+    "addon.cpp:284",
+    "ui/menu.hpp:187"
+  ],
+  "FPS Limiter": [
+    "ui/menu.hpp:158"
+  ],
+  "FPS Unlock": [
+    "addon.cpp:219"
+  ],
+  "FPS unlock": [
+    "compatibility/compatibility.hpp:60"
+  ],
+  "Face speech bubbles, names and head icons toward the camera.": [
+    "addon.cpp:811"
+  ],
+  "Fade the edge of the opening.": [
+    "addon.cpp:774"
+  ],
+  "Far Blur Strength": [
+    "addon.cpp:1473"
+  ],
+  "Favorites": [
+    "audio/field_player_script.hpp:166",
+    "audio/field_player_script.hpp:201"
+  ],
+  "Feature installation failed": [
+    "compatibility/compatibility.hpp:249"
+  ],
+  "Field Player Auto-Hide": [
+    "addon.cpp:176"
+  ],
+  "Field Player Keybinds": [
+    "addon.cpp:405",
+    "addon.cpp:406",
+    "addon.cpp:407",
+    "ui/menu.hpp:182"
+  ],
+  "Field Player MK-I": [
+    "addon.cpp:157",
+    "addon.cpp:158",
+    "addon.cpp:169",
+    "addon.cpp:177",
+    "compatibility/compatibility.hpp:79",
+    "ui/menu.hpp:199",
+    "ui/ui_visibility.hpp:88",
+    "ui/ui_visibility.hpp:97"
+  ],
+  "Field of View": [
+    "addon.cpp:1045",
+    "addon.cpp:493",
+    "addon.cpp:850",
+    "addon.cpp:893"
+  ],
+  "Fill Neck Hole (Warning: Breaks Some Textures)": [
+    "addon.cpp:1016"
+  ],
+  "Filter Hidden and Untracked Regions": [
+    "tracker/tracker.hpp:756"
+  ],
+  "Filter Tags": [
+    "ui/camera_bookmarks.hpp:185"
+  ],
+  "Filter elements": [
+    "ui/ui_visibility.hpp:124"
+  ],
+  "Final Daily Activity reward claimed; completed unclaimed missions count toward displayed points.": [
+    "tracker/tracker.hpp:501"
+  ],
+  "Fine-tunes eye height relative to the head bone.": [
+    "addon.cpp:1116"
+  ],
+  "First Person": [
+    "addon.cpp:1006",
+    "addon.cpp:1017",
+    "addon.cpp:1028",
+    "addon.cpp:1046",
+    "addon.cpp:1059",
+    "addon.cpp:1070",
+    "addon.cpp:1081",
+    "addon.cpp:1091",
+    "addon.cpp:1103",
+    "addon.cpp:1115",
+    "addon.cpp:1127",
+    "addon.cpp:915",
+    "addon.cpp:916",
+    "addon.cpp:944",
+    "addon.cpp:984",
+    "addon.cpp:995"
+  ],
+  "First Person Conversations": [
+    "addon.cpp:1069"
+  ],
+  "First Person Keybinds": [
+    "addon.cpp:430",
+    "ui/menu.hpp:184"
+  ],
+  "First Person Movement": [
+    "addon.cpp:1058"
+  ],
+  "First person: exit the game built-in photo first-person mode.": [
+    "addon.cpp:1142"
+  ],
+  "First person: no recognized head bone found on the current character.": [
+    "addon.cpp:1148"
+  ],
+  "Fly into and out of the character's eyes when toggling First Person or switching for combat.": [
+    "addon.cpp:985"
+  ],
+  "Focus Distance": [
+    "addon.cpp:1445"
+  ],
+  "Focus Mode Exit": [
+    "ui/ui_visibility_elements.hpp:34"
+  ],
+  "Follow body or head animations. Realistic includes head roll.": [
+    "addon.cpp:1082"
+  ],
+  "Follow your character from a fixed side and angle.": [
+    "addon.cpp:628"
+  ],
+  "Force DoF": [
+    "addon.cpp:1434"
+  ],
+  "Formation": [
+    "ui/ui_visibility_elements.hpp:46"
+  ],
+  "Frame Generation FPS Limit": [
+    "addon.cpp:260"
+  ],
+  "Frame generation detection": [
+    "compatibility/compatibility.hpp:61"
+  ],
+  "Frame generation observer installation failed": [
+    "core/enhancer.hpp:529"
+  ],
+  "Free Camera": [
+    "addon.cpp:350",
+    "addon.cpp:356"
+  ],
+  "Free Camera Movement": [
+    "addon.cpp:446"
+  ],
+  "Free Camera Speed": [
+    "addon.cpp:435"
+  ],
+  "Freecam Keybinds": [
+    "addon.cpp:396",
+    "addon.cpp:397",
+    "addon.cpp:404",
+    "addon.cpp:408",
+    "addon.cpp:409",
+    "addon.cpp:410",
+    "addon.cpp:411",
+    "addon.cpp:412",
+    "addon.cpp:413",
+    "addon.cpp:414",
+    "addon.cpp:415",
+    "addon.cpp:416",
+    "ui/menu.hpp:180"
+  ],
+  "Freeze World": [
+    "addon.cpp:373",
+    "addon.cpp:380"
+  ],
+  "Full": [
+    "addon.cpp:1426"
+  ],
+  "Fully collect nodes seen at capacity.": [
+    "tracker/tracker.hpp:586"
+  ],
+  "Funds spent observed this day: %s; below 10%% now: %s": [
+    "tracker/tracker.hpp:555"
+  ],
+  "GPU Driver: %s": [
+    "core/runtime_status.hpp:123"
+  ],
+  "GPU: %s": [
+    "core/runtime_status.hpp:113"
+  ],
+  "GPU: Unavailable": [
+    "core/runtime_status.hpp:115"
+  ],
+  "GTAO / depth of field": [
+    "compatibility/compatibility.hpp:62"
+  ],
+  "GTAO Full Resolution": [
+    "addon.cpp:1375"
+  ],
+  "Game data is not available in the Lua environment yet.": [
+    "tracker/tracker.hpp:71"
+  ],
+  "Game default": [
+    "ui/ui_visibility.hpp:140",
+    "ui/ui_visibility.hpp:159"
+  ],
+  "Gameplay View": [
+    "addon.cpp:297",
+    "addon.cpp:298",
+    "addon.cpp:323",
+    "addon.cpp:931",
+    "addon.cpp:942",
+    "addon.cpp:960",
+    "addon.cpp:973",
+    "ui/menu.hpp:177"
+  ],
+  "Gameplay view to use during combat or attacks.": [
+    "addon.cpp:943"
+  ],
+  "Geometry": [
+    "addon.cpp:1542",
+    "ui/menu.hpp:190"
+  ],
+  "Geometry LOD": [
+    "compatibility/compatibility.hpp:63"
+  ],
+  "Geometry LOD Override": [
+    "addon.cpp:1541"
+  ],
+  "Get Sanity below 80 once today.": [
+    "tracker/tracker.hpp:583"
+  ],
+  "Goal": [
+    "tracker/tracker.hpp:690"
+  ],
+  "Graphics": [
+    "ui/menu.hpp:158"
+  ],
+  "Group defaults": [
+    "ui/ui_visibility.hpp:133",
+    "ui/ui_visibility.hpp:172"
+  ],
+  "Growing": [
+    "tracker/tracker.hpp:439",
+    "tracker/tracker.hpp:448"
+  ],
+  "Growing Cancelled": [
+    "tracker/tracker_hud_script.hpp:563"
+  ],
+  "Growing Started": [
+    "tracker/tracker_hud_script.hpp:565"
+  ],
+  "Growth Chamber": [
+    "tracker/tracker_model.hpp:17"
+  ],
+  "Growth Chamber Harvested": [
+    "tracker/tracker_hud_script.hpp:562"
+  ],
+  "Growth Chamber Replanted": [
+    "tracker/tracker_hud_script.hpp:564"
+  ],
+  "Growth Chamber: {0}": [
+    "tracker/tracker.hpp:1285",
+    "tracker/tracker.hpp:995"
+  ],
+  "Guide": [
+    "ui/ui_visibility_elements.hpp:39"
+  ],
+  "HUD Text Scale": [
+    "tracker/tracker.hpp:802"
+  ],
+  "HUD Visibility and Auto-Hide": [
+    "addon.cpp:1496"
+  ],
+  "HUD group": [
+    "ui/ui_visibility.hpp:87"
+  ],
+  "Harvest": [
+    "tracker/tracker_format.hpp:16"
+  ],
+  "Harvest Ready": [
+    "tracker/tracker_hud_script.hpp:557",
+    "tracker/tracker_hud_script.hpp:565"
+  ],
+  "Harvest and replant once per day. Later harvests do not reopen the daily.": [
+    "tracker/tracker.hpp:516"
+  ],
+  "Harvest later today": [
+    "tracker/tracker.hpp:1124"
+  ],
+  "Harvestable": [
+    "tracker/tracker.hpp:439"
+  ],
+  "Harvested and Replanted": [
+    "tracker/tracker_hud_script.hpp:561"
+  ],
+  "Head": [
+    "addon.cpp:1083"
+  ],
+  "Height Offset": [
+    "addon.cpp:513"
+  ],
+  "Hidden": [
+    "ui/ui_visibility.hpp:136",
+    "ui/ui_visibility.hpp:155"
+  ],
+  "Hidden on HUD": [
+    "tracker/tracker.hpp:536"
+  ],
+  "Hide": [
+    "tracker/tracker.hpp:256",
+    "tracker/tracker.hpp:595",
+    "tracker/tracker.hpp:678"
+  ],
+  "Hide All Regions": [
+    "tracker/tracker.hpp:241"
+  ],
+  "Hide Bottom Gradient": [
+    "ui/ui_visibility.hpp:224"
+  ],
+  "Hide Field Player": [
+    "addon.cpp:168"
+  ],
+  "Hide Head and Accessories": [
+    "addon.cpp:994"
+  ],
+  "Hide Latency Bar": [
+    "addon.cpp:1259"
+  ],
+  "Hide Map": [
+    "addon.cpp:1298"
+  ],
+  "Hide Map Buttons": [
+    "addon.cpp:1311"
+  ],
+  "Hide Menu Buttons": [
+    "addon.cpp:1324"
+  ],
+  "Hide Ping": [
+    "addon.cpp:1272"
+  ],
+  "Hide Power Reserve Warning": [
+    "addon.cpp:1350"
+  ],
+  "Hide Quest Log": [
+    "addon.cpp:1285"
+  ],
+  "Hide Shared Battle Facilities": [
+    "addon.cpp:2125"
+  ],
+  "Hide Shared Signs": [
+    "addon.cpp:2126"
+  ],
+  "Hide Shared Stash": [
+    "addon.cpp:2126"
+  ],
+  "Hide Shared Travel Poles": [
+    "addon.cpp:2125"
+  ],
+  "Hide Top Gradient": [
+    "ui/ui_visibility.hpp:222"
+  ],
+  "Hide UI": [
+    "addon.cpp:1234"
+  ],
+  "Hide UID": [
+    "addon.cpp:1246"
+  ],
+  "Hide Utility Wheel Button": [
+    "addon.cpp:1337"
+  ],
+  "Hide When Complete": [
+    "tracker/tracker.hpp:597"
+  ],
+  "Hide When Dailies Are Done": [
+    "ui/ui_auto_hide.hpp:91"
+  ],
+  "Hide during combat": [
+    "ui/ui_auto_hide.hpp:82"
+  ],
+  "Hide in AIC Mode": [
+    "ui/ui_auto_hide.hpp:85"
+  ],
+  "Hide in AIC mode, combat, Dijiang, outside the overworld, after inactivity, or when dailies are done; configure reappearance.": [
+    "addon.cpp:1507"
+  ],
+  "Hide on Dijiang": [
+    "ui/ui_auto_hide.hpp:87"
+  ],
+  "Hide outside the overworld": [
+    "ui/ui_auto_hide.hpp:89"
+  ],
+  "Hide the player without stopping music. The shortcut toggles this setting.": [
+    "addon.cpp:170"
+  ],
+  "Hide this element / group": [
+    "ui/ui_visibility.hpp:182"
+  ],
+  "Hides only the on-screen UID. This choice remains set when Hide UI is turned off.": [
+    "addon.cpp:1248"
+  ],
+  "Hides the HUD minimap independently of its surrounding buttons. The full-screen map remains available.": [
+    "addon.cpp:1300"
+  ],
+  "Hides the HUD utility button and its key hint. The opened utility wheel stays visible and usable.": [
+    "addon.cpp:1339"
+  ],
+  "Hides the connection-quality bar independently of the numeric ping and UID.": [
+    "addon.cpp:1261"
+  ],
+  "Hides the game UI, including UID, latency bar and ping. The ReShade overlay stays available to restore it.": [
+    "addon.cpp:1236"
+  ],
+  "Hides the head, hair, and head accessories.": [
+    "addon.cpp:996"
+  ],
+  "Hides the numeric ping in milliseconds independently of the connection-quality bar and UID.": [
+    "addon.cpp:1274"
+  ],
+  "Hides the on-screen quest tracker while preserving the quest-menu shortcut.": [
+    "addon.cpp:1287"
+  ],
+  "Hides the power reserve depletion warning.": [
+    "addon.cpp:1352"
+  ],
+  "Hides the top-left HUD buttons and the quest and chat shortcuts around the minimap.": [
+    "addon.cpp:1313"
+  ],
+  "Hides the top-right HUD menu buttons. Menu shortcuts remain usable.": [
+    "addon.cpp:1326"
+  ],
+  "Higher values favor keeping already-loaded NPCs.": [
+    "addon.cpp:1907"
+  ],
+  "Highest Tier: {0} / {1} stars": [
+    "tracker/tracker.hpp:1062"
+  ],
+  "Hold Right Mouse to Look": [
+    "addon.cpp:456"
+  ],
+  "Hold right mouse to look around. Movement keys work independently.": [
+    "addon.cpp:458"
+  ],
+  "Hold the current camera distance for this many seconds when a ceiling rises or clears, then ease outward. Closer ceilings move the camera inward immediately.": [
+    "addon.cpp:673"
+  ],
+  "Horizontal field of view while First Person is active. Converted using the current camera aspect ratio.": [
+    "addon.cpp:1047"
+  ],
+  "How far you can look sideways while standing still before your character turns.": [
+    "addon.cpp:1104"
+  ],
+  "How much animation moves the view.": [
+    "addon.cpp:1092"
+  ],
+  "INCOMPLETE": [
+    "tracker/tracker.hpp:532"
+  ],
+  "Idle": [
+    "tracker/tracker.hpp:1166",
+    "tracker/tracker.hpp:439",
+    "tracker/tracker.hpp:447"
+  ],
+  "If you like my work, you can support me here:": [
+    "addon.cpp:1961"
+  ],
+  "Improved SSR": [
+    "compatibility/compatibility.hpp:65"
+  ],
+  "Improved SSR Override": [
+    "addon.cpp:1404"
+  ],
+  "In Progress": [
+    "tracker/tracker.hpp:1167"
+  ],
+  "Include activities in completion totals.": [
+    "tracker/tracker.hpp:754"
+  ],
+  "Include categories outside the completed daily total.": [
+    "tracker/tracker.hpp:499"
+  ],
+  "Include incomplete and excluded categories": [
+    "tracker/tracker.hpp:498"
+  ],
+  "Include pitch, yaw and roll overrides. Camera orientation is always saved.": [
+    "ui/camera_bookmarks.hpp:152"
+  ],
+  "Include this section in completion totals.": [
+    "tracker/tracker.hpp:589"
+  ],
+  "Includes Sanity Boosters expiring this week.": [
+    "tracker/tracker.hpp:582"
+  ],
+  "Includes field of view and its toggles.": [
+    "ui/camera_bookmarks.hpp:226"
+  ],
+  "Includes manual work and harvests due before reset.": [
+    "tracker/tracker.hpp:587"
+  ],
+  "Includes position offsets and their toggles.": [
+    "ui/camera_bookmarks.hpp:224"
+  ],
+  "Includes rotation settings and their toggles.": [
+    "ui/camera_bookmarks.hpp:225"
+  ],
+  "Increase Viewing Angle": [
+    "addon.cpp:402"
+  ],
+  "Initialized": [
+    "core/runtime_status.hpp:101"
+  ],
+  "Inspect Obstruction": [
+    "addon.cpp:795",
+    "addon.cpp:799"
+  ],
+  "Inspect item values": [
+    "tracker/tracker.hpp:538"
+  ],
+  "Intel {0}": [
+    "ui/localization/messages.json"
+  ],
+  "Interactive Entity Load Distance": [
+    "addon.cpp:1668"
+  ],
+  "Invalid monitoring slot count": [
+    "tracker/tracker_script.hpp:551"
+  ],
+  "Invalid shared facility snapshot": [
+    "ui/ui_visibility.hpp:707"
+  ],
+  "Invalid snapshot clock or reset timestamps.": [
+    "tracker/tracker_model.hpp:55"
+  ],
+  "Invalid snapshot row at line {0}.": [
+    "tracker/tracker_model.hpp:72",
+    "ui/localization/messages.json"
+  ],
+  "Inventory": [
+    "ui/ui_visibility_elements.hpp:43"
+  ],
+  "Isometric": [
+    "addon.cpp:626",
+    "addon.cpp:627",
+    "addon.cpp:641",
+    "addon.cpp:651",
+    "addon.cpp:660",
+    "addon.cpp:672",
+    "addon.cpp:685",
+    "addon.cpp:701",
+    "addon.cpp:714",
+    "addon.cpp:727",
+    "addon.cpp:737",
+    "addon.cpp:749",
+    "addon.cpp:761",
+    "addon.cpp:773",
+    "addon.cpp:785",
+    "addon.cpp:796",
+    "addon.cpp:810",
+    "addon.cpp:820"
+  ],
+  "Isometric Keybinds": [
+    "addon.cpp:398",
+    "addon.cpp:399",
+    "addon.cpp:400",
+    "addon.cpp:401",
+    "addon.cpp:402",
+    "addon.cpp:403",
+    "ui/menu.hpp:183"
+  ],
+  "ItsaRat on Ko-fi": [
+    "addon.cpp:1963"
+  ],
+  "Jump Button": [
+    "ui/ui_visibility_elements.hpp:75"
+  ],
+  "Keep Active Category at Top": [
+    "tracker/tracker.hpp:792"
+  ],
+  "Keep collecting progress while Activity Record is off.": [
+    "tracker/tracker.hpp:782"
+  ],
+  "Keep updated categories at the top after their effects finish.": [
+    "tracker/tracker.hpp:794"
+  ],
+  "Keeps EFMI and XXMI skin mods visible when hiding the head. Warning: The character's shadow will appear headless.": [
+    "addon.cpp:1007"
+  ],
+  "Keeps geometry at its highest detail level. Can significantly increase VRAM usage and reduce performance.": [
+    "addon.cpp:1543"
+  ],
+  "Keeps nearby entities loaded in every direction.": [
+    "addon.cpp:1786"
+  ],
+  "Keeps your character facing forward, with a slight turn when moving sideways.": [
+    "addon.cpp:1060"
+  ],
+  "Key {0}": [
+    "ui/localization/messages.json"
+  ],
+  "Keybinds": [
+    "ui/menu.hpp:158"
+  ],
+  "LOD 0 (All)": [
+    "addon.cpp:1822"
+  ],
+  "LOD 0 includes the highest-detail NPCs.": [
+    "addon.cpp:1821"
+  ],
+  "LOD 1": [
+    "addon.cpp:1822"
+  ],
+  "LOD 2": [
+    "addon.cpp:1822"
+  ],
+  "LOD 3": [
+    "addon.cpp:1822"
+  ],
+  "LOD 4": [
+    "addon.cpp:1822"
+  ],
+  "LOD Check Interval": [
+    "addon.cpp:1834"
+  ],
+  "Language": [
+    "addon.cpp:188"
+  ],
+  "Latency Bar": [
+    "ui/ui_visibility_elements.hpp:94"
+  ],
+  "Lens Shape": [
+    "addon.cpp:726"
+  ],
+  "Lens Size": [
+    "addon.cpp:736"
+  ],
+  "Level": [
+    "tracker/tracker_script.hpp:635"
+  ],
+  "Limited Shop Stock": [
+    "tracker/tracker_script.hpp:426"
+  ],
+  "Limitless repeats completed: {0}": [
+    "tracker/tracker_script.hpp:641",
+    "ui/localization/messages.json"
+  ],
+  "Limits FPS when frame generation is off or paused.": [
+    "addon.cpp:239"
+  ],
+  "Limits FPS while frame generation is active.": [
+    "addon.cpp:262"
+  ],
+  "Limits FPS while the game is in the background.": [
+    "addon.cpp:285"
+  ],
+  "Live update events unavailable: ": [
+    "tracker/tracker_script.hpp:185"
+  ],
+  "Live update events unavailable: {0}": [
+    "ui/localization/messages.json"
+  ],
+  "Load Camera Position": [
+    "ui/camera_bookmarks.hpp:247"
+  ],
+  "Load into freecam. Saved settings revert on exit; movement controls stay unchanged.": [
+    "ui/camera_bookmarks.hpp:256"
+  ],
+  "Loaded": [
+    "core/runtime_status.hpp:80"
+  ],
+  "Loaded NPC Priority": [
+    "addon.cpp:1905"
+  ],
+  "Loading Steps per Frame": [
+    "addon.cpp:1877"
+  ],
+  "Loading Time Budget": [
+    "addon.cpp:1891"
+  ],
+  "Loading music": [
+    "audio/field_player_script.hpp:293"
+  ],
+  "Look farther up and down in first person.": [
+    "addon.cpp:1029"
+  ],
+  "Lower values let NPC models respond to camera turns sooner.": [
+    "addon.cpp:1744"
+  ],
+  "Lua bridge": [
+    "compatibility/compatibility.hpp:76"
+  ],
+  "Lua bridge execution failed; see ReShade.log.": [
+    "ui/ui_visibility.hpp:659"
+  ],
+  "Mail": [
+    "ui/ui_visibility_elements.hpp:32"
+  ],
+  "Management / Teams / Tools": [
+    "addon.cpp:1217"
+  ],
+  "Management / Tools / Teams": [
+    "addon.cpp:1217"
+  ],
+  "Management Page": [
+    "addon.cpp:1196"
+  ],
+  "Manufacturing Cabins": [
+    "tracker/tracker_model.hpp:17"
+  ],
+  "Map Button Backgrounds": [
+    "ui/ui_visibility_elements.hpp:20"
+  ],
+  "Map Buttons": [
+    "ui/ui_visibility.hpp:37"
+  ],
+  "Map marker": [
+    "tracker/tracker.hpp:611"
+  ],
+  "Map: {0}": [
+    "ui/camera_bookmarks.hpp:38"
+  ],
+  "Maximum NPC creations started each frame.": [
+    "addon.cpp:1865"
+  ],
+  "Maximum NPC loading steps processed each frame.": [
+    "addon.cpp:1879"
+  ],
+  "Maximum Zoom-Out Range": [
+    "addon.cpp:473"
+  ],
+  "Maximum active NPC models. Off-camera unloads free slots.": [
+    "addon.cpp:1565"
+  ],
+  "Maximum frame time spent creating NPCs.": [
+    "addon.cpp:1893"
+  ],
+  "Menu Button Backgrounds": [
+    "ui/ui_visibility_elements.hpp:21"
+  ],
+  "Menu Buttons": [
+    "ui/ui_visibility.hpp:38"
+  ],
+  "Messages": [
+    "ui/ui_visibility_elements.hpp:56"
+  ],
+  "Minimap": [
+    "ui/ui_visibility.hpp:36"
+  ],
+  "Minimum Overhead Height": [
+    "addon.cpp:659"
+  ],
+  "Minimum ceiling height above the player's upper-body camera target. Higher values ignore more low overhangs.": [
+    "addon.cpp:661"
+  ],
+  "Missing clues": [
+    "tracker/tracker.hpp:445"
+  ],
+  "Mission Progress: {0}": [
+    "tracker/tracker_hud_script.hpp:536"
+  ],
+  "Mixed": [
+    "addon.cpp:449"
+  ],
+  "Mixed: camera movement with vertical up/down. World: level movement following camera heading. Camera: all directions follow the camera.": [
+    "addon.cpp:448"
+  ],
+  "Module": [
+    "core/runtime_status.hpp:71"
+  ],
+  "Monitoring Mission Accepted": [
+    "tracker/tracker_hud_script.hpp:549"
+  ],
+  "Monitoring Mission Finished": [
+    "tracker/tracker_hud_script.hpp:548"
+  ],
+  "Monitoring Missions Available": [
+    "tracker/tracker_hud_script.hpp:549"
+  ],
+  "Monitoring becomes due with one available mission or all slots available, according to its setting. Complete all outstanding missions; accepting alone does not count.": [
+    "tracker/tracker.hpp:517"
+  ],
+  "Monitoring mission state unavailable": [
+    "tracker/tracker_script.hpp:544"
+  ],
+  "Monitoring: {0}": [
+    "tracker/tracker.hpp:1280"
+  ],
+  "Move Backward": [
+    "addon.cpp:410"
+  ],
+  "Move Down": [
+    "addon.cpp:413"
+  ],
+  "Move Forward": [
+    "addon.cpp:409"
+  ],
+  "Move Left": [
+    "addon.cpp:411"
+  ],
+  "Move Right": [
+    "addon.cpp:412"
+  ],
+  "Move Up": [
+    "addon.cpp:414"
+  ],
+  "Move independently of your character. Configure controls in Keybinds > Freecam.": [
+    "addon.cpp:359"
+  ],
+  "Move inward immediately for overhead ceilings, ignoring low objects and walls. Ease outward after a short delay when the ceiling clears.": [
+    "addon.cpp:652"
+  ],
+  "Moves the camera along its right axis.": [
+    "addon.cpp:535"
+  ],
+  "Moves the camera slightly ahead of the head, without shifting downward when looking down.": [
+    "addon.cpp:1128"
+  ],
+  "Moves the camera vertically in world space.": [
+    "addon.cpp:515"
+  ],
+  "Muck Collection": [
+    "tracker/tracker_script.hpp:1045"
+  ],
+  "Muck Collection: {0}": [
+    "tracker/tracker_hud_script.hpp:538"
+  ],
+  "Muck Collection: {0} / {1}": [
+    "tracker/tracker.hpp:1272"
+  ],
+  "Multiplies the native maximum zoom scale. Use the usual zoom controls; native zoom collision handling remains active.": [
+    "addon.cpp:475"
+  ],
+  "NO (excluded)": [
+    "tracker/tracker.hpp:552"
+  ],
+  "NO ACTIVITIES TRACKED": [
+    "tracker/tracker.hpp:1228"
+  ],
+  "NO TRACKED ACTIVITIES DUE": [
+    "tracker/tracker.hpp:1228"
+  ],
+  "NPC Culling": [
+    "addon.cpp:1805",
+    "addon.cpp:1820",
+    "addon.cpp:1835",
+    "ui/menu.hpp:194"
+  ],
+  "NPC Loading": [
+    "addon.cpp:1849",
+    "addon.cpp:1864",
+    "addon.cpp:1878",
+    "addon.cpp:1892",
+    "addon.cpp:1906",
+    "ui/menu.hpp:195"
+  ],
+  "NPC Model Distance": [
+    "addon.cpp:1587"
+  ],
+  "NPC Model Limit": [
+    "addon.cpp:1563"
+  ],
+  "NPC Unloading (Experimental)": [
+    "addon.cpp:1698",
+    "addon.cpp:1713",
+    "addon.cpp:1728",
+    "addon.cpp:1743",
+    "addon.cpp:1757",
+    "addon.cpp:1771",
+    "addon.cpp:1785",
+    "addon.cpp:1796",
+    "ui/menu.hpp:196"
+  ],
+  "NPC distance": [
+    "compatibility/compatibility.hpp:71"
+  ],
+  "NPC distance controls unavailable; check ReShade.log for details.": [
+    "addon.cpp:1688"
+  ],
+  "NPC loading": [
+    "compatibility/compatibility.hpp:72"
+  ],
+  "NVIDIA {0}": [
+    "ui/localization/messages.json"
+  ],
+  "Name the playlist, then select Create or Save": [
+    "audio/field_player_script.hpp:266"
+  ],
+  "Native Obstruction Fade": [
+    "addon.cpp:684"
+  ],
+  "Native SSR": [
+    "compatibility/compatibility.hpp:64"
+  ],
+  "Native SSR input access failed": [
+    "core/enhancer.hpp:296"
+  ],
+  "Native SSR restoration failed": [
+    "core/enhancer.hpp:312"
+  ],
+  "Near Blur Strength": [
+    "addon.cpp:1459"
+  ],
+  "Nearby Protection": [
+    "addon.cpp:1784"
+  ],
+  "Needs Cultivation": [
+    "tracker/tracker.hpp:438"
+  ],
+  "Needs Planting": [
+    "tracker/tracker.hpp:438",
+    "tracker/tracker.hpp:447"
+  ],
+  "Needs Water": [
+    "tracker/tracker.hpp:437"
+  ],
+  "New NPCs per Frame": [
+    "addon.cpp:1863"
+  ],
+  "New list": [
+    "audio/field_player_script.hpp:165",
+    "audio/field_player_script.hpp:223"
+  ],
+  "Next": [
+    "audio/field_player_script.hpp:159"
+  ],
+  "Next Song": [
+    "addon.cpp:405"
+  ],
+  "Next Wheel Page": [
+    "ui/ui_visibility_elements.hpp:83"
+  ],
+  "Next cycle: {0}d {1}h": [
+    "tracker/tracker.hpp:965"
+  ],
+  "Next mission: {0}h {1}m": [
+    "tracker/tracker.hpp:1049"
+  ],
+  "Next refresh": [
+    "tracker/tracker.hpp:735"
+  ],
+  "No Package Pending": [
+    "tracker/tracker_hud_script.hpp:542"
+  ],
+  "No activity due yet": [
+    "tracker/tracker.hpp:651"
+  ],
+  "No counted daily categories are complete.": [
+    "tracker/tracker.hpp:564"
+  ],
+  "No matching camera saves.": [
+    "ui/camera_bookmarks.hpp:216"
+  ],
+  "No matching settings. Try FPS, reflections, NPC or photo.": [
+    "ui/menu.hpp:280"
+  ],
+  "No saved observation yet.": [
+    "tracker/tracker.hpp:547"
+  ],
+  "No unlocked music": [
+    "audio/field_player_script.hpp:260",
+    "audio/field_player_script.hpp:293"
+  ],
+  "Nodes Collected": [
+    "tracker/tracker_hud_script.hpp:545"
+  ],
+  "Nodes Ready: {0}": [
+    "tracker/tracker_hud_script.hpp:545"
+  ],
+  "Nodes observed at full capacity this server day were fully collected.": [
+    "tracker/tracker.hpp:508"
+  ],
+  "Normal Medal": [
+    "tracker/tracker_script.hpp:397"
+  ],
+  "Not checked": [
+    "compatibility/compatibility.hpp:142"
+  ],
+  "Not loaded": [
+    "core/runtime_status.hpp:80"
+  ],
+  "Observed allowance used: %s; refill: %s; free capacity: %s": [
+    "tracker/tracker.hpp:557"
+  ],
+  "Obstruction Detection Radius": [
+    "addon.cpp:713"
+  ],
+  "Obstruction Lens": [
+    "addon.cpp:700"
+  ],
+  "Off": [
+    "addon.cpp:1008",
+    "addon.cpp:1019",
+    "addon.cpp:1030",
+    "addon.cpp:1038",
+    "addon.cpp:1061",
+    "addon.cpp:1072",
+    "addon.cpp:1083",
+    "addon.cpp:1167",
+    "addon.cpp:1178",
+    "addon.cpp:1189",
+    "addon.cpp:1198",
+    "addon.cpp:1207",
+    "addon.cpp:1227",
+    "addon.cpp:1237",
+    "addon.cpp:1249",
+    "addon.cpp:1262",
+    "addon.cpp:1275",
+    "addon.cpp:1288",
+    "addon.cpp:1301",
+    "addon.cpp:1314",
+    "addon.cpp:1327",
+    "addon.cpp:1340",
+    "addon.cpp:1353",
+    "addon.cpp:1378",
+    "addon.cpp:1392",
+    "addon.cpp:1407",
+    "addon.cpp:1437",
+    "addon.cpp:1490",
+    "addon.cpp:1544",
+    "addon.cpp:1555",
+    "addon.cpp:1580",
+    "addon.cpp:160",
+    "addon.cpp:1607",
+    "addon.cpp:1634",
+    "addon.cpp:1661",
+    "addon.cpp:1700",
+    "addon.cpp:171",
+    "addon.cpp:1715",
+    "addon.cpp:1807",
+    "addon.cpp:1851",
+    "addon.cpp:1922",
+    "addon.cpp:2135",
+    "addon.cpp:222",
+    "addon.cpp:459",
+    "addon.cpp:466",
+    "addon.cpp:486",
+    "addon.cpp:506",
+    "addon.cpp:526",
+    "addon.cpp:546",
+    "addon.cpp:566",
+    "addon.cpp:586",
+    "addon.cpp:606",
+    "addon.cpp:629",
+    "addon.cpp:653",
+    "addon.cpp:687",
+    "addon.cpp:703",
+    "addon.cpp:812",
+    "addon.cpp:822",
+    "addon.cpp:918",
+    "addon.cpp:933",
+    "addon.cpp:952",
+    "addon.cpp:975",
+    "addon.cpp:986",
+    "addon.cpp:997",
+    "graphics/ssr/ssr_resolve.hpp:273"
+  ],
+  "Off restores the game's values.": [
+    "addon.cpp:1554",
+    "addon.cpp:1579",
+    "addon.cpp:1606",
+    "addon.cpp:1633",
+    "addon.cpp:1660"
+  ],
+  "Off-camera NPCs": [
+    "compatibility/compatibility.hpp:74"
+  ],
+  "Off-camera entities unavailable; check ReShade.log.": [
+    "addon.cpp:1795"
+  ],
+  "On": [
+    "addon.cpp:1008",
+    "addon.cpp:1019",
+    "addon.cpp:1030",
+    "addon.cpp:1038",
+    "addon.cpp:1061",
+    "addon.cpp:1072",
+    "addon.cpp:1167",
+    "addon.cpp:1178",
+    "addon.cpp:1189",
+    "addon.cpp:1198",
+    "addon.cpp:1207",
+    "addon.cpp:1227",
+    "addon.cpp:1237",
+    "addon.cpp:1249",
+    "addon.cpp:1262",
+    "addon.cpp:1275",
+    "addon.cpp:1288",
+    "addon.cpp:1301",
+    "addon.cpp:1314",
+    "addon.cpp:1327",
+    "addon.cpp:1340",
+    "addon.cpp:1353",
+    "addon.cpp:1378",
+    "addon.cpp:1392",
+    "addon.cpp:1407",
+    "addon.cpp:1437",
+    "addon.cpp:1490",
+    "addon.cpp:1544",
+    "addon.cpp:1555",
+    "addon.cpp:1580",
+    "addon.cpp:160",
+    "addon.cpp:1607",
+    "addon.cpp:1634",
+    "addon.cpp:1661",
+    "addon.cpp:1700",
+    "addon.cpp:171",
+    "addon.cpp:1715",
+    "addon.cpp:1807",
+    "addon.cpp:1851",
+    "addon.cpp:1922",
+    "addon.cpp:2135",
+    "addon.cpp:222",
+    "addon.cpp:459",
+    "addon.cpp:466",
+    "addon.cpp:486",
+    "addon.cpp:506",
+    "addon.cpp:526",
+    "addon.cpp:546",
+    "addon.cpp:566",
+    "addon.cpp:586",
+    "addon.cpp:606",
+    "addon.cpp:629",
+    "addon.cpp:653",
+    "addon.cpp:687",
+    "addon.cpp:703",
+    "addon.cpp:812",
+    "addon.cpp:822",
+    "addon.cpp:918",
+    "addon.cpp:933",
+    "addon.cpp:952",
+    "addon.cpp:975",
+    "addon.cpp:986",
+    "addon.cpp:997"
+  ],
+  "One mission available": [
+    "tracker/tracker.hpp:642"
+  ],
+  "Opacity of obstructing scenery outside the opening.": [
+    "addon.cpp:786"
+  ],
+  "Opening size relative to screen height.": [
+    "addon.cpp:738"
+  ],
+  "Original FPS Unlocker and Graphical Enhancement Tool": [
+    "addon.cpp:1949"
+  ],
+  "Outside Opacity": [
+    "addon.cpp:784"
+  ],
+  "Oval": [
+    "addon.cpp:729"
+  ],
+  "Oval Height": [
+    "addon.cpp:760"
+  ],
+  "Oval Width": [
+    "addon.cpp:748"
+  ],
+  "Override Ambient NPC Distance": [
+    "addon.cpp:1604"
+  ],
+  "Override Enemy Load Distance": [
+    "addon.cpp:1631"
+  ],
+  "Override Interactive Entity Load Distance": [
+    "addon.cpp:1658"
+  ],
+  "Override NPC Culling": [
+    "addon.cpp:1804"
+  ],
+  "Override NPC Loading": [
+    "addon.cpp:1848"
+  ],
+  "Override NPC Model Distance": [
+    "addon.cpp:1577"
+  ],
+  "Override NPC Model Limit": [
+    "addon.cpp:1552"
+  ],
+  "Override field of view. Uncheck to use the game's native FoV.": [
+    "ui/menu.hpp:64"
+  ],
+  "Override group settings": [
+    "ui/ui_visibility.hpp:173"
+  ],
+  "Override unavailable; base shaders retained. See ReShade.log for the cause.": [
+    "addon.cpp:1413"
+  ],
+  "Own Dijiang data unavailable while visiting a friend": [
+    "tracker/tracker_script.hpp:560",
+    "tracker/tracker_script.hpp:585",
+    "tracker/tracker_script.hpp:605"
+  ],
+  "PROGRESS UPDATED": [
+    "tracker/tracker_hud_script.hpp:368"
+  ],
+  "Package Picked Up": [
+    "tracker/tracker_hud_script.hpp:581"
+  ],
+  "Package Ready": [
+    "tracker/tracker_hud_script.hpp:542"
+  ],
+  "Page Order": [
+    "addon.cpp:1214"
+  ],
+  "Patches": [
+    "ui/menu.hpp:158"
+  ],
+  "Pause": [
+    "audio/field_player_script.hpp:262"
+  ],
+  "Pause When Dailies Are Done": [
+    "tracker/tracker.hpp:783"
+  ],
+  "Pause the world while freecam is active. Exiting freecam releases the pause.": [
+    "addon.cpp:386"
+  ],
+  "Pause until reset after completion effects. New activities wait until then.": [
+    "tracker/tracker.hpp:788"
+  ],
+  "Paused": [
+    "audio/field_player_script.hpp:293",
+    "tracker/tracker.hpp:448"
+  ],
+  "Paused until daily reset": [
+    "tracker/tracker.hpp:789"
+  ],
+  "Performance capture": [
+    "addon.cpp:194"
+  ],
+  "Ping": [
+    "ui/ui_visibility_elements.hpp:95"
+  ],
+  "Pitch Offset": [
+    "addon.cpp:573"
+  ],
+  "Planting Needed": [
+    "tracker/tracker_hud_script.hpp:558",
+    "tracker/tracker_hud_script.hpp:565"
+  ],
+  "Play": [
+    "audio/field_player_script.hpp:194",
+    "audio/field_player_script.hpp:262"
+  ],
+  "Play / Pause": [
+    "addon.cpp:407",
+    "audio/field_player_script.hpp:158"
+  ],
+  "Play your unlocked Phonograph music while exploring. Use the native player's controls with the cursor visible.": [
+    "addon.cpp:159"
+  ],
+  "Playback unavailable": [
+    "audio/field_player_script.hpp:293"
+  ],
+  "Player Health Bar": [
+    "ui/ui_visibility_elements.hpp:69"
+  ],
+  "Playing": [
+    "audio/field_player_script.hpp:293"
+  ],
+  "Playlist": [
+    "audio/field_player_script.hpp:201"
+  ],
+  "Playlist name": [
+    "audio/field_player_script.hpp:231"
+  ],
+  "Position: %.2f, %.2f, %.2f m": [
+    "ui/camera_bookmarks.hpp:222"
+  ],
+  "Positive moves backward along the viewing direction. These extra offsets may pass through walls; maximum zoom range uses native collision handling.": [
+    "addon.cpp:555"
+  ],
+  "Press a key or mouse button. Tap and release a modifier to bind it alone. Escape cancels; Delete clears.": [
+    "input/shortcuts.hpp:107"
+  ],
+  "Previous": [
+    "audio/field_player_script.hpp:157"
+  ],
+  "Previous Song": [
+    "addon.cpp:406"
+  ],
+  "Previous Wheel Page": [
+    "ui/ui_visibility_elements.hpp:82"
+  ],
+  "Prioritizes nearby crowds and shares work between unfinished loads.": [
+    "addon.cpp:1729"
+  ],
+  "Producing": [
+    "tracker/tracker.hpp:448"
+  ],
+  "Production Overview": [
+    "ui/ui_visibility_elements.hpp:27"
+  ],
+  "Progress unavailable: ": [
+    "tracker/tracker_script.hpp:314"
+  ],
+  "Progress unavailable: {0} - {1}": [
+    "ui/localization/messages.json"
+  ],
+  "Protocol Pass": [
+    "tracker/tracker_model.hpp:17"
+  ],
+  "Protocol Pass missions and claimable rewards count near their configured deadlines.": [
+    "tracker/tracker.hpp:503"
+  ],
+  "Protocol Pass: {0}": [
+    "tracker/tracker.hpp:1276"
+  ],
+  "Puzzle Phase Transition": [
+    "addon.cpp:1164",
+    "addon.cpp:1165",
+    "compatibility/compatibility.hpp:80",
+    "ui/menu.hpp:200"
+  ],
+  "Puzzle camera and character visibility options.": [
+    "ui/menu.hpp:164"
+  ],
+  "Quest Button": [
+    "ui/ui_visibility_elements.hpp:55"
+  ],
+  "Quest Log": [
+    "ui/ui_visibility.hpp:35"
+  ],
+  "Racing Rewards": [
+    "ui/ui_visibility_elements.hpp:38"
+  ],
+  "Radius around the character used to detect overhead obstructions. Independent of the opening size.": [
+    "addon.cpp:715"
+  ],
+  "Rare Gathering Nodes": [
+    "tracker/tracker_model.hpp:17"
+  ],
+  "ReLimiter": [
+    "addon.cpp:1948"
+  ],
+  "Ready": [
+    "audio/field_player_script.hpp:293",
+    "tracker/tracker.hpp:1166"
+  ],
+  "Ready to initialize": [
+    "camera/puzzle_phase_transition.hpp:164",
+    "compatibility/compatibility.hpp:236"
+  ],
+  "Ready to start exchange": [
+    "tracker/tracker.hpp:445"
+  ],
+  "Realistic": [
+    "addon.cpp:1083"
+  ],
+  "Reappear during combat": [
+    "ui/ui_auto_hide.hpp:106"
+  ],
+  "Reappear on hover": [
+    "ui/ui_auto_hide.hpp:98",
+    "ui/ui_visibility.hpp:208"
+  ],
+  "Reappear on progress changes": [
+    "ui/ui_auto_hide.hpp:101"
+  ],
+  "Reappear when returning from menus": [
+    "ui/ui_auto_hide.hpp:103"
+  ],
+  "Reception Room": [
+    "tracker/tracker_model.hpp:17"
+  ],
+  "Reception Room: {0}": [
+    "tracker/tracker.hpp:1278"
+  ],
+  "Reception clue data unavailable": [
+    "tracker/tracker_script.hpp:588"
+  ],
+  "Record native material support in the log. Does not change materials.": [
+    "addon.cpp:797"
+  ],
+  "Recovering": [
+    "tracker/tracker.hpp:1166"
+  ],
+  "Recruitment": [
+    "ui/ui_visibility_elements.hpp:48"
+  ],
+  "Recycler Collected": [
+    "tracker/tracker_hud_script.hpp:546"
+  ],
+  "Recycler Ready": [
+    "tracker/tracker_hud_script.hpp:546"
+  ],
+  "Recycler Recovering": [
+    "tracker/tracker_hud_script.hpp:546"
+  ],
+  "Recycling Stations": [
+    "tracker/tracker_model.hpp:17"
+  ],
+  "Refill": [
+    "tracker/tracker.hpp:1105"
+  ],
+  "Regional Development": [
+    "ui/ui_visibility_elements.hpp:29"
+  ],
+  "Regions": [
+    "tracker/tracker.hpp:231"
+  ],
+  "Relative to the character's position and facing when loaded.": [
+    "ui/camera_bookmarks.hpp:148"
+  ],
+  "Remember Last Page": [
+    "addon.cpp:1224"
+  ],
+  "Removes the game's FPS cap and disables VSync.": [
+    "addon.cpp:221"
+  ],
+  "Rename": [
+    "audio/field_player_script.hpp:224"
+  ],
+  "Renderer": [
+    "core/runtime_status.hpp:99"
+  ],
+  "Renders ambient occlusion at full resolution. Off restores the vanilla half resolution.": [
+    "addon.cpp:1377"
+  ],
+  "Renders reflections and depth at full resolution on DX11 or Vulkan. Off restores vanilla resolution. If shader bytecode was created before enabling, restart with this enabled.": [
+    "addon.cpp:1391"
+  ],
+  "RenoDX": [
+    "addon.cpp:1947"
+  ],
+  "Reopen the last selected page. When off, open the first enabled page in the configured order.": [
+    "addon.cpp:1226"
+  ],
+  "Repeat": [
+    "audio/field_player_script.hpp:161"
+  ],
+  "Repeat all": [
+    "audio/field_player_script.hpp:286"
+  ],
+  "Repeat off": [
+    "audio/field_player_script.hpp:198",
+    "audio/field_player_script.hpp:286"
+  ],
+  "Repeat one": [
+    "audio/field_player_script.hpp:286"
+  ],
+  "Required method, field, layout, or target contract did not match": [
+    "compatibility/compatibility.hpp:243"
+  ],
+  "Requires Vulkan": [
+    "compatibility/compatibility.hpp:132"
+  ],
+  "Requires full-resolution SSR": [
+    "graphics/ssr/ssr_resolve.hpp:275"
+  ],
+  "Requires the RenoDX addon for the active renderer": [
+    "compatibility/compatibility.hpp:134"
+  ],
+  "Requires the enhancer Vulkan loader bridge; restart after installing it": [
+    "compatibility/compatibility.hpp:135"
+  ],
+  "Reset": [
+    "input/shortcuts.hpp:88"
+  ],
+  "Resolved method is outside executable module memory": [
+    "compatibility/compatibility.hpp:266"
+  ],
+  "Restore default": [
+    "addon.cpp:328",
+    "tracker/tracker.hpp:815",
+    "ui/menu.hpp:129"
+  ],
+  "Restricted Menu": [
+    "ui/ui_visibility_elements.hpp:42"
+  ],
+  "Resume": [
+    "audio/field_player_script.hpp:262"
+  ],
+  "Retry failed hook allocations": [
+    "addon.cpp:208"
+  ],
+  "Reveal while a notification is pending": [
+    "ui/ui_visibility.hpp:212"
+  ],
+  "Reveal whole group on hover": [
+    "ui/ui_visibility.hpp:210"
+  ],
+  "Roll": [
+    "addon.cpp:613"
+  ],
+  "Rotate Left": [
+    "addon.cpp:400"
+  ],
+  "Rotate Right": [
+    "addon.cpp:401"
+  ],
+  "Rotate around your character.": [
+    "addon.cpp:862",
+    "addon.cpp:905"
+  ],
+  "Rotation: %.1f, %.1f, %.1f degrees": [
+    "ui/camera_bookmarks.hpp:223"
+  ],
+  "Rule": [
+    "ui/ui_visibility.hpp:129"
+  ],
+  "Runtime Information": [
+    "addon.cpp:1529",
+    "addon.cpp:1530",
+    "addon.cpp:195",
+    "ui/menu.hpp:175"
+  ],
+  "Runtime information and addon credits.": [
+    "ui/menu.hpp:160"
+  ],
+  "SSR Full Resolution": [
+    "addon.cpp:1389"
+  ],
+  "SSR depth instruction contracts could not be resolved uniquely": [
+    "core/enhancer.hpp:367"
+  ],
+  "SSR instruction contracts could not be resolved uniquely": [
+    "core/enhancer.hpp:356"
+  ],
+  "SSR shader unavailable": [
+    "graphics/ssr/ssr_resolve.hpp:269"
+  ],
+  "Sanity": [
+    "tracker/tracker_model.hpp:17",
+    "tracker/tracker_script.hpp:516"
+  ],
+  "Sanity was below 80 at least once this server day; completion stays until reset.": [
+    "tracker/tracker.hpp:502"
+  ],
+  "Sanity: {0}": [
+    "tracker/tracker_hud_script.hpp:537"
+  ],
+  "Save": [
+    "audio/field_player_script.hpp:281"
+  ],
+  "Save Camera Position": [
+    "ui/camera_bookmarks.hpp:159"
+  ],
+  "Save Field of View": [
+    "ui/camera_bookmarks.hpp:153"
+  ],
+  "Save Position Offsets": [
+    "ui/camera_bookmarks.hpp:149"
+  ],
+  "Save Rotation Settings": [
+    "ui/camera_bookmarks.hpp:151"
+  ],
+  "Save the active freecam view under a unique name.": [
+    "ui/camera_bookmarks.hpp:177"
+  ],
+  "Saved Camera Positions": [
+    "addon.cpp:366",
+    "addon.cpp:367",
+    "ui/camera_bookmarks.hpp:206",
+    "ui/menu.hpp:179"
+  ],
+  "Saved reset: %lld; expected: %lld": [
+    "tracker/tracker.hpp:553"
+  ],
+  "Screen Space Reflections": [
+    "addon.cpp:1390",
+    "addon.cpp:1405",
+    "addon.cpp:1414",
+    "ui/menu.hpp:189"
+  ],
+  "Scroll during gameplay to adjust this mode's camera distance.": [
+    "addon.cpp:841",
+    "addon.cpp:884"
+  ],
+  "Search Camera Saves": [
+    "ui/camera_bookmarks.hpp:179"
+  ],
+  "Search all settings...": [
+    "ui/menu.hpp:207"
+  ],
+  "Seconds between visibility and LOD checks. Lower values respond faster.": [
+    "addon.cpp:1836"
+  ],
+  "Seconds outside the view before unloading.": [
+    "addon.cpp:1758"
+  ],
+  "Select Management": [
+    "ui/utility_wheel.hpp:188"
+  ],
+  "Select Team": [
+    "ui/utility_wheel.hpp:188"
+  ],
+  "Select Tool": [
+    "ui/utility_wheel.hpp:188",
+    "ui/utility_wheel.hpp:192",
+    "ui/utility_wheel.hpp:235"
+  ],
+  "Select a playlist": [
+    "audio/field_player_script.hpp:164",
+    "audio/field_player_script.hpp:266"
+  ],
+  "Selected Tags": [
+    "ui/camera_bookmarks.hpp:185"
+  ],
+  "Separate tags with commas. The character or map tag is added automatically.": [
+    "ui/camera_bookmarks.hpp:155"
+  ],
+  "Settlement Trade: {0}": [
+    "tracker/tracker.hpp:1274"
+  ],
+  "Settlement Trades": [
+    "tracker/tracker_model.hpp:17"
+  ],
+  "Shared Facilities": [
+    "addon.cpp:2133",
+    "addon.cpp:2144",
+    "ui/menu.hpp:193"
+  ],
+  "Shared Facility Status": [
+    "addon.cpp:2143"
+  ],
+  "Shared battle facilities": [
+    "compatibility/compatibility.hpp:70"
+  ],
+  "Shared facilities": [
+    "compatibility/compatibility.hpp:69"
+  ],
+  "Shared facilities unavailable. See ReShade.log.": [
+    "addon.cpp:2147"
+  ],
+  "Shift + {0}": [
+    "ui/localization/messages.json"
+  ],
+  "Shop": [
+    "ui/ui_visibility_elements.hpp:52"
+  ],
+  "Shop closes in {0}d {1}h": [
+    "tracker/tracker.hpp:1031"
+  ],
+  "Shop data not synchronized": [
+    "tracker/tracker_script.hpp:895"
+  ],
+  "Show Activity Record. Tracking stops while off unless Track While Off is enabled.": [
+    "addon.cpp:1489"
+  ],
+  "Show Details": [
+    "tracker/tracker.hpp:600",
+    "tracker/tracker.hpp:684"
+  ],
+  "Show Details (All)": [
+    "tracker/tracker.hpp:759"
+  ],
+  "Show Details Near Deadline": [
+    "tracker/tracker.hpp:628"
+  ],
+  "Show saves matching every selected tag.": [
+    "ui/camera_bookmarks.hpp:203"
+  ],
+  "Show the native tools page. With all pages off, the normal game wheel is restored.": [
+    "addon.cpp:1188"
+  ],
+  "Shuffle": [
+    "audio/field_player_script.hpp:160",
+    "audio/field_player_script.hpp:197",
+    "audio/field_player_script.hpp:285"
+  ],
+  "Side Offset": [
+    "addon.cpp:533"
+  ],
+  "Sideways Look Limit": [
+    "addon.cpp:1102"
+  ],
+  "Simple Menu": [
+    "ui/ui_visibility_elements.hpp:41"
+  ],
+  "Skill 1": [
+    "ui/ui_visibility_elements.hpp:57"
+  ],
+  "Skill 2": [
+    "ui/ui_visibility_elements.hpp:60"
+  ],
+  "Skill 3": [
+    "ui/ui_visibility_elements.hpp:63"
+  ],
+  "Skill 4": [
+    "ui/ui_visibility_elements.hpp:66"
+  ],
+  "Skill Energy": [
+    "ui/ui_visibility_elements.hpp:70"
+  ],
+  "Skill Toggle": [
+    "ui/ui_visibility_elements.hpp:72"
+  ],
+  "Skipped Today": [
+    "tracker/tracker_hud_script.hpp:524"
+  ],
+  "Skips camera transitions between spot-the-difference puzzle phases.": [
+    "addon.cpp:1166"
+  ],
+  "Slow Down (Hold)": [
+    "addon.cpp:416"
+  ],
+  "Smooth Conversation Transition": [
+    "addon.cpp:819"
+  ],
+  "Smooth First Person Transition": [
+    "addon.cpp:983"
+  ],
+  "Snapshot exceeds the size limit.": [
+    "tracker/tracker_model.hpp:53"
+  ],
+  "Soil Cultivated": [
+    "tracker/tracker_hud_script.hpp:556"
+  ],
+  "Songs": [
+    "audio/field_player_script.hpp:163",
+    "audio/field_player_script.hpp:258"
+  ],
+  "Speed Boost (Hold)": [
+    "addon.cpp:415"
+  ],
+  "Sprint Button": [
+    "ui/ui_visibility_elements.hpp:76"
+  ],
+  "Stations observed ready this server day were collected (ready changed to cooldown).": [
+    "tracker/tracker.hpp:507"
+  ],
+  "Status": [
+    "core/runtime_status.hpp:72"
+  ],
+  "Stay in first person during supported NPC chats.": [
+    "addon.cpp:1071"
+  ],
+  "Stop": [
+    "audio/field_player_script.hpp:195"
+  ],
+  "Switch Operator Hint": [
+    "ui/ui_visibility_elements.hpp:78"
+  ],
+  "Switch Utility Wheel Page": [
+    "addon.cpp:428"
+  ],
+  "Switch View Mode": [
+    "addon.cpp:399"
+  ],
+  "Switch to the combat view during combat, then return to the selected gameplay view.": [
+    "addon.cpp:932"
+  ],
+  "Swordmancy Trial Cleared: {0}": [
+    "tracker/tracker_hud_script.hpp:527"
+  ],
+  "System": [
+    "ui/menu.hpp:158"
+  ],
+  "TRACKED ACTIVITY STATUS UNAVAILABLE": [
+    "tracker/tracker.hpp:1225"
+  ],
+  "TRIAL ABANDONED": [
+    "tracker/tracker_hud_script.hpp:528"
+  ],
+  "TRIAL CLEARED": [
+    "tracker/tracker_hud_script.hpp:528"
+  ],
+  "Target Lock": [
+    "ui/ui_visibility_elements.hpp:71"
+  ],
+  "Team List": [
+    "ui/ui_visibility.hpp:42"
+  ],
+  "Team List Backgrounds": [
+    "ui/ui_visibility_elements.hpp:23"
+  ],
+  "Teammate 1": [
+    "ui/ui_visibility_elements.hpp:59"
+  ],
+  "Teammate 2": [
+    "ui/ui_visibility_elements.hpp:62"
+  ],
+  "Teammate 3": [
+    "ui/ui_visibility_elements.hpp:65"
+  ],
+  "Teammate 4": [
+    "ui/ui_visibility_elements.hpp:68"
+  ],
+  "Teams / Management / Tools": [
+    "addon.cpp:1217"
+  ],
+  "Teams / Tools / Management": [
+    "addon.cpp:1217"
+  ],
+  "Teams Page": [
+    "addon.cpp:1205"
+  ],
+  "Technology Tree": [
+    "ui/ui_visibility_elements.hpp:28"
+  ],
+  "The game reports the daily credit reward claimed.": [
+    "tracker/tracker.hpp:510"
+  ],
+  "This Section": [
+    "tracker/tracker.hpp:231"
+  ],
+  "Toggle Activity Record": [
+    "addon.cpp:418"
+  ],
+  "Toggle First Person": [
+    "addon.cpp:430"
+  ],
+  "Toggle Freecam": [
+    "addon.cpp:396"
+  ],
+  "Toggle Freecam + World Freeze": [
+    "addon.cpp:397"
+  ],
+  "Toggle Hide Field Player": [
+    "addon.cpp:417"
+  ],
+  "Toggle Hide Latency Bar": [
+    "addon.cpp:421"
+  ],
+  "Toggle Hide Map": [
+    "addon.cpp:424"
+  ],
+  "Toggle Hide Map Buttons": [
+    "addon.cpp:425"
+  ],
+  "Toggle Hide Menu Buttons": [
+    "addon.cpp:426"
+  ],
+  "Toggle Hide Ping": [
+    "addon.cpp:422"
+  ],
+  "Toggle Hide Power Reserve Warning": [
+    "addon.cpp:429"
+  ],
+  "Toggle Hide Quest Log": [
+    "addon.cpp:423"
+  ],
+  "Toggle Hide UI": [
+    "addon.cpp:419"
+  ],
+  "Toggle Hide UID": [
+    "addon.cpp:420"
+  ],
+  "Toggle Hide Utility Wheel Button": [
+    "addon.cpp:427"
+  ],
+  "Toggle Isometric": [
+    "addon.cpp:398"
+  ],
+  "Toggle World Freeze": [
+    "addon.cpp:404"
+  ],
+  "Tools / Management / Teams": [
+    "addon.cpp:1217"
+  ],
+  "Tools / Teams / Management": [
+    "addon.cpp:1217"
+  ],
+  "Tools Page": [
+    "addon.cpp:1186"
+  ],
+  "Top Down": [
+    "addon.cpp:642",
+    "addon.cpp:872",
+    "addon.cpp:883",
+    "addon.cpp:894",
+    "addon.cpp:904",
+    "addon.cpp:944"
+  ],
+  "Track While Off": [
+    "tracker/tracker.hpp:780"
+  ],
+  "Tracking": [
+    "tracker/tracker.hpp:254",
+    "tracker/tracker.hpp:580",
+    "tracker/tracker.hpp:672",
+    "tracker/tracker.hpp:753"
+  ],
+  "Tracking All Regions": [
+    "tracker/tracker.hpp:238"
+  ],
+  "Trade Allowance: {0}": [
+    "tracker/tracker_hud_script.hpp:543"
+  ],
+  "Trade today, leaving under one tenth of the funds.": [
+    "tracker/tracker.hpp:584"
+  ],
+  "Transparency": [
+    "ui/ui_visibility.hpp:139",
+    "ui/ui_visibility.hpp:158",
+    "ui/ui_visibility.hpp:196"
+  ],
+  "Trial Abandoned": [
+    "tracker/tracker_hud_script.hpp:527"
+  ],
+  "Trial Clears: {0}": [
+    "tracker/tracker_hud_script.hpp:527"
+  ],
+  "Trial of Swordmancy": [
+    "tracker/tracker_model.hpp:17",
+    "tracker/tracker_script.hpp:512"
+  ],
+  "Trimmed Medal": [
+    "tracker/tracker_script.hpp:401"
+  ],
+  "UI": [
+    "ui/menu.hpp:158"
+  ],
+  "UI Keybinds": [
+    "addon.cpp:417",
+    "addon.cpp:418",
+    "addon.cpp:419",
+    "addon.cpp:420",
+    "addon.cpp:421",
+    "addon.cpp:422",
+    "addon.cpp:423",
+    "addon.cpp:424",
+    "addon.cpp:425",
+    "addon.cpp:426",
+    "addon.cpp:427",
+    "addon.cpp:428",
+    "addon.cpp:429",
+    "ui/menu.hpp:181"
+  ],
+  "UI Visibility": [
+    "addon.cpp:1235",
+    "addon.cpp:1247",
+    "addon.cpp:1260",
+    "addon.cpp:1273",
+    "addon.cpp:1286",
+    "addon.cpp:1299",
+    "addon.cpp:1312",
+    "addon.cpp:1325",
+    "addon.cpp:1338",
+    "addon.cpp:1351",
+    "addon.cpp:1360",
+    "addon.cpp:1366",
+    "addon.cpp:1497",
+    "ui/menu.hpp:197"
+  ],
+  "UI lifecycle events unavailable: {0}": [
+    "ui/localization/messages.json"
+  ],
+  "UI visibility": [
+    "compatibility/compatibility.hpp:68"
+  ],
+  "UI visibility unavailable; the game UI will be restored automatically.": [
+    "addon.cpp:1359"
+  ],
+  "UID": [
+    "ui/ui_visibility_elements.hpp:93"
+  ],
+  "UNFINISHED ACTIVITIES HIDDEN": [
+    "tracker/tracker.hpp:1226"
+  ],
+  "Ultimate 1": [
+    "ui/ui_visibility_elements.hpp:58"
+  ],
+  "Ultimate 2": [
+    "ui/ui_visibility_elements.hpp:61"
+  ],
+  "Ultimate 3": [
+    "ui/ui_visibility_elements.hpp:64"
+  ],
+  "Ultimate 4": [
+    "ui/ui_visibility_elements.hpp:67"
+  ],
+  "Unavailable": [
+    "core/runtime_status.hpp:101",
+    "core/runtime_status.hpp:88",
+    "tracker/tracker.hpp:1167",
+    "ui/utility_wheel.hpp:191"
+  ],
+  "Unavailable / not synchronized": [
+    "tracker/tracker.hpp:714"
+  ],
+  "Uncensor": [
+    "addon.cpp:1919",
+    "addon.cpp:1920",
+    "addon.cpp:1928",
+    "ui/menu.hpp:201"
+  ],
+  "Uncensor unavailable for this game build or another camera patch is active.": [
+    "addon.cpp:1927"
+  ],
+  "Unload Delay": [
+    "addon.cpp:1756"
+  ],
+  "Unload Off-camera Crowds": [
+    "addon.cpp:1697"
+  ],
+  "Unload Off-camera NPC Models": [
+    "addon.cpp:1712"
+  ],
+  "Unloads background crowds outside the camera view.": [
+    "addon.cpp:1699"
+  ],
+  "Unloads ordinary NPC models outside the camera view.": [
+    "addon.cpp:1714"
+  ],
+  "Unlock FPS and adjust frame limits.": [
+    "ui/menu.hpp:161"
+  ],
+  "Use all reward attempts. Free trials do not count.": [
+    "tracker/tracker.hpp:588"
+  ],
+  "Use one refill or leave room for the next.": [
+    "tracker/tracker.hpp:585"
+  ],
+  "Use the game's own fading for objects blocking your character.": [
+    "addon.cpp:686"
+  ],
+  "Use up to 15 short custom tags.": [
+    "ui/camera_bookmarks.hpp:278"
+  ],
+  "Utility Button": [
+    "ui/ui_visibility_elements.hpp:79"
+  ],
+  "Utility Wheel": [
+    "addon.cpp:1176",
+    "addon.cpp:1187",
+    "addon.cpp:1197",
+    "addon.cpp:1206",
+    "addon.cpp:1215",
+    "addon.cpp:1225",
+    "ui/menu.hpp:198",
+    "ui/ui_visibility.hpp:40"
+  ],
+  "Utility wheel management": [
+    "compatibility/compatibility.hpp:78"
+  ],
+  "Valuable Depot": [
+    "ui/ui_visibility_elements.hpp:44"
+  ],
+  "Vanilla": [
+    "addon.cpp:1426"
+  ],
+  "Version": [
+    "core/runtime_status.hpp:73"
+  ],
+  "Version %s": [
+    "addon.cpp:1972"
+  ],
+  "View": [
+    "tracker/tracker.hpp:771"
+  ],
+  "View Margin": [
+    "addon.cpp:1770"
+  ],
+  "View Mode": [
+    "addon.cpp:640"
+  ],
+  "View Recheck Interval": [
+    "addon.cpp:1742"
+  ],
+  "View Return Delay": [
+    "addon.cpp:959"
+  ],
+  "View through your character's eyes.": [
+    "addon.cpp:917"
+  ],
+  "Viewing Angle": [
+    "addon.cpp:828",
+    "addon.cpp:871"
+  ],
+  "Viewing Side": [
+    "addon.cpp:860",
+    "addon.cpp:903"
+  ],
+  "WEEKLY  {0} / {1}": [
+    "tracker/tracker.hpp:1233"
+  ],
+  "Wait before returning to the selected gameplay view after combat or attacks end.": [
+    "addon.cpp:961"
+  ],
+  "Waiting for GameAssembly.dll": [
+    "compatibility/compatibility.hpp:130"
+  ],
+  "Waiting for LuaManager's game environment.": [
+    "ui/ui_visibility.hpp:663"
+  ],
+  "Waiting for SSR shaders": [
+    "graphics/ssr/ssr_resolve.hpp:279"
+  ],
+  "Waiting for Streamline": [
+    "compatibility/compatibility.hpp:136"
+  ],
+  "Waiting for UnityPlayer.dll": [
+    "compatibility/compatibility.hpp:131"
+  ],
+  "Waiting for account identity to track completion": [
+    "tracker/tracker.hpp:495"
+  ],
+  "Waiting for game UI": [
+    "ui/ui_visibility.hpp:570"
+  ],
+  "Waiting for game data": [
+    "tracker/tracker.hpp:537",
+    "tracker/tracker.hpp:653",
+    "tracker/tracker.hpp:75"
+  ],
+  "Waiting for game refresh": [
+    "tracker/tracker.hpp:734"
+  ],
+  "Waiting for music library": [
+    "ui/ui_visibility.hpp:539"
+  ],
+  "Waiting for the Lua bridge to start.": [
+    "tracker/tracker.hpp:30"
+  ],
+  "Waiting for the game camera. Exit freecam to cancel.": [
+    "ui/camera_bookmarks.hpp:279"
+  ],
+  "Waiting for the game's UI runtime...": [
+    "addon.cpp:1365"
+  ],
+  "Waiting for the world to pause.": [
+    "addon.cpp:388"
+  ],
+  "Waiting for world freeze cleanup.": [
+    "addon.cpp:390"
+  ],
+  "Watch / Main Menu": [
+    "ui/ui_visibility_elements.hpp:40"
+  ],
+  "Watering Needed": [
+    "tracker/tracker_hud_script.hpp:557"
+  ],
+  "Weekly": [
+    "tracker/tracker_model.hpp:17"
+  ],
+  "Weekly Done": [
+    "tracker/tracker.hpp:451"
+  ],
+  "Weekly Not Due": [
+    "tracker/tracker.hpp:451"
+  ],
+  "Weekly Pending": [
+    "tracker/tracker.hpp:451"
+  ],
+  "Weekly Progress: {0}": [
+    "tracker/tracker_hud_script.hpp:534"
+  ],
+  "Weekly Raid": [
+    "ui/ui_visibility_elements.hpp:49"
+  ],
+  "Weekly Raid Information": [
+    "ui/ui_visibility_elements.hpp:37"
+  ],
+  "Weekly Routine": [
+    "tracker/tracker_script.hpp:452"
+  ],
+  "Weekly Sanity Boosters": [
+    "tracker/tracker_script.hpp:490"
+  ],
+  "Weekly Skipped": [
+    "tracker/tracker.hpp:451"
+  ],
+  "Weekly Unknown": [
+    "tracker/tracker.hpp:451"
+  ],
+  "Weekly milestones": [
+    "tracker/tracker_script.hpp:450"
+  ],
+  "Weekly routine reaches its target.": [
+    "tracker/tracker.hpp:501"
+  ],
+  "Weekly: %d / %d tracked activities complete": [
+    "tracker/tracker.hpp:494"
+  ],
+  "Wheel Backgrounds": [
+    "ui/ui_visibility_elements.hpp:24"
+  ],
+  "Wheel Center": [
+    "ui/ui_visibility_elements.hpp:80"
+  ],
+  "Wheel Decorations": [
+    "ui/ui_visibility_elements.hpp:81"
+  ],
+  "Wheel Page Indicator": [
+    "ui/ui_visibility_elements.hpp:84"
+  ],
+  "Wheel Slot 1": [
+    "ui/ui_visibility_elements.hpp:85"
+  ],
+  "Wheel Slot 2": [
+    "ui/ui_visibility_elements.hpp:86"
+  ],
+  "Wheel Slot 3": [
+    "ui/ui_visibility_elements.hpp:87"
+  ],
+  "Wheel Slot 4": [
+    "ui/ui_visibility_elements.hpp:88"
+  ],
+  "Wheel Slot 5": [
+    "ui/ui_visibility_elements.hpp:89"
+  ],
+  "Wheel Slot 6": [
+    "ui/ui_visibility_elements.hpp:90"
+  ],
+  "Wheel Slot 7": [
+    "ui/ui_visibility_elements.hpp:91"
+  ],
+  "Wheel Slot 8": [
+    "ui/ui_visibility_elements.hpp:92"
+  ],
+  "With thanks to": [
+    "addon.cpp:1942"
+  ],
+  "World": [
+    "addon.cpp:449"
+  ],
+  "World Coordinates": [
+    "ui/camera_bookmarks.hpp:145",
+    "ui/camera_bookmarks.hpp:221"
+  ],
+  "World Only": [
+    "ui/camera_bookmarks.hpp:182"
+  ],
+  "World distance": [
+    "compatibility/compatibility.hpp:73"
+  ],
+  "World freeze cleanup failed. Restart the game to restore it.": [
+    "addon.cpp:391"
+  ],
+  "World freeze unavailable. Try again in gameplay.": [
+    "addon.cpp:389"
+  ],
+  "Writes enhancer CPU timings to ReShade.log. Does not measure GPU execution time.": [
+    "addon.cpp:204"
+  ],
+  "Wuling Depot Node": [
+    "ui/utility_wheel.hpp:186"
+  ],
+  "Wuling Environment Monitoring": [
+    "ui/utility_wheel.hpp:186"
+  ],
+  "Wuling Outpost Management": [
+    "ui/utility_wheel.hpp:185"
+  ],
+  "Wuling Stock Redistribution": [
+    "ui/utility_wheel.hpp:186"
+  ],
+  "Yaw Offset": [
+    "addon.cpp:593"
+  ],
+  "[Skip today]": [
+    "tracker/tracker.hpp:1075",
+    "tracker/tracker.hpp:1111"
+  ],
+  "no": [
+    "tracker/tracker.hpp:551",
+    "tracker/tracker.hpp:552",
+    "tracker/tracker.hpp:555"
+  ],
+  "yes": [
+    "tracker/tracker.hpp:551",
+    "tracker/tracker.hpp:552",
+    "tracker/tracker.hpp:555"
+  ],
+  "{0} ({1})": [
+    "ui/localization/messages.json"
+  ],
+  "{0} - Plot {1}": [
+    "tracker/tracker_script.hpp:935",
+    "ui/localization/messages.json"
+  ],
+  "{0} - Station {1}": [
+    "tracker/tracker_script.hpp:915",
+    "ui/localization/messages.json"
+  ],
+  "{0} / Slot {1}": [
+    "tracker/tracker_script.hpp:613",
+    "ui/localization/messages.json"
+  ],
+  "{0} / Slot {1} - {2}": [
+    "ui/localization/messages.json"
+  ],
+  "{0} / {1}": [
+    "ui/localization/messages.json"
+  ],
+  "{0} / {1} clues": [
+    "tracker/tracker.hpp:1067"
+  ],
+  "{0} / {1} remaining": [
+    "tracker/tracker.hpp:1045"
+  ],
+  "{0} Boosters Remaining": [
+    "tracker/tracker_hud_script.hpp:534"
+  ],
+  "{0} Claimable": [
+    "tracker/tracker.hpp:1245"
+  ],
+  "{0} Rewards Claimable": [
+    "tracker/tracker.hpp:1244",
+    "tracker/tracker_hud_script.hpp:536"
+  ],
+  "{0} available": [
+    "tracker/tracker.hpp:1065"
+  ],
+  "{0} is hidden by an older saved Hide setting, independently of group defaults.": [
+    "ui/ui_visibility.hpp:117"
+  ],
+  "{0} remaining": [
+    "tracker/tracker.hpp:997"
+  ],
+  "{0} to accept": [
+    "tracker/tracker.hpp:1046"
+  ],
+  "{0}: {1}": [
+    "ui/localization/messages.json"
+  ],
+  "{0}h {1}m": [
+    "tracker/tracker.hpp:1070"
+  ]
+}

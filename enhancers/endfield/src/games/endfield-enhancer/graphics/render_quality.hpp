@@ -15,8 +15,8 @@ struct RenderQualityOverrides {
     size_t size = 0;
   };
 
-  // GTAO dimensions and DoF resolution require four reversible writes.
-  std::array<Write, 4> writes = {};
+  // Combined GTAO, DoF resolution, and manual DoF require up to 19 writes.
+  std::array<Write, 20> writes = {};
   size_t count = 0;
 
   template <typename T>
