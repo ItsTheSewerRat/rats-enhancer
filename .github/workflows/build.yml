@@ -21,6 +21,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - name: Check commit subjects
+        shell: python
+        env:
+          CHECK_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          import os, re, subprocess, sys
+          rule = re.compile(r"(feat|fix|docs|style|refactor|perf|test|chore)(?:\([^)]+\))?: \S.*")
+          records = subprocess.check_output(["git", "log", "--no-merges", "--format=%h %s", os.environ["CHECK_HEAD"]])
+          invalid = [line for line in records.decode("utf-8", "replace").splitlines()
+                     if not rule.fullmatch(line.partition(" ")[2])]
+          if invalid:
+              sys.exit("Expected type(scope): summary. Invalid commit subjects:\n" + "\n".join(invalid))
       - uses: ilammy/msvc-dev-cmd@a102174a2b586eec2ea151a69e6fd14404a8ce7c # v1.13.0
         with:
           arch: amd64
@@ -61,4 +74,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           BEFORE: ${{ github.event.before }}
-        run: python3 scripts/publish.py --before "$BEFORE" --head "$GITHUB_SHA"
+        run: |
+          if [[ -n "$BEFORE" && ! "$BEFORE" =~ ^0+$ ]] && ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            git fetch --no-tags --depth=1 origin "$BEFORE"
+          fi
+          python3 scripts/publish.py --before "$BEFORE" --head "$GITHUB_SHA"
