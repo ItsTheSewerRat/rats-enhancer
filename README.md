@@ -27,11 +27,9 @@ Download your game’s addon from [GitHub Releases](https://github.com/ItsTheSew
 
 ## Build
 
-Open an x64 Visual Studio developer shell. To build the collection, install clang-cl, CMake 3.24 or newer, Ninja, the Windows SDK, Python 3 and a .NET SDK.
+Open an x64 Visual Studio developer shell at the repository root. To build the collection, install clang-cl, CMake 3.24 or newer, Ninja, the Windows SDK, Python 3 and a .NET SDK.
 
 ```powershell
-git clone https://github.com/ItsTheSewerRat/rats-enhancer.git
-cd rats-enhancer
 cmake --preset clang-x64
 cmake --build --preset clang-x64-release
 ```
