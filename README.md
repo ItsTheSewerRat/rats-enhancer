@@ -46,4 +46,4 @@ Each enhancer owns a `major.minor.patch` version in its `enhancer.json`. Its ove
 
 Create `enhancers/<slug>/enhancer.json` with its name, version, description, dependencies and notices. Register its sources with `rats_add_enhancer(<slug> ...)`. The shared addon entry point, metadata, overlay and output naming are under `shared/` and `cmake/`. The game owns its feature callbacks and settings. See the [maintainer skills](.agents/skills/) for development and release checks.
 
-Use commit subjects such as `fix(wuwa): restore the HUD after dialogue` or `docs: clarify installation`. See [the commit naming rule](AGENTS.md) for the supported types.
+Name commits `type(branch): summary`, for example `fix(main): correct the build preset` or `feat(endfield): add mouse smoothing`. See [the commit naming rule](AGENTS.md).
