@@ -22,7 +22,7 @@ The add-on uses Windows, ReShade, and the game's existing Unity UI handlers.
 
 ## Build
 
-After configuring the root preset, run `cmake --build --preset clang-x64-release --target arknights`. The addon is written to `build/Release/rats-enhancer-arknights.addon64`.
+After configuring the root preset, run `cmake --build --preset clang-x64-release --target arknights`. The addon is written to `build/Release/arknights-enhancer.addon64`.
 
 ## Install
 
@@ -33,13 +33,13 @@ After configuring the root preset, run `cmake --build --preset clang-x64-release
    ```
 3. Select the rendering API used by the client: **DirectX 10/11/12**.
 4. Finish the installation. ReShade places its proxy DLL beside the selected game executable.
-5. If upgrading, remove the old `ArknightsEnhancer.addon64` from the game directory. Copy `rats-enhancer-arknights.addon64` beside the game executable and the ReShade proxy DLL. Existing shortcut bindings are read from `[ArknightsEnhancer.Shortcuts]` in `ReShade.ini`.
+5. If upgrading, remove the old `ArknightsEnhancer.addon64` from the game directory. Copy `arknights-enhancer.addon64` beside the game executable and the ReShade proxy DLL. Existing shortcut bindings are read from `[ArknightsEnhancer.Shortcuts]` in `ReShade.ini`.
 
 The default installation should contain the files:
 ```text
 C:\YostarGames\Arknights_EN\Arknights.exe
 C:\YostarGames\Arknights_EN\dxgi.dll
-C:\YostarGames\Arknights_EN\rats-enhancer-arknights.addon64
+C:\YostarGames\Arknights_EN\arknights-enhancer.addon64
 ```
 ## Credits and license
 
