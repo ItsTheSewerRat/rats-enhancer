@@ -5,6 +5,8 @@
 #include <shellapi.h>
 #include <include/reshade.hpp>
 #include "../../utils/settings.hpp"
+#include <rats/addon.hpp>
+#include <rats/overlay.hpp>
 #include "core/enhancer.hpp"
 #include "core/runtime_status.hpp"
 #include "graphics/ssr/ssr_resolve.hpp"
@@ -14,8 +16,6 @@
 #include "world/lod.hpp"
 #include "world/uncensor.hpp"
 
-extern "C" __declspec(dllexport) const char* const NAME = "Endfield Enhancer";
-extern "C" __declspec(dllexport) const char* DESCRIPTION = "Optional quality and visibility controls for Endfield 1.7. MinHook backend. Experimental.";
 
 namespace {
 using renodx::utils::settings::Setting;
@@ -303,6 +303,7 @@ renodx::utils::settings::Settings settings = {
         .tooltip = "Credits, support and addon version.",
         .on_draw = [] {
           ImGui::PushID("enhancer_about");
+          rats::ui::About(endfield::localization::Translate("Account risk"), endfield::localization::Translate(rats::ui::risk_text));
           ImGui::Spacing();
           ImGui::TextWrapped("%s", endfield::localization::Translate("Endfield Enhancer by ItsTheSewerRat"));
           ImGui::Spacing();
@@ -326,7 +327,6 @@ renodx::utils::settings::Settings settings = {
           }
           ImGui::Spacing();
           ImGui::Separator();
-          ImGui::Text("Enhancer Build: %s", endfield::runtime_status::LoadedVersion(endfield::runtime_status::addon_module).c_str());
           ImGui::TextWrapped("Built %s at %s", __DATE__, __TIME__);
           ImGui::Spacing();
           ImGui::PopID();
@@ -457,37 +457,38 @@ void OnPresent(reshade::api::command_queue* queue, reshade::api::swapchain*, con
 void OnDestroySwapchain(reshade::api::swapchain*, bool) { endfield::lod::OnRendererReset(); }
 }  // namespace
 
-BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
-  if (reason == DLL_PROCESS_ATTACH) {
-    if (!reshade::register_addon(module)) return FALSE;
-    endfield::native_hooks::log = [](const char* message) { reshade::log::message(reshade::log::level::error, message); };
-    endfield::compatibility::log = [](const char* message) { reshade::log::message(reshade::log::level::warning, message); };
-    // Retain the saved-settings section used before the product rename.
-    renodx::utils::settings::global_name = "endfield-enhancer-mini";
-    renodx::utils::settings::overlay_title = "Endfield Enhancer";
-    renodx::utils::settings::use_presets = false;
-    renodx::utils::settings::settings = &settings;
-    endfield::ui_visibility::InitializeShortcuts();
-    endfield::shortcuts::InitializeFeatureBindings();
-    endfield::runtime_status::addon_module = module;
-    renodx::utils::settings::Use(reason, &settings);
-    reshade::unregister_overlay(renodx::utils::settings::overlay_title.c_str(), renodx::utils::settings::OnRegisterOverlay);
-    reshade::register_overlay(renodx::utils::settings::overlay_title.c_str(), OnOverlay);
-    if (endfield::enhancer::ssr_resolution >= .5f) endfield::ssr_resolve::Use(reason);
-    reshade::register_event<reshade::addon_event::reshade_overlay>(OnShortcuts);
-    reshade::register_event<reshade::addon_event::present>(OnPresent);
-    reshade::register_event<reshade::addon_event::destroy_swapchain>(OnDestroySwapchain);
-  } else if (reason == DLL_PROCESS_DETACH) {
-    reshade::unregister_overlay(renodx::utils::settings::overlay_title.c_str(), OnOverlay);
-    reshade::unregister_event<reshade::addon_event::reshade_overlay>(OnShortcuts);
-    reshade::unregister_event<reshade::addon_event::present>(OnPresent);
-    reshade::unregister_event<reshade::addon_event::destroy_swapchain>(OnDestroySwapchain);
-    endfield::ui_visibility::Shutdown();
-    endfield::uncensor::Shutdown();
-    endfield::enhancer::Shutdown();
-    endfield::ssr_resolve::Use(reason);
-    renodx::utils::settings::Use(reason, &settings);
-    reshade::unregister_addon(module);
-  }
-  return TRUE;
+namespace rats::game {
+void attach(HMODULE module) {
+  endfield::native_hooks::log = [](const char* message) { reshade::log::message(reshade::log::level::error, message); };
+  endfield::compatibility::log = [](const char* message) { reshade::log::message(reshade::log::level::warning, message); };
+  // Retain the saved-settings section used before the product rename.
+  renodx::utils::settings::global_name = "endfield-enhancer-mini";
+  renodx::utils::settings::overlay_title = "Endfield Enhancer";
+  renodx::utils::settings::use_presets = false;
+  renodx::utils::settings::settings = &settings;
+  endfield::ui_visibility::InitializeShortcuts();
+  endfield::shortcuts::InitializeFeatureBindings();
+  endfield::runtime_status::addon_module = module;
+  renodx::utils::settings::Use(DLL_PROCESS_ATTACH, &settings);
+  reshade::unregister_overlay(renodx::utils::settings::overlay_title.c_str(), renodx::utils::settings::OnRegisterOverlay);
+  reshade::register_overlay(renodx::utils::settings::overlay_title.c_str(), OnOverlay);
+  if (endfield::enhancer::ssr_resolution >= .5f) endfield::ssr_resolve::Use(DLL_PROCESS_ATTACH);
+  reshade::register_event<reshade::addon_event::reshade_overlay>(OnShortcuts);
+  reshade::register_event<reshade::addon_event::present>(OnPresent);
+  reshade::register_event<reshade::addon_event::destroy_swapchain>(OnDestroySwapchain);
 }
+
+void detach(HMODULE) {
+  reshade::unregister_overlay(renodx::utils::settings::overlay_title.c_str(), OnOverlay);
+  reshade::unregister_event<reshade::addon_event::reshade_overlay>(OnShortcuts);
+  reshade::unregister_event<reshade::addon_event::present>(OnPresent);
+  reshade::unregister_event<reshade::addon_event::destroy_swapchain>(OnDestroySwapchain);
+  endfield::ui_visibility::Shutdown();
+  endfield::uncensor::Shutdown();
+  endfield::enhancer::Shutdown();
+  endfield::ssr_resolve::Use(DLL_PROCESS_DETACH);
+  renodx::utils::settings::Use(DLL_PROCESS_DETACH, &settings);
+}
+}  // namespace rats::game
+
+#include <rats/entry.hpp>

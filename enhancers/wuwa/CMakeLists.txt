@@ -19,11 +19,10 @@ add_library(wuwa_minhook STATIC "${minhook}/src/buffer.c" "${minhook}/src/hook.c
   "${minhook}/src/trampoline.c" "${minhook}/src/hde/hde64.c")
 target_include_directories(wuwa_minhook SYSTEM PUBLIC "${minhook}/include")
 target_compile_options(wuwa_minhook PRIVATE /FIintrin.h)
-add_library(wuwa MODULE addon.cpp version.rc "${generated}/camera_bridge.hpp" "${generated}/zh_cn_table.hpp")
+rats_add_enhancer(wuwa addon.cpp "${generated}/camera_bridge.hpp" "${generated}/zh_cn_table.hpp")
 target_compile_features(wuwa PRIVATE cxx_std_20)
 target_compile_definitions(wuwa PRIVATE NOMINMAX WIN32)
 target_compile_options(wuwa PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/bigobj> $<$<COMPILE_LANGUAGE:CXX>:/utf-8>)
 target_include_directories(wuwa PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${RATS_RESHADE_DIR}"
-  "${RATS_ROOT}/third_party/streamline/include" "${minhook}/src/hde")
+  "${RATS_ROOT}/external/streamline/include" "${minhook}/src/hde")
 target_link_libraries(wuwa PRIVATE wuwa_minhook)
-set_target_properties(wuwa PROPERTIES PREFIX "" OUTPUT_NAME "renodx-wuwa-enhancer" SUFFIX ".addon64")

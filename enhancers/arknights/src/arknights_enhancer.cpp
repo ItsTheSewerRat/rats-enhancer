@@ -5,6 +5,7 @@
 
 #include <imgui.h>
 #include <reshade.hpp>
+#include <rats/addon.hpp>
 
 #include "shortcut_settings.hpp"
 #include "unity_input.hpp"
@@ -569,39 +570,29 @@ namespace
     }
 }
 
-extern "C" __declspec(dllexport) const char *NAME = "ArknightsEnhancer";
-extern "C" __declspec(dllexport) const char *AUTHOR = "ItsTheSewerRat";
-extern "C" __declspec(dllexport) const char *DESCRIPTION =
-    "Quality-of-life features for Arknights: set deploy direction of operators "
-    "with WASD, control story and gacha skips with Tab, toggle fullscreen with F12, "
-    "resize the game window, and control game audio from the title bar.";
-
-BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID)
+namespace rats::game
 {
-    switch (reason)
+    void attach(HMODULE module)
     {
-    case DLL_PROCESS_ATTACH:
         g_module = module;
         DisableThreadLibraryCalls(module);
-        if (!reshade::register_addon(module))
-            return FALSE;
 
         arknights::load_shortcut_settings();
         reshade::register_overlay(
-            "ArknightsEnhancer",
+            rats::addon::name,
             arknights::draw_shortcut_settings);
         reshade::register_event<reshade::addon_event::init_effect_runtime>(on_init_effect_runtime);
         reshade::register_event<reshade::addon_event::destroy_effect_runtime>(on_destroy_effect_runtime);
         reshade::register_event<reshade::addon_event::reshade_present>(on_reshade_present);
         reshade::register_event<reshade::addon_event::reshade_open_overlay>(on_reshade_open_overlay);
-        break;
-
-    case DLL_PROCESS_DETACH:
-        arknights::request_window_enhancements_shutdown();
-        uninstall_input_hook();
-        reshade::unregister_addon(module);
-        break;
     }
 
-    return TRUE;
+    void detach(HMODULE)
+    {
+        arknights::request_window_enhancements_shutdown();
+        uninstall_input_hook();
+        reshade::unregister_overlay(rats::addon::name, arknights::draw_shortcut_settings);
+    }
 }
+
+#include <rats/entry.hpp>
