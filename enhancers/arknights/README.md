@@ -14,6 +14,10 @@ A 64-bit ReShade add-on with quality-of-life features for the official Arknights
 
 The add-on uses Windows, ReShade, and the game's existing Unity UI handlers.
 
+## Account risk
+
+Arknights Enhancer is an unofficial addon. The window and audio controls use Windows APIs; in-game shortcuts call the client’s Unity UI handlers. Use it at your own discretion.
+
 ## Requirements
 
 - Windows x64
