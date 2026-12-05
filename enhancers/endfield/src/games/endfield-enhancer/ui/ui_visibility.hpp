@@ -1,5 +1,6 @@
 #pragma once
 #include <cctype>
+#include "../camera/mouse_smoothing.hpp"
 #include "../input/shortcuts.hpp"
 #include "../world/lod.hpp"
 #include "../world/shared_facilities.hpp"
@@ -446,15 +447,56 @@ inline std::string VisibilityUpdateScript(uint32_t mask, const std::string& rule
          + std::to_string(mask) + "," + rules + "); if not called then return false,tostring(ok),'' end; return ok,err or '',s.report(),s.visibility and s.visibility() or ''";
 }
 
+inline bool mouse_active = false;
+inline bool last_mouse_request = false;
+inline ULONGLONG next_mouse_update = 0;
+inline ULONGLONG next_mouse_log = 0;
+
 inline void HookedTick(void* manager, float delta, MethodInfo* method) {
   tick(manager, delta, method);
   lod::OnPresent();
   if (stopping.load() || unavailable.load()) return;
-  if (!requested.load() && !shared_facilities::requested.load() && !last_mask && !last_facility_mask && !lod::requested.load() && !lod::detail::force_lod_dirty) {
+  if (!mouse_smoothing::requested.load() && !mouse_active && !requested.load() && !shared_facilities::requested.load() && !last_mask && !last_facility_mask && !lod::requested.load() && !lod::detail::force_lod_dirty) {
     idle_ready.store(true, std::memory_order_release);
     return;
   }
   idle_ready.store(false, std::memory_order_release);
+  const bool mouse_wanted = mouse_smoothing::requested.load();
+  if (mouse_wanted != last_mouse_request) {
+    last_mouse_request = mouse_wanted;
+    next_mouse_update = 0;
+  }
+  if ((mouse_wanted || mouse_active) && GetTickCount64() >= next_mouse_update) {
+    next_mouse_update = GetTickCount64() + 250;
+    void* exception = nullptr;
+    if (runtime_invoke(get_env, manager, nullptr, &exception) && !exception) {
+      std::string error, mouse_report;
+      const char* source = mouse_wanted
+          ? "local s=rawget(_G,'__RenoDXMouseSmoothing'); if not s then return false end; local ok,err=s.set(true); return ok,err or '',s.report()"
+          : "local s=rawget(_G,'__RenoDXMouseSmoothing'); if not s then return true end; return s.set(false)";
+      bool ready = Execute(manager, source, &error, &mouse_report);
+      if (!ready && error.empty() && mouse_wanted) {
+        ready = Execute(manager, mouse_smoothing::kScript, &error) && Execute(manager, source, &error, &mouse_report);
+      }
+      if (ready) mouse_active = mouse_wanted;
+      if (!mouse_report.empty()) {
+        {
+          const std::lock_guard lock(mouse_smoothing::status_mutex);
+          mouse_smoothing::status = mouse_report;
+        }
+        if (GetTickCount64() >= next_mouse_log) {
+          next_mouse_log = GetTickCount64() + 5000;
+          Log(reshade::log::level::info, ("Endfield mouse smoothing: " + mouse_report).c_str());
+        }
+      }
+      if (!error.empty()) {
+        mouse_active = true;  // Keep the bridge alive until restoration acknowledges.
+        mouse_smoothing::unavailable.store(true);
+        mouse_smoothing::requested.store(false);
+        Log(reshade::log::level::error, ("Endfield mouse smoothing: " + error).c_str());
+      }
+    }
+  }
   const uint32_t facility_mask = compatibility::Allowed(compatibility::Feature::Facilities)
                                      ? shared_facilities::requested.load(std::memory_order_acquire)
                                      : 0;
@@ -647,7 +689,7 @@ inline void OnPresent() {
     previous_switches = switches;
     rules_dirty.store(true);
   }
-  if (!rules_dirty.load() && !requested.load() && !shared_facilities::requested.load()
+  if (!mouse_smoothing::requested.load() && !rules_dirty.load() && !requested.load() && !shared_facilities::requested.load()
       && !shared_facilities::combat::installed && !installed
       && !lod::requested.load() && !lod::detail::force_lod_dirty && !lod::detail::force_lod0_applied) return;
   shared_facilities::OnPresent();
@@ -714,7 +756,7 @@ inline void OnPresent() {
   if (!installed && !lod::requested.load()) {
     lod::detail::force_lod_dirty.store(false);
   }
-  const bool wanted = requested.load() || shared_facilities::requested.load()
+  const bool wanted = mouse_smoothing::requested.load() || requested.load() || shared_facilities::requested.load()
                       || lod::requested.load() || lod::detail::force_lod0_applied || lod::detail::force_lod_dirty;
   if (wanted) idle_ready.store(false);
   if (installed && !wanted && idle_ready.load(std::memory_order_acquire)) {
@@ -753,6 +795,7 @@ inline void OnPresent() {
 inline void Shutdown() {
   using namespace detail;
   stopping.store(true);
+  mouse_smoothing::requested.store(false);
   requested.store(0);
   shared_facilities::requested.store(0);
   shared_facilities::combat::Shutdown();

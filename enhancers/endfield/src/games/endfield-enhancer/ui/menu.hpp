@@ -161,7 +161,8 @@ inline void Draw(const renodx::utils::settings::Settings& settings) {
       {"Depth of Field", 2},
       {"Shared Facilities", 3},
       {"UI Visibility", 1},
-      {"Uncensor", 4}};
+      {"Uncensor", 4},
+        {"Camera", 4}};
 
   ImGui::PushID("EndfieldEnhancerMenu");
   ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 2.f);

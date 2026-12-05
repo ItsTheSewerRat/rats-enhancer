@@ -65,3 +65,5 @@ is documented in graphics/ssr/native_contracts.md.
 Renderer detection uses the loaded addon's exported ReShade identity rather than
 its filename. Renamed renderer files work with Improved SSR Override and runtime
 version reporting; detection refreshes once per second for late loading.
+
+The development branch adds an optional mouse smoothing control.
