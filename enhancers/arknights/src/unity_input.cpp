@@ -122,7 +122,9 @@ namespace
         const char *name,
         T &function) noexcept
     {
-        function = reinterpret_cast<T>(GetProcAddress(module, name));
+        const auto address = GetProcAddress(module, name);
+        static_assert(sizeof(function) == sizeof(address));
+        std::memcpy(&function, &address, sizeof(function));
         return function != nullptr;
     }
 
