@@ -648,5 +648,7 @@
   "Invalid loaded x64 image headers.": "已加载的 x64 映像头无效。",
   "Adjust toon outline width. %d%% is the game default.": "调节卡通描边宽度，%d%% 为游戏默认值。",
   "Value edits mark a preset modified. Adding or removing more than %d%% of its CVars (at least two allowed) makes it custom.": "修改数值会将预设标记为“已修改”；增删超过 %d%% 的 CVar（至少允许变动 2 条）后将转为自定义配置。",
-  "Chinese translation": "简体中文翻译"
+  "Chinese translation": "简体中文翻译",
+  "Account risk": "账号风险",
+  "ReShade loads this addon into the game process. Depending on the feature, it can read or change live game state or intercept game functions. Anti-cheat software may detect this, and using the addon can result in an account warning or ban.": "ReShade 会将此插件加载到游戏进程中。根据所用功能，插件可能读取或修改游戏运行状态，也可能拦截游戏函数。反作弊软件可能检测到这些行为，使用此插件可能导致账号收到警告或被封禁。"
 }

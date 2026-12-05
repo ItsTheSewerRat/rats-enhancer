@@ -2,10 +2,14 @@
 
 #include <imgui.h>
 #include <reshade.hpp>
+#include <rats/overlay.hpp>
 
+#include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <cstddef>
 #include <string>
+#include <string_view>
 
 namespace
 {
@@ -54,6 +58,26 @@ namespace
     int g_capture_slot = -1;
     std::atomic<float> g_overlay_scale = 0.0f;
     std::atomic_bool g_restore_overlay_scale = false;
+
+    enum page_id
+    {
+        system_and_about,
+        deployment,
+        story_and_recruitment,
+        window_controls,
+    };
+
+    constexpr rats::ui::Page k_pages[] = {
+        { "System & About", 0xA6B1C2 },
+        { "Deployment", 0xFFDEBF00 },
+        { "Story & Recruitment", 0xFF74BBFF },
+        { "Window Controls", 0xFFE0A587 },
+    };
+
+    constexpr char k_resize_help[] =
+        "Drag any window edge or corner to resize while preserving the game aspect ratio.";
+    constexpr char k_audio_help[] =
+        "Use the title bar mute button, volume slider, or mouse wheel to control game audio.";
 
     [[nodiscard]] constexpr std::size_t action_index(
         arknights::shortcut_action action) noexcept
@@ -111,6 +135,24 @@ namespace
         }
 
         return "Key " + std::to_string(key);
+    }
+
+    [[nodiscard]] bool contains_ignore_case(std::string_view text, std::string_view query)
+    {
+        return query.empty() ||
+               std::search(text.begin(), text.end(), query.begin(), query.end(),
+                   [](unsigned char a, unsigned char b) {
+                       return std::tolower(a) == std::tolower(b);
+                   }) != text.end();
+    }
+
+    [[nodiscard]] page_id binding_page(std::size_t index) noexcept
+    {
+        if (index < action_index(arknights::shortcut_action::skip))
+            return deployment;
+        if (index < action_index(arknights::shortcut_action::fullscreen))
+            return story_and_recruitment;
+        return window_controls;
     }
 
     void save_binding(binding &value, int slot, UINT key) noexcept
@@ -282,14 +324,40 @@ namespace arknights
         }
         g_overlay_scale.store(style.FontScaleMain, std::memory_order_relaxed);
 
-        ImGui::TextUnformatted(
-            "Left-click a field to bind a key. Right-click it to unbind.");
-        ImGui::Spacing();
+        rats::ui::Frame frame;
+        static int page = system_and_about;
+        static char search[128] = {};
+        if (rats::ui::Navigation(page, search, k_pages))
+            cancel_shortcut_capture();
+
+        const std::string_view query = search;
+        const bool searching = !query.empty();
+        bool visible_bindings[action_index(shortcut_action::count)] = {};
+        bool has_bindings = false;
+        for (std::size_t index = 0; index < action_index(shortcut_action::count); ++index)
+        {
+            const binding &value = g_bindings[index];
+            const page_id group = binding_page(index);
+            visible_bindings[index] = searching
+                ? contains_ignore_case(value.label, query) ||
+                    contains_ignore_case(k_pages[group].label, query) ||
+                    contains_ignore_case(key_name(value.primary.load(std::memory_order_relaxed)), query) ||
+                    contains_ignore_case(key_name(value.alternate.load(std::memory_order_relaxed)), query)
+                : page == group;
+            has_bindings |= visible_bindings[index];
+        }
+
+        if (has_bindings)
+        {
+            ImGui::TextUnformatted(
+                "Left-click a field to bind a key. Right-click it to unbind.");
+            ImGui::Spacing();
+        }
 
         const float key_column_width =
             ImGui::CalcTextSize("Press a key...").x +
             ImGui::GetStyle().FramePadding.x * 2.0f;
-        if (ImGui::BeginTable(
+        if (has_bindings && ImGui::BeginTable(
                 "ShortcutBindings",
                 3,
                 ImGuiTableFlags_BordersInnerV |
@@ -313,6 +381,9 @@ namespace arknights
                  index < action_index(shortcut_action::count);
                  ++index)
             {
+                if (!visible_bindings[index])
+                    continue;
+
                 ImGui::PushID(static_cast<int>(index));
                 ImGui::TableNextRow();
                 ImGui::TableSetColumnIndex(0);
@@ -327,5 +398,25 @@ namespace arknights
 
             ImGui::EndTable();
         }
+
+        const bool show_window = searching
+            ? contains_ignore_case(k_pages[window_controls].label, query)
+            : page == window_controls;
+        const bool show_resize = show_window || (searching && contains_ignore_case(k_resize_help, query));
+        const bool show_audio = show_window || (searching && contains_ignore_case(k_audio_help, query));
+        const bool show_about = searching
+            ? contains_ignore_case(k_pages[system_and_about].label, query)
+            : page == system_and_about;
+        if (show_resize)
+            ImGui::TextWrapped("%s", k_resize_help);
+        if (show_audio)
+            ImGui::TextWrapped("%s", k_audio_help);
+        if (show_about)
+        {
+            rats::ui::About();
+            ImGui::TextUnformatted("Created by ItsTheSewerRat. WASD positioning is based on ACK72/THRM-EX.");
+        }
+        if (!has_bindings && !show_resize && !show_audio && !show_about)
+            ImGui::TextUnformatted("No matching settings.");
     }
 }

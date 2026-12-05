@@ -1,6 +1,7 @@
 {
   "name": "Arknights Enhancer",
-  "artifact": "ArknightsEnhancer.addon64",
+  "version": "1.2.1",
+  "description": "Window controls, keyboard shortcuts and input improvements for Arknights.",
   "dependencies": [
     "reshade/deps/imgui"
   ],

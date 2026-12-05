@@ -1,4 +1,4 @@
-# ArknightsEnhancer
+# Rat’s Enhancer for Arknights 1.2.1
 
 A 64-bit ReShade add-on with quality-of-life features for the official Arknights PC client.
 
@@ -10,7 +10,7 @@ A 64-bit ReShade add-on with quality-of-life features for the official Arknights
 - Toggle between windowed and fullscreen with **F12**.
 - Resize the window from any edge or corner while preserving its aspect ratio. The minimum client height is 480 px.
 - Control Arknights audio from the title bar with a mute button, volume slider, or mouse wheel.
-- Configure a primary and alternate key for every shortcut from the **ArknightsEnhancer** ReShade window. Left-click a key field and press a key to bind it, or right-click the field to unbind it.
+- Configure primary and alternate keys in the Rat’s Enhancer panel in ReShade. Search across Deployment, Story & Recruitment, and Window Controls. Left-click a key field and press a key to bind it, press Esc to cancel capture, or right-click the field to unbind it.
 
 The add-on uses Windows, ReShade, and the game's existing Unity UI handlers.
 
@@ -26,7 +26,7 @@ Arknights Enhancer is an unofficial addon. The window and audio controls use Win
 
 ## Build
 
-Run `./scripts/build.ps1 -Game arknights` from the repository root. The addon is written to `build/arknights/Release/artifacts/ArknightsEnhancer.addon64`.
+After configuring the root preset, run `cmake --build --preset clang-x64-release --target arknights`. The addon is written to `build/Release/rats-enhancer-arknights.addon64`.
 
 ## Install
 
@@ -37,13 +37,13 @@ Run `./scripts/build.ps1 -Game arknights` from the repository root. The addon is
    ```
 3. Select the rendering API used by the client: **DirectX 10/11/12**.
 4. Finish the installation. ReShade places its proxy DLL beside the selected game executable.
-5. Copy `ArknightsEnhancer.addon64` into the same directory, beside both the game executable and the ReShade proxy DLL.
+5. If upgrading, remove the old `ArknightsEnhancer.addon64` from the game directory. Copy `rats-enhancer-arknights.addon64` beside the game executable and the ReShade proxy DLL. Existing shortcut bindings are read from `[ArknightsEnhancer.Shortcuts]` in `ReShade.ini`.
 
 The default installation should contain the files:
 ```text
 C:\YostarGames\Arknights_EN\Arknights.exe
 C:\YostarGames\Arknights_EN\dxgi.dll
-C:\YostarGames\Arknights_EN\ArknightsEnhancer.addon64
+C:\YostarGames\Arknights_EN\rats-enhancer-arknights.addon64
 ```
 ## Credits and license
 

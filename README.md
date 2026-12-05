@@ -1,39 +1,49 @@
 # Rat’s Enhancer
 
-Game-specific HUD, camera, graphics and input controls by ItsTheSewerRat. Each game ships as its own Windows x64 ReShade add-on.
+Game-specific quality-of-life features and graphical improvements.
 
-| Game | Download filename | Features and installation |
+| Game | Addon | Features and installation |
 | --- | --- | --- |
-| Arknights | `ArknightsEnhancer.addon64` | [Arknights](enhancers/arknights/) |
-| Arknights: Endfield | `renodx-endfield-enhancer.addon64` | [Endfield](enhancers/endfield/) |
-| Wuthering Waves | `renodx-wuwa-enhancer.addon64` | [WuWa](enhancers/wuwa/) |
+| Arknights | `rats-enhancer-arknights.addon64` | [Arknights](enhancers/arknights/) |
+| Arknights: Endfield | `rats-enhancer-endfield.addon64` | [Endfield](enhancers/endfield/) |
+| Wuthering Waves | `rats-enhancer-wuwa.addon64` | [WuWa](enhancers/wuwa/) |
 
-Download your game’s addon from [GitHub Releases](https://github.com/ItsTheSewerRat/rats-enhancer/releases/latest). Install ReShade with full add-on support and place the file beside the game’s ReShade DLL. Existing addon filenames are preserved for upgrades.
+Download your game’s addon from [GitHub Releases](https://github.com/ItsTheSewerRat/rats-enhancer/releases). Install ReShade with full add-on support and place the addon beside the game’s ReShade DLL. When upgrading from `ArknightsEnhancer.addon64` or `renodx-*-enhancer.addon64`, remove the previous enhancer file so ReShade loads only one copy. Keep your ReShade configuration.
+
+> [!WARNING]
+> **Using these addons can put your account at risk.** ReShade loads the addon into the game process. Depending on the feature, it can read or change live game state or intercept game functions. Anti-cheat software may detect this, and using the addon can result in a warning or ban.
+>
+> Players reported that Endfield’s anti-cheat (ACE) detected the **legacy full Endfield Enhancer** and that accounts received warnings or bans for using that build.
 
 ## Branches
 
 | Branch | Purpose |
 | --- | --- |
-| [main](https://github.com/ItsTheSewerRat/rats-enhancer/tree/main) | Released collection. Each passing push publishes a build to GitHub Releases. |
+| [main](https://github.com/ItsTheSewerRat/rats-enhancer/tree/main) | Released enhancers |
 | [arknights](https://github.com/ItsTheSewerRat/rats-enhancer/tree/arknights) | Arknights development |
-| [endfield](https://github.com/ItsTheSewerRat/rats-enhancer/tree/endfield) | Current Endfield development |
+| [endfield](https://github.com/ItsTheSewerRat/rats-enhancer/tree/endfield) | Endfield development |
 | [wuwa](https://github.com/ItsTheSewerRat/rats-enhancer/tree/wuwa) | Wuthering Waves development |
-| [endfield-legacy](https://github.com/ItsTheSewerRat/rats-enhancer/tree/endfield-legacy) | Archived full Endfield Enhancer. Builds separately from the current edition. |
+| [endfield-legacy](https://github.com/ItsTheSewerRat/rats-enhancer/tree/endfield-legacy) | Archived full Endfield Enhancer. Players reported ACE detections, account warnings and bans. |
 
 ## Build
 
-Use Windows x64, PowerShell 7, Visual Studio C++ Build Tools, clang-cl, CMake 3.24+, Ninja and a Windows SDK. Endfield uses the SDK’s FXC compiler. WuWa also requires a .NET SDK and Python 3; Endfield uses Python for shader embedding.
+Use an x64 Visual Studio developer shell with clang-cl, CMake 3.24+, Ninja and the Windows SDK on the path. Endfield uses the SDK’s FXC compiler. Install Python 3 and a .NET SDK for the shader, translation and managed bridge build steps.
 
 ```powershell
 git clone https://github.com/ItsTheSewerRat/rats-enhancer.git
 cd rats-enhancer
-./scripts/build.ps1 -Game wuwa
+cmake --preset clang-x64
+cmake --build --preset clang-x64-release
 ```
 
-The script initializes the selected game’s pinned submodules. Its addon lands in `build/wuwa/Release/artifacts/`. Run `./scripts/build.ps1 -Test` to build the collection and run the registered tests. Release packaging uses the same artifacts and ships third-party licenses alongside the downloads.
+All release addons go to **`build/Release/`**. To build just one, append `--target arknights`, `--target endfield`, or `--target wuwa` to the build command. CMake initializes the pinned dependencies under `external/`. From a regular PowerShell 7 session, `./scripts/build.ps1` opens the developer environment and invokes the same presets.
+
+To run the regression tests, configure with `-DBUILD_TESTING=ON`, build, then run `ctest --preset clang-x64-release`.
+
+## Versions and releases
+
+Each enhancer owns a `major.minor.patch` version in its `enhancer.json`. Its overlay, Windows file properties and release tag use that version. A push to `main` builds the collection and publishes a release only for games whose version increased. For example, `wuwa-v1.3.6` contains the WuWa addon and its notices. Rebuilding the same version leaves the published download intact.
 
 ## Add a game
 
-Create `enhancers/<slug>/CMakeLists.txt` and `enhancer.json`. The manifest names the addon, its output filename, required submodule paths relative to `third_party/`, and notice paths relative to the repository root. Add the game’s installation notes and its row to the table above. The build, package script and main release job discover the module automatically.
-
-Development takes place on the game’s branch. Promote a finished revision to `main` after testing its normal setup and upgrade path. The [maintainer skills](.agents/skills/) cover game integration and release verification.
+Create `enhancers/<slug>/enhancer.json` with its name, version, description, dependencies and notices. Register its sources with `rats_add_enhancer(<slug> ...)`. The shared addon entry point, metadata, overlay and output naming are under `shared/` and `cmake/`. The game owns its feature callbacks and settings. See the [maintainer skills](.agents/skills/) for development and release checks.

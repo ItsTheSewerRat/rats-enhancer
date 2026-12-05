@@ -19,7 +19,7 @@ void DrawCpuTimings() {
   const double seconds=std::max(0.001,double(std::clamp(now,session->begin,session->end)-session->begin)/cpu::frequency);
   std::ostringstream report;
   if(copy) {
-  report<<"WuWa Enhancer "<<kEnhancerVersion<<" CPU-side elapsed timings ("<<std::fixed<<std::setprecision(3)<<seconds<<" s)\n";
+  report<<"WuWa Enhancer "<<rats::addon::version<<" CPU-side elapsed timings ("<<std::fixed<<std::setprecision(3)<<seconds<<" s)\n";
   report<<"UI visibility hooks: "<<ui_hook_status.load()<<"\n";
   report<<"Prompt discovery: "<<(wuwa::visibility_hook::discover_prompts.load()?"On":"Off")<<"\n";
   bool direct_story=false;

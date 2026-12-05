@@ -1,0 +1,8 @@
+#pragma once
+namespace rats::addon {
+inline constexpr char name[] = "@name@";
+inline constexpr char version[] = "@version@";
+inline constexpr char filename[] = "@filename@";
+inline constexpr char description[] = "@description@";
+inline constexpr char author[] = "ItsTheSewerRat";
+}
