@@ -8,15 +8,15 @@ if(NOT EXISTS "${RATS_RESHADE_DIR}/deps/imgui/imgui.h")
         "ArknightsEnhancer requires the shared ReShade SDK's ImGui submodule.")
 endif()
 
-add_library(ArknightsEnhancer SHARED
+rats_add_enhancer(arknights
     src/arknights_enhancer.cpp
     src/shortcut_settings.cpp
     src/unity_input.cpp
     src/window_enhancements.cpp
 )
 
-target_compile_features(ArknightsEnhancer PRIVATE cxx_std_17)
-target_compile_definitions(ArknightsEnhancer PRIVATE
+target_compile_features(arknights PRIVATE cxx_std_17)
+target_compile_definitions(arknights PRIVATE
     WIN32_LEAN_AND_MEAN
     NOMINMAX
     UNICODE
@@ -28,11 +28,11 @@ target_compile_definitions(ArknightsEnhancer PRIVATE
     IMGUI_DISABLE_FILE_FUNCTIONS
     IMGUI_DISABLE_WIN32_DEFAULT_IME_FUNCTIONS
 )
-target_include_directories(ArknightsEnhancer SYSTEM PRIVATE
+target_include_directories(arknights SYSTEM PRIVATE
     "${RATS_RESHADE_DIR}/include"
     "${RATS_RESHADE_DIR}/deps/imgui"
 )
-target_link_libraries(ArknightsEnhancer PRIVATE
+target_link_libraries(arknights PRIVATE
     dwmapi
     gdi32
     ole32
@@ -40,18 +40,12 @@ target_link_libraries(ArknightsEnhancer PRIVATE
 )
 
 if(MSVC)
-    target_compile_options(ArknightsEnhancer PRIVATE
+    target_compile_options(arknights PRIVATE
         /W4
         /WX
         /permissive-
         /utf-8
         /guard:cf
     )
-    target_link_options(ArknightsEnhancer PRIVATE /guard:cf)
+    target_link_options(arknights PRIVATE /guard:cf)
 endif()
-
-set_target_properties(ArknightsEnhancer PROPERTIES
-    OUTPUT_NAME "ArknightsEnhancer"
-    PREFIX ""
-    SUFFIX ".addon64"
-)

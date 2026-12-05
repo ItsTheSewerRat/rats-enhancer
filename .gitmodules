@@ -1,15 +1,12 @@
 [submodule "reshade"]
-	path = third_party/reshade
+	path = external/reshade
 	url = https://github.com/crosire/reshade.git
 [submodule "streamline"]
-	path = third_party/streamline
+	path = external/streamline
 	url = https://github.com/clshortfuse/Streamline.git
-[submodule "frozen"]
-	path = third_party/frozen
-	url = https://github.com/serge-sans-paille/frozen.git
 [submodule "gtl"]
-	path = third_party/gtl
+	path = external/gtl
 	url = https://github.com/greg7mdp/gtl.git
-[submodule "third_party/minhook"]
-	path = third_party/minhook
+[submodule "minhook"]
+	path = external/minhook
 	url = https://github.com/TsudaKageyu/minhook.git
