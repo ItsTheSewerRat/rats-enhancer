@@ -27,7 +27,7 @@ Download your game’s addon from [GitHub Releases](https://github.com/ItsTheSew
 
 ## Build
 
-Use an x64 Visual Studio developer shell with clang-cl, CMake 3.24+, Ninja and the Windows SDK on the path. Endfield uses the SDK’s FXC compiler. Install Python 3 and a .NET SDK for the shader, translation and managed bridge build steps.
+Open an x64 Visual Studio developer shell. To build the collection, install clang-cl, CMake 3.24 or newer, Ninja, the Windows SDK, Python 3 and a .NET SDK.
 
 ```powershell
 git clone https://github.com/ItsTheSewerRat/rats-enhancer.git
