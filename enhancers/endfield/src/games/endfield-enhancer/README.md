@@ -25,10 +25,9 @@ while a widget is shown by hover, an event or a hotkey. Group and independent
 opacity settings remain separate. These controls use Endfield's existing alpha
 restoration path, including its supported minimap transparency.
 
-The persisted `endfield-enhancer-mini` section, original binding keys and Lua
-controller identifiers are retained. Older independent UID/ping/latency/utility
-Hide switches migrate to explicit editable element rules. New bindings default
-to unbound. Temporary hotkey overrides are not saved across restarts.
+If you’re upgrading from Enhancer Mini, your saved settings and hotkeys carry over.
+You can edit your existing hide settings for UID, ping, latency and utilities in the HUD editor.
+New hotkeys start unassigned. Temporary visibility overrides reset when you restart the game.
 
 ## Features
 
