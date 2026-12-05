@@ -21,9 +21,9 @@ public:
         ImGui::PushID("RatsEnhancer");
         ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 2.0f);
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6.0f, 2.0f));
-        ImGui::TextUnformatted("Rat's Enhancer");
+        ImGui::TextUnformatted(addon::name);
         ImGui::SameLine();
-        ImGui::TextDisabled("%s  v%s", addon::name, addon::version);
+        ImGui::TextDisabled("v%s", addon::version);
         ImGui::Separator();
     }
     Frame(const Frame&) = delete;
