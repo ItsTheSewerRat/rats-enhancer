@@ -1,0 +1,9 @@
+/build/
+/out/
+/.vs/
+**/obj/
+**/bin/
+__pycache__/
+*.addon64
+*.pdb
+*.user

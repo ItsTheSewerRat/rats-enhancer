@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+// User-defined controls. Native bindings and snapshots are session-local.
+enum class GraphicsWidget {Input, Toggle, Slider, Dropdown, Unlock};
+struct CVarOption {std::string label;double value=0;};
+constexpr size_t kMaxCVarOptions=64;
+constexpr size_t kMaxCVarText=65535;
+constexpr size_t kMaxCVarDescription=1023;
+struct CVarText {
+  std::string value,original,baseline,current,applied;
+};
+struct CVarConfiguration {
+  std::string name,label,category,literal;
+  std::vector<CVarOption> options;
+  GraphicsWidget widget=GraphicsWidget::Input;
+  double minimum=0,maximum=100,value=0;
+  double migration_scale=1,migration_cap=0;
+  bool combined=false,whole_numbers=false,enabled=false,value_valid=false;
+  double group_value=0;
+  size_t linked_to=SIZE_MAX;
+  double linked_scale=1,linked_offset=0;
+  std::string custom_description,group_description;
+  bool show_game_description=false;
+};
+struct ConsoleGraphicsSetting : CVarConfiguration {
+  uint32_t added_order=0;
+  std::unique_ptr<CVarText> text;
+  std::wstring native_name;
+  std::string description;
+  wuwa::console::Kind kind=wuwa::console::Kind::Float;
+  double original=0,baseline=0,current=0,applied=0;
+  uintptr_t variable=0;
+  uint32_t original_priority=0, priority=0;
+  bool owned=false, failed=false, refresh=true, original_valid=false;
+  bool saved=false, removed=false, poll=false;
+  std::string status="Waiting for gameplay";
+};
+std::vector<ConsoleGraphicsSetting> console_graphics_settings;
+uint32_t NextCVarAddedOrder() {
+  uint32_t newest=0;
+  for(const auto& entry:console_graphics_settings)newest=std::max(newest,entry.added_order);
+  return newest+1;
+}
+constexpr size_t kMaxCustomCVars=256;

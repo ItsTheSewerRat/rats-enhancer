@@ -1,0 +1,12 @@
+{
+  "name": "Arknights Enhancer",
+  "artifact": "ArknightsEnhancer.addon64",
+  "dependencies": [
+    "reshade/deps/imgui"
+  ],
+  "notices": [
+    "enhancers/arknights/LICENSE",
+    "enhancers/arknights/notices",
+    "enhancers/arknights/README.md"
+  ]
+}

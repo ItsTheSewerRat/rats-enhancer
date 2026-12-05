@@ -1,0 +1,430 @@
+// SPDX-License-Identifier: MIT
+// One versioned clipboard string. Quoted fields preserve spaces, punctuation and UTF-8.
+struct SharedCVar : CVarConfiguration {
+  uint32_t added_order=0;
+  std::string parent,text;
+  bool is_text=false;
+  uint32_t hotkey=0;
+  size_t destination=SIZE_MAX;
+  const char* difference=nullptr;
+};
+struct SharedCVarLayout {
+  bool present=false,control_reverse=false,category_reverse=false;
+  int control_sort=0,category_sort=0;
+  std::vector<std::string> controls,categories;
+};
+
+std::string ExportCVarSetup() {
+  std::ostringstream out;
+  out.imbue(std::locale::classic());
+  const bool descriptions=std::any_of(console_graphics_settings.begin(),console_graphics_settings.end(),[](const auto& e){
+    return e.saved && !e.removed && e.widget!=GraphicsWidget::Unlock && (!e.custom_description.empty() || !e.group_description.empty());
+  });
+  out<<(descriptions?"WuWa-CVars/3 ":"WuWa-CVars/2 ")<<std::setprecision(17);
+  const auto count=std::count_if(console_graphics_settings.begin(),console_graphics_settings.end(),
+      [](const auto& e){return e.saved && !e.removed && e.widget!=GraphicsWidget::Unlock;});
+  out<<count<<' ';
+  out<<cvar_control_sort<<' '<<cvar_category_sort<<' '<<cvar_control_reverse<<' '<<cvar_category_reverse<<' ';
+  for(const auto* order:{&cvar_control_order,&cvar_category_order}) {
+    std::vector<std::string> available,ordered;
+    for(const auto& e:console_graphics_settings)if(e.saved && !e.removed && e.widget!=GraphicsWidget::Unlock && e.linked_to==SIZE_MAX) {
+      const auto& name=order==&cvar_control_order?e.name:e.category;
+      if(std::find(available.begin(),available.end(),name)==available.end())available.push_back(name);
+    }
+    for(const auto& name:*order)if(std::find(available.begin(),available.end(),name)!=available.end())ordered.push_back(name);
+    for(const auto& name:available)if(std::find(ordered.begin(),ordered.end(),name)==ordered.end())ordered.push_back(name);
+    out<<ordered.size()<<' ';
+    for(const auto& name:ordered)out<<std::quoted(name)<<' ';
+  }
+  for(size_t i=0;i<console_graphics_settings.size();++i) {
+    const auto& e=console_graphics_settings[i];
+    if(!e.saved || e.removed || e.widget==GraphicsWidget::Unlock)continue;
+    const std::string parent=e.linked_to<console_graphics_settings.size()?console_graphics_settings[e.linked_to].name:"";
+    out<<std::quoted(e.name)<<' '<<std::quoted(e.label)<<' '<<std::quoted(e.category)<<' '
+       <<int(e.widget)<<' '<<e.whole_numbers<<' '<<e.minimum<<' '<<e.maximum<<' '<<e.value<<' '
+       <<e.value_valid<<' '<<e.enabled<<' '<<bool(e.text)<<' '<<std::quoted(e.text?e.text->value:e.literal)<<' '
+       <<e.combined<<' '<<e.group_value<<' '<<std::quoted(parent)<<' '<<e.linked_scale<<' '<<e.linked_offset<<' '
+       <<e.migration_scale<<' '<<e.migration_cap<<' '<<graphics_controls[kConsoleGraphicsControlBase+i].hotkey<<' '<<e.options.size()<<' ';
+    for(const auto& option:e.options)out<<std::quoted(option.label)<<' '<<option.value<<' ';
+    out<<e.added_order<<' ';
+    if(descriptions)out<<std::quoted(e.custom_description)<<' '<<e.show_game_description<<' '<<std::quoted(e.group_description)<<' ';
+  }
+  return count?out.str():std::string{};
+}
+
+bool ParseCVarSetup(const char* clipboard,std::vector<SharedCVar>* rows,std::string* error,SharedCVarLayout* layout=nullptr) {
+  constexpr size_t max_bytes=128u<<20;
+  rows->clear();
+  if(layout)*layout={};
+  *error="Copy a WuWa CVar setup first.";
+  if(!clipboard || strnlen_s(clipboard,max_bytes+1)>max_bytes)return false;
+  std::istringstream in(clipboard);
+  in.imbue(std::locale::classic());
+  std::string version;
+  size_t count=0;
+  if(!(in>>version>>count) || (version!="WuWa-CVars/1" && version!="WuWa-CVars/2" && version!="WuWa-CVars/3") || !count || count>=kMaxCustomCVars)return false;
+  *error="Invalid or incomplete CVar setup.";
+  const auto field=[&](std::string& out,size_t limit) {
+    in>>std::ws;
+    return in.peek()=='"' && (in>>std::quoted(out)) && out.size()<=limit && out.find_first_of("\r\n")==out.npos;
+  };
+  SharedCVarLayout parsed;
+  if(version!="WuWa-CVars/1") {
+    parsed.present=true;
+    if(!(in>>parsed.control_sort>>parsed.category_sort>>parsed.control_reverse>>parsed.category_reverse)
+        || parsed.control_sort<0 || parsed.control_sort>2 || parsed.category_sort<0 || parsed.category_sort>2)return false;
+    for(auto* order:{&parsed.controls,&parsed.categories}) {
+      size_t size=0;if(!(in>>size) || size>kMaxCustomCVars)return false;
+      for(size_t n=0;n<size;++n) {
+        std::string name;
+        if(!field(name,255) || std::find(order->begin(),order->end(),name)!=order->end())return false;
+        order->push_back(std::move(name));
+      }
+    }
+  }
+  for(size_t row_index=0;row_index<count;++row_index) {
+    SharedCVar e;
+    int widget=0;
+    size_t options=0;
+    if(rows->size()>=kMaxCustomCVars-1 || !field(e.name,191) || !ValidCVarName(e.name)
+        || !field(e.label,255) || !field(e.category,255)
+        || !(in>>widget>>e.whole_numbers>>e.minimum>>e.maximum>>e.value>>e.value_valid>>e.enabled>>e.is_text)
+        || !field(e.text,kMaxCVarText) || !(in>>e.combined>>e.group_value) || !field(e.parent,191)
+        || !(in>>e.linked_scale>>e.linked_offset>>e.migration_scale>>e.migration_cap>>e.hotkey>>options)
+        || widget<0 || widget>3 || options>kMaxCVarOptions || !wuwa::hotkeys::Valid(e.hotkey)
+        || (e.is_text && (widget!=0 || e.combined || !e.parent.empty()))
+        || (!e.parent.empty() && (e.hotkey || e.combined)))return false;
+    for(double number:{e.minimum,e.maximum,e.value,e.group_value,e.linked_scale,e.linked_offset,e.migration_scale,e.migration_cap})
+      if(!std::isfinite(number))return false;
+    if(e.minimum>=e.maximum || std::abs(e.minimum)>FLT_MAX || std::abs(e.maximum)>FLT_MAX || e.migration_scale<=0)return false;
+    e.widget=static_cast<GraphicsWidget>(widget);
+    if(!e.is_text)e.literal=std::move(e.text);
+    for(size_t n=0;n<options;++n) {
+      CVarOption option;
+      if(!field(option.label,255) || !(in>>option.value) || !std::isfinite(option.value))return false;
+      e.options.push_back(std::move(option));
+    }
+    for(const auto& other:*rows)if(_stricmp(e.name.c_str(),other.name.c_str())==0)return false;
+    e.added_order=static_cast<uint32_t>(row_index+1);
+    if(parsed.present && (!(in>>e.added_order) || e.added_order>=UINT32_MAX-1))return false;
+    if(version=="WuWa-CVars/3" && (!field(e.custom_description,kMaxCVarDescription) || !(in>>e.show_game_description)
+        || !field(e.group_description,kMaxCVarDescription) || (e.custom_description.empty() && e.show_game_description)
+        || (!e.combined && !e.group_description.empty())))return false;
+    rows->push_back(std::move(e));
+  }
+  if((in>>std::ws).peek()!=EOF)return false;
+  if(rows->size()!=count)return false;
+  for(auto& row:*rows)if(!row.parent.empty()) {
+    const auto parent=std::find_if(rows->begin(),rows->end(),[&](const auto& p){return _stricmp(p.name.c_str(),row.parent.c_str())==0;});
+    if(parent==rows->end() || !parent->combined || !parent->parent.empty() || parent->is_text)return false;
+    row.linked_to=parent-rows->begin();
+  }
+  for(const auto& name:parsed.controls)
+    if(std::none_of(rows->begin(),rows->end(),[&](const auto& e){return e.name==name && e.parent.empty();}))return false;
+  for(const auto& name:parsed.categories)
+    if(std::none_of(rows->begin(),rows->end(),[&](const auto& e){return e.category==name && e.parent.empty();}))return false;
+  if(layout)*layout=std::move(parsed);
+  return true;
+}
+
+// Called on explicit menu actions. Retain owned deletions until the game thread restores them.
+void CompactRemovedCVars(){
+  std::vector<size_t> mapping(console_graphics_settings.size(),SIZE_MAX);
+  size_t count=0;
+  for(size_t i=0;i<mapping.size();++i){
+    auto& e=console_graphics_settings[i];
+    if(e.removed && !e.owned)continue;
+    mapping[i]=count;
+    if(count!=i){
+      console_graphics_settings[count]=std::move(e);
+      graphics_controls[kConsoleGraphicsControlBase+count]=std::move(graphics_controls[kConsoleGraphicsControlBase+i]);
+    }
+    ++count;
+  }
+  if(count==mapping.size())return;
+  console_graphics_settings.resize(count);graphics_controls.resize(kConsoleGraphicsControlBase+count);
+  for(auto& e:console_graphics_settings)if(e.linked_to!=SIZE_MAX)e.linked_to=mapping[e.linked_to];
+  hotkey_capture=-2;
+}
+
+void RemoveImportedControl(size_t i){
+    auto& entry=console_graphics_settings[i];
+    entry.removed=true;entry.enabled=false;entry.refresh=true;entry.failed=false;
+    entry.linked_to=SIZE_MAX;entry.combined=false;
+    graphics_controls[kConsoleGraphicsControlBase+i]={};
+  }
+void SetImportedNumber(size_t index,double value){
+    auto& entry=console_graphics_settings[index];
+    if(entry.combined || entry.linked_to!=SIZE_MAX){
+      const auto& parent=entry.combined?entry:console_graphics_settings[entry.linked_to];
+      entry.linked_offset=value-parent.group_value*entry.linked_scale;
+    } else if(entry.widget==GraphicsWidget::Slider){
+      entry.minimum=std::min(entry.minimum,value);
+      entry.maximum=std::max(entry.maximum,value);
+      if(std::trunc(value)!=value)entry.whole_numbers=false;
+    }
+    entry.value=value;entry.value_valid=true;entry.refresh=true;entry.failed=false;
+    entry.migration_scale=1;entry.migration_cap=0;entry.literal.clear();
+    if(!entry.combined)graphics_controls[kConsoleGraphicsControlBase+index].value=value;
+}
+bool SameCVarNumber(const ConsoleGraphicsSetting& entry,double value){
+  return entry.value==value || (entry.variable && entry.kind==wuwa::console::Kind::Float
+      && static_cast<float>(entry.value)==static_cast<float>(value));
+}
+
+// Return the first meaningful change, ignoring inactive widget fields.
+const char* ControlDifference(size_t index,const SharedCVar& target){
+  const auto& e=console_graphics_settings[index];
+  if(e.enabled!=target.enabled || e.value_valid!=target.value_valid || bool(e.text)!=target.is_text ||
+      (target.value_valid && (e.text?e.text->value!=target.text:!SameCVarNumber(e,target.value))))return "Value or override";
+  if(e.label!=target.label)return "Label";
+  if(e.custom_description!=target.custom_description || e.show_game_description!=target.show_game_description
+      || e.group_description!=target.group_description)return "Description";
+  if(e.category!=target.category)return "Category";
+  if(e.widget!=target.widget)return "Control type";
+  if(e.widget!=GraphicsWidget::Toggle && !e.text && e.whole_numbers!=target.whole_numbers)return "Number format";
+  if(e.widget==GraphicsWidget::Slider && (e.minimum!=target.minimum || e.maximum!=target.maximum))return "Slider range";
+  if(e.widget==GraphicsWidget::Dropdown && (e.options.size()!=target.options.size() ||
+      !std::equal(e.options.begin(),e.options.end(),target.options.begin(),[](const auto& a,const auto& b){
+        return a.value==b.value && a.label==b.label;
+      })))return "Dropdown options";
+  const char* parent=e.linked_to==SIZE_MAX?"":console_graphics_settings[e.linked_to].name.c_str();
+  if(_stricmp(parent,target.parent.c_str()) || e.combined!=target.combined ||
+      (e.combined && e.group_value!=target.group_value) ||
+      ((e.combined || e.linked_to!=SIZE_MAX) && (e.linked_scale!=target.linked_scale || e.linked_offset!=target.linked_offset)))return "Linked group";
+  if(graphics_controls[kConsoleGraphicsControlBase+index].hotkey!=target.hotkey)return "Hotkey";
+  if(e.migration_cap!=target.migration_cap || e.migration_scale!=target.migration_scale)return "Scale";
+  if(!e.variable && !e.text && e.literal!=target.literal)return "Input text";
+  return nullptr;
+}
+
+enum class ImportAction {Add,Update,Value,Keep};
+struct ImportReview {
+  std::vector<ImportAction> actions;
+  std::vector<size_t> remove,keep;
+  size_t added=0,updated=0;
+  std::string error;
+};
+
+ImportReview ReviewCVarImport(std::vector<SharedCVar>* rows,bool append,bool overwrite){
+  ImportReview review;
+  std::set<size_t> matched;
+  std::set<uint32_t> keys;
+  size_t next=console_graphics_settings.size();
+  for(auto& row:*rows){
+    const auto it=std::find_if(console_graphics_settings.begin(),console_graphics_settings.end(),
+        [&](const auto& e){return _stricmp(e.name.c_str(),row.name.c_str())==0;});
+    row.destination=it==console_graphics_settings.end()?next++:it-console_graphics_settings.begin();
+    if(it!=console_graphics_settings.end() && (it->widget==GraphicsWidget::Unlock || (it->removed && it->owned)))
+      review.error="Reserved or restoring: "+row.name;
+    const bool exists=it!=console_graphics_settings.end() && it->saved && !it->removed;
+    auto action=ImportAction::Add;
+    if(exists){
+      matched.insert(row.destination);
+      if(!append){row.difference=ControlDifference(row.destination,row);action=row.difference?ImportAction::Update:ImportAction::Keep;}
+      else if(overwrite && row.value_valid && (!it->value_valid || (row.is_text
+          ? !it->text || it->text->value!=row.text : it->text || !SameCVarNumber(*it,row.value))))action=ImportAction::Value;
+      else action=ImportAction::Keep;
+      if(action!=ImportAction::Keep && ((it->variable && (it->kind==wuwa::console::Kind::String)!=row.is_text)
+          || (action==ImportAction::Value && bool(it->text)!=row.is_text)))review.error="Value type conflict: "+row.name;
+    }
+    if(action==ImportAction::Keep)review.keep.push_back(row.destination);
+    else if(action==ImportAction::Add)++review.added;
+    else ++review.updated;
+    review.actions.push_back(action);
+    if((!append || action==ImportAction::Add) && row.hotkey && !keys.insert(row.hotkey).second)
+      review.error="Duplicate imported hotkey.";
+  }
+  for(size_t i=0;i<console_graphics_settings.size();++i){
+    const auto& e=console_graphics_settings[i];
+    if(e.saved && !e.removed && e.widget!=GraphicsWidget::Unlock && !matched.count(i))
+      (append?review.keep:review.remove).push_back(i);
+  }
+  if(review.keep.size()+review.added+review.updated>=kMaxCustomCVars)review.error="Control limit reached.";
+  bool conflict=keys.count(whole_ui_hotkey)!=0;
+  for(const auto& c:hud_controls)conflict|=keys.count(c.hotkey)!=0;
+  for(size_t i=0;i<graphics_controls.size();++i){
+    if(i<kConsoleGraphicsControlBase || append || console_graphics_settings[i-kConsoleGraphicsControlBase].widget==GraphicsWidget::Unlock)
+      conflict|=keys.count(graphics_controls[i].hotkey)!=0;
+  }
+  if(conflict)review.error="An imported hotkey is already assigned.";
+  if(append)for(size_t i=0;i<rows->size();++i){
+    const auto& row=(*rows)[i];
+    if(review.actions[i]!=ImportAction::Add || row.linked_to==SIZE_MAX || review.actions[row.linked_to]==ImportAction::Add)continue;
+    const auto& parent=console_graphics_settings[(*rows)[row.linked_to].destination];
+    if(!parent.combined || parent.linked_to!=SIZE_MAX){
+      review.error="Existing control cannot host the imported group. Use Replace to import its links.";break;
+    }
+  }
+  return review;
+}
+
+void ImportCVarSetup(std::vector<SharedCVar>* rows,const ImportReview& review) {
+  for(auto i:review.remove)RemoveImportedControl(i);
+  for(size_t n=0;n<rows->size();++n){
+    auto& row=(*rows)[n];
+    const auto index=row.destination;
+    if(review.actions[n]==ImportAction::Keep)continue;
+    if(index==console_graphics_settings.size()){
+      console_graphics_settings.emplace_back();
+      graphics_controls.emplace_back();
+    }
+    auto& entry=console_graphics_settings[index];
+    if(review.actions[n]==ImportAction::Value){
+      if(row.is_text){
+        entry.text->value=std::move(row.text);entry.value_valid=true;entry.refresh=true;entry.failed=false;
+      }else SetImportedNumber(index,row.value);
+      continue;
+    }
+    if(review.actions[n]==ImportAction::Add)entry.added_order=NextCVarAddedOrder();
+    entry.removed=false;
+    entry.native_name.assign(row.name.begin(),row.name.end());
+    if(row.linked_to!=SIZE_MAX)row.linked_to=(*rows)[row.linked_to].destination;
+    static_cast<CVarConfiguration&>(entry)=std::move(static_cast<CVarConfiguration&>(row));
+    if(row.is_text){
+      if(!entry.text)entry.text=std::make_unique<CVarText>();
+      entry.text->value=std::move(row.text);
+    } else entry.text.reset();
+    entry.saved=true;entry.refresh=true;entry.failed=false;
+    auto& control=graphics_controls[kConsoleGraphicsControlBase+index];
+    control.value=entry.combined?entry.group_value:entry.value;
+    control.enabled=entry.enabled;control.hotkey=row.hotkey;
+  }
+  hotkey_capture=-2;
+  CompactRemovedCVars();SaveCVars();
+}
+
+enum class PresetMatch {Custom, Exact, Modified};
+PresetMatch ClassifyPreset(const ImportReview& review,size_t preset_size,bool source){
+  const size_t membership_changes=review.added+review.remove.size();
+  if(!membership_changes && !review.updated)return PresetMatch::Exact;
+  // Allow two membership edits on small setups, then one per four original CVars.
+  if(source && review.added<preset_size && membership_changes<=std::max(size_t{2},preset_size/4))
+    return PresetMatch::Modified;
+  return PresetMatch::Custom;
+}
+std::string current_preset_key;
+void SelectCurrentPreset(std::string key){
+  current_preset_key=std::move(key);
+  reshade::set_config_value(nullptr,kConfigSection,"Preset.Current",current_preset_key.c_str());
+  ++cvar_setup_revision;
+}
+struct CVarReviewDialog {
+  std::vector<SharedCVar> pending;
+  ImportReview review;
+  std::string title,key;
+  int tier=-1;
+  bool append=true,overwrite=false;
+  SharedCVarLayout layout;
+  bool import_layout=true;
+  void Open(std::string name,bool merge,int builtin=-1,std::string source={}){
+    title=std::move(name);key=std::move(source);tier=builtin;append=merge;overwrite=false;
+    if(builtin>=0)layout={};
+    import_layout=layout.present;
+    review=ReviewCVarImport(&pending,append,overwrite);
+    ImGui::OpenPopup("Review CVar setup");
+  }
+};
+CVarReviewDialog cvar_dialog;
+void DrawCVarSharing(std::string* message) {
+  if(ImGui::Button(i18n::Label("Export"))){
+    const auto text=ExportCVarSetup();
+    if(text.empty())*message="No saved CVars to export.";
+    else {ImGui::SetClipboardText(text.c_str());*message="CVar setup copied.";}
+  }
+  ImGui::SetItemTooltip("%s",i18n::Tr("Copy your CVar setup to the clipboard."));
+  ImGui::SameLine();
+  if(ImGui::Button(i18n::Label("Import"))){
+    if(ParseCVarSetup(ImGui::GetClipboardText(),&cvar_dialog.pending,message,&cvar_dialog.layout)){
+      message->clear();cvar_dialog.Open("Clipboard import",true);
+    } else cvar_dialog.pending.clear();
+  }
+  ImGui::SetItemTooltip("%s",i18n::Tr("Copy a setup to the clipboard first."));
+}
+void DrawPresetDescription(size_t tier);
+void DrawCVarReview(std::string* message){
+  auto& [pending,review,title,key,tier,append,overwrite,layout,import_layout]=cvar_dialog;
+  if(ImGui::BeginPopupModal(i18n::Label("Review CVar setup"),nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
+    ImGui::TextUnformatted(key.empty()?i18n::Tr(title.c_str()):title.c_str());
+    if(tier>=0)DrawPresetDescription(tier);
+    if(ImGui::Checkbox(i18n::Label("Append"),&append))review=ReviewCVarImport(&pending,append,overwrite);
+    if(append && ImGui::Checkbox(i18n::Label("Overwrite existing values"),&overwrite))review=ReviewCVarImport(&pending,append,overwrite);
+    if(layout.present) {
+      ImGui::Checkbox(i18n::Label("Import sorting and order"),&import_layout);
+      ImGui::SetItemTooltip("%s",i18n::Tr("Use the shared layout. Unlisted controls and categories follow it."));
+    }
+    ImGui::TextUnformatted(i18n::Tr(append?(overwrite?"Update matching values. Keep existing switches and hotkeys.":"Add missing controls. Keep existing controls unchanged."):
+        "Replace resets matching controls and deletes entries missing from this setup."));
+    if(!review.error.empty())review=ReviewCVarImport(&pending,append,overwrite);
+    ImGui::Text(i18n::Tr("%zu add   %zu update   %zu delete   %zu unchanged"),review.added,review.updated,review.remove.size(),review.keep.size());
+    const auto screen=ImGui::GetIO().DisplaySize;
+    if(ImGui::BeginTable("controls",2,ImGuiTableFlags_ScrollY|ImGuiTableFlags_RowBg,
+        ImVec2(std::min(750.f,screen.x*.9f),screen.y*.35f))){
+      ImGui::TableSetupColumn(i18n::Label("Change"),ImGuiTableColumnFlags_WidthFixed,ImGui::CalcTextSize(i18n::Tr("Unchanged")).x);
+      ImGui::TableSetupColumn(i18n::Label("Control"),ImGuiTableColumnFlags_WidthStretch);
+      const auto show=[](const char* action,const std::string& name){
+        ImGui::TableNextRow();ImGui::TableNextColumn();ImGui::TextUnformatted(i18n::Tr(action));
+        ImGui::TableNextColumn();ImGui::TextWrapped(i18n::Tr("%s"),name.c_str());
+      };
+      for(size_t i=0;i<pending.size();++i){
+        const auto action=review.actions[i];const auto& row=pending[i];
+        if(action==ImportAction::Keep)continue;
+        show(action==ImportAction::Add?"Add":action==ImportAction::Value?"Set value":"Update",row.name);
+        const auto describe=[](bool enabled,double value,const std::string* text){
+          std::ostringstream out;out<<i18n::Tr(enabled?"On":"Off")<<"  ";
+          if(text)out<<*text;else out<<std::setprecision(9)<<value;
+          return out.str();
+        };
+        if(action==ImportAction::Update && row.difference && std::strcmp(row.difference,"Value or override")!=0){
+          ImGui::TextDisabled(i18n::Tr("%s changes"),i18n::Tr(row.difference));continue;
+        }
+        bool enabled=row.enabled;
+        std::string details;
+        if(action!=ImportAction::Add){
+          const auto& e=console_graphics_settings[row.destination];
+          details=describe(e.enabled,e.value,e.text?&e.text->value:nullptr)+" -> ";
+          if(action==ImportAction::Value)enabled=e.enabled;
+        }
+        details+=describe(enabled,row.value,row.is_text?&row.text:nullptr);
+        ImGui::TextWrapped(i18n::Tr("%s"),details.c_str());
+      }
+      for(auto i:review.remove)show("Delete",console_graphics_settings[i].name);
+      for(auto i:review.keep)show("Unchanged",console_graphics_settings[i].name);
+      ImGui::EndTable();
+    }
+    if(!review.error.empty())ImGui::TextWrapped(i18n::Tr("%s"),i18n::Tr(review.error.c_str()));
+    ImGui::BeginDisabled(!review.error.empty() || (key.empty() && !review.added && !review.updated && review.remove.empty() && !import_layout));
+    if(ImGui::Button(i18n::Label(append?"Append controls":"Replace CVars"))){
+      review=ReviewCVarImport(&pending,append,overwrite);
+      if(review.error.empty()){
+        // Capture names before importing moves configuration strings and compacts indices.
+        std::vector<std::pair<std::string,uint32_t>> added;
+        const auto next_added=NextCVarAddedOrder();
+        for(size_t n=0;n<pending.size();++n)if(!append || review.actions[n]==ImportAction::Add)
+          added.emplace_back(pending[n].name,pending[n].added_order?pending[n].added_order:static_cast<uint32_t>(n+1));
+        if(append) {
+          std::stable_sort(added.begin(),added.end(),[](const auto& a,const auto& b){return a.second<b.second;});
+          for(size_t n=0;n<added.size();++n)added[n].second=next_added+static_cast<uint32_t>(n);
+        }
+        if(review.added || review.updated || !review.remove.empty())ImportCVarSetup(&pending,review);
+        for(auto& entry:console_graphics_settings)for(const auto& item:added)if(entry.name==item.first)entry.added_order=item.second;
+        if(import_layout) {
+          cvar_control_sort=layout.control_sort;cvar_category_sort=layout.category_sort;
+          cvar_control_reverse=layout.control_reverse;cvar_category_reverse=layout.category_reverse;
+          for(const auto& orders:{std::pair{&cvar_control_order,&layout.controls},std::pair{&cvar_category_order,&layout.categories}}) {
+            auto merged=*orders.second;
+            if(append)for(const auto& name:*orders.first)if(std::find(merged.begin(),merged.end(),name)==merged.end())merged.push_back(name);
+            *orders.first=std::move(merged);
+          }
+        }
+        SaveCVars();
+        if(!key.empty() || !append)SelectCurrentPreset(key);
+        *message=title+" applied.";pending.clear();ImGui::CloseCurrentPopup();
+      }
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if(ImGui::Button(i18n::Label("Cancel"))){pending.clear();ImGui::CloseCurrentPopup();}
+    ImGui::EndPopup();
+  }
+}

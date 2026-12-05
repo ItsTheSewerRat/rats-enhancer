@@ -1,0 +1,13 @@
+{
+  "name": "Endfield Enhancer",
+  "artifact": "renodx-endfield-enhancer.addon64",
+  "dependencies": [
+    "reshade/deps/imgui",
+    "minhook",
+    "frozen",
+    "gtl"
+  ],
+  "notices": [
+    "enhancers/endfield/licenses"
+  ]
+}
