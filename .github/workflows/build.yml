@@ -5,6 +5,11 @@ on:
   pull_request:
     branches: ['**']
   workflow_dispatch:
+    inputs:
+      publish_missing:
+        description: Publish pending game versions from main after a cancelled release
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -37,7 +42,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.publish_missing)
     needs: build
     runs-on: ubuntu-latest
     permissions:
