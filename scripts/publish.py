@@ -44,14 +44,17 @@ def release_plan(before, head):
             yield game, info
 
 
-def publish(game, info, head, directory):
+def publish(game, info, head, directory, recovery=False):
     tag = f"{game}-v{info['version']}"
-    files = [directory / game / f"rats-enhancer-{game}{suffix}" for suffix in (".addon64", "-notices.zip")]
+    files = [directory / game / f"{game}-enhancer{suffix}" for suffix in (".addon64", "-notices.zip")]
     if not all(path.is_file() for path in files):
         raise FileNotFoundError(f"Incomplete release package for {tag}")
     existing = subprocess.run(["gh", "release", "view", tag, "--json", "isDraft,targetCommitish"], capture_output=True, text=True)
     if existing.returncode == 0:
         state = json.loads(existing.stdout)
+        if recovery and not state["isDraft"]:
+            print(f"{tag} is already published")
+            return
         if state["targetCommitish"] != head:
             raise RuntimeError(f"{tag} already belongs to a different commit")
         if not state["isDraft"]:
@@ -78,6 +81,6 @@ if __name__ == "__main__":
     for game, info in releases:
         print(f"{game}-v{info['version']}", flush=True)
         if not args.plan:
-            publish(game, info, args.head, args.packages)
+            publish(game, info, args.head, args.packages, recovery=not args.before)
     if not releases:
         print("No game version changed.")
