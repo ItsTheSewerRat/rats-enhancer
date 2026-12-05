@@ -2,21 +2,12 @@
 if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
   message(FATAL_ERROR "Endfield requires Windows x64")
 endif()
-set(RATS_MINHOOK_DIR "${RATS_ROOT}/external/minhook" CACHE PATH "MinHook 1.3.4 source directory")
 set(RATS_GTL_DIR "${RATS_ROOT}/external/gtl" CACHE PATH "GTL source directory")
-foreach(dependency IN ITEMS "${RATS_RESHADE_DIR}/include/reshade.hpp" "${RATS_MINHOOK_DIR}/src/hook.c" "${RATS_GTL_DIR}/include/gtl/phmap.hpp")
+foreach(dependency IN ITEMS "${RATS_RESHADE_DIR}/include/reshade.hpp" "${RATS_GTL_DIR}/include/gtl/phmap.hpp")
   if(NOT EXISTS "${dependency}")
     message(FATAL_ERROR "Missing pinned Endfield source dependency: ${dependency}")
   endif()
 endforeach()
-enable_language(C)
-if(NOT TARGET rats_endfield_minhook)
-  add_library(rats_endfield_minhook STATIC
-    "${RATS_MINHOOK_DIR}/src/buffer.c" "${RATS_MINHOOK_DIR}/src/hook.c"
-    "${RATS_MINHOOK_DIR}/src/trampoline.c" "${RATS_MINHOOK_DIR}/src/hde/hde64.c")
-  target_include_directories(rats_endfield_minhook PUBLIC "${RATS_MINHOOK_DIR}/include")
-  set_property(TARGET rats_endfield_minhook PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-endif()
 set(RATS_STREAMLINE_DIR "${RATS_ROOT}/external/streamline" CACHE PATH "Streamline headers (legacy only)")
 set(endfield_source "${CMAKE_CURRENT_SOURCE_DIR}/src/games/endfield-enhancer")
 set(endfield_generated "${CMAKE_CURRENT_BINARY_DIR}/generated")
@@ -68,7 +59,7 @@ target_include_directories(endfield PRIVATE "${endfield_generated}" "${RATS_RESH
   "${RATS_GTL_DIR}/include"
   "${RATS_STREAMLINE_DIR}/include"
   "${endfield_vulkan}/include")
-target_link_libraries(endfield PRIVATE rats_endfield_minhook user32 shell32 advapi32 crypt32)
+target_link_libraries(endfield PRIVATE rats_minhook user32 shell32 advapi32 crypt32)
 
 option(RATS_ENDFIELD_LEGACY_LOADER "Build retired Vulkan loader forwarder" OFF)
 if(RATS_ENDFIELD_LEGACY_LOADER)

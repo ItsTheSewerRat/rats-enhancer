@@ -4,13 +4,13 @@
   "description": "Graphics, camera, HUD and input controls for Wuthering Waves.",
   "dependencies": [
     "reshade/deps/imgui",
-    "reshade/deps/minhook",
+    "minhook",
     "streamline"
   ],
   "notices": [
     "external/reshade/LICENSE.md",
     "external/reshade/deps/imgui/LICENSE.txt",
-    "external/reshade/deps/minhook/LICENSE.txt",
+    "external/minhook/LICENSE.txt",
     "external/streamline/license.txt",
     "enhancers/wuwa/README.md"
   ]
