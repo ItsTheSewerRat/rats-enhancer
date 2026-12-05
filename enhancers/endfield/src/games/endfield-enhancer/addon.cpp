@@ -12,6 +12,8 @@
 #pragma comment(lib, "shell32.lib")
 
 #include "../../utils/settings.hpp"
+#include <rats/addon.hpp>
+#include <rats/overlay.hpp>
 #include "../../utils/swapchain.hpp"
 #include "./camera/camera.hpp"
 #include "./camera/puzzle_phase_transition.hpp"
@@ -1935,6 +1937,10 @@ renodx::utils::settings::Settings settings = {
         .tooltip = "Credits, support and addon version.",
         .on_draw = [] {
           ImGui::PushID("enhancer_about");
+          rats::ui::About(endfield::localization::Translate("Account risk"), endfield::localization::Translate(rats::ui::risk_text));
+          ImGui::SeparatorText(endfield::localization::Translate("Legacy ACE detection reports"));
+          ImGui::TextWrapped("%s", endfield::localization::Translate("Players reported that Endfield's anti-cheat (ACE) detected this legacy build and that accounts received warnings or bans for using it."));
+          ImGui::Spacing();
           ImGui::Spacing();
           ImGui::Indent(ImGui::GetStyle().FramePadding.x);
           ImGui::TextWrapped("%s", endfield::localization::Translate("Created by ItsTheSewerRat"));
@@ -1969,7 +1975,6 @@ renodx::utils::settings::Settings settings = {
           ImGui::Separator();
           ImGui::Spacing();
           ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-          ImGui::TextWrapped(endfield::localization::Translate("Version %s"), endfield::localization::Message(endfield::runtime_status::LoadedVersion(endfield::runtime_status::addon_module)).c_str());
           ImGui::PopStyleColor();
           ImGui::Unindent(ImGui::GetStyle().FramePadding.x);
           ImGui::Spacing();
@@ -2103,121 +2108,105 @@ void OnPresent(
 
 }  // namespace
 
-extern "C" __declspec(dllexport) const char* const NAME =
-    "RenoDX: Arknights Endfield Enhancer";
-extern "C" __declspec(dllexport) const char* const AUTHOR =
-    "ItsaRat";
-extern "C" __declspec(dllexport) const char* const DESCRIPTION =
-    "FPS, SSR, DoF, GTAO, LOD, camera, and visibility improvements for Arknights: Endfield";
 
-BOOL APIENTRY DllMain(HMODULE h_module, DWORD reason, LPVOID) {
-  if (reason == DLL_THREAD_ATTACH || reason == DLL_THREAD_DETACH) return TRUE;
-  if (!IsEndfieldProcess()) return TRUE;
-
-  switch (reason) {
-    case DLL_PROCESS_ATTACH:
-      endfield::native_hooks::log = [](const char* message) { reshade::log::message(reshade::log::level::error, message); };
-      endfield::runtime_status::addon_module = h_module;
-      endfield::compatibility::log = [](const char* message) { reshade::log::message(reshade::log::level::warning, message); };
-      if (!reshade::register_addon(h_module)) return FALSE;
-      for (size_t i = 0; i < endfield::shared_facilities::hide.size(); ++i) {
-        constexpr const char* keys[] = {"TravelPoles", "Battle", "Signs", "DepositBeacons"};
-        constexpr const char* labels[] = {"Hide Shared Travel Poles", "Hide Shared Battle Facilities",
-                                          "Hide Shared Signs", "Hide Shared Stash"};
-        settings.push_back(new renodx::utils::settings::Setting{
-            .key = std::string("SharedFacilityHide") + keys[i],
-            .binding = &endfield::shared_facilities::hide[i],
-            .value_type = renodx::utils::settings::SettingValueType::INTEGER,
-            .default_value = 0.f,
-            .label = labels[i],
-            .section = "Shared Facilities",
-            .tooltip = i == 1 ? "Hides shared battle facilities and disables collision and new attacks." : "Hides this shared facility type and disables its collision.",
-            .labels = {"Off", "On"},
-            .tint = kSettingTint,
-            .is_enabled = [] { return !endfield::shared_facilities::unavailable.load() && !endfield::ui_visibility::unavailable.load(); },
-        });
-      }
-      settings.push_back(new renodx::utils::settings::Setting{
-          .key = "SharedFacilityStatus",
-          .value_type = renodx::utils::settings::SettingValueType::CUSTOM,
-          .label = "Shared Facility Status",
-          .section = "Shared Facilities",
-          .on_draw = [] {
-            if (endfield::shared_facilities::unavailable.load() || endfield::ui_visibility::unavailable.load()) {
-              ImGui::TextWrapped("%s", endfield::localization::Translate("Shared facilities unavailable. See ReShade.log."));
-            }
-            return false;
-          },
-      });
-      for (auto* setting : settings) {
-        setting->is_global = true;
-        auto enabled = setting->is_enabled;
-        setting->is_enabled = [setting, enabled] {
-          return endfield::compatibility::SettingAvailable(setting->key) && (!enabled || enabled());
-        };
-      }
-      // Preserve explicitly saved legacy caps when introducing enable checkboxes.
-      // A fresh configuration leaves all three checkboxes off.
-      for (const char* key : {"FPSLimit", "FrameGenerationFPSLimit", "BackgroundFPSLimit"}) {
-        float saved_limit = 0.f;
-        float saved_enabled = 0.f;
-        if (!reshade::get_config_value(nullptr, "endfield-enhancer", (std::string(key) + "Enabled").c_str(), saved_enabled)
-            && reshade::get_config_value(nullptr, "endfield-enhancer", key, saved_limit)) {
-          reshade::set_config_value(nullptr, "endfield-enhancer", (std::string(key) + "Enabled").c_str(), saved_limit > 0.f ? 1.f : 0.f);
+namespace rats::game {
+void attach(HMODULE h_module) {
+  endfield::native_hooks::log = [](const char* message) { reshade::log::message(reshade::log::level::error, message); };
+  endfield::runtime_status::addon_module = h_module;
+  endfield::compatibility::log = [](const char* message) { reshade::log::message(reshade::log::level::warning, message); };
+  for (size_t i = 0; i < endfield::shared_facilities::hide.size(); ++i) {
+    constexpr const char* keys[] = {"TravelPoles", "Battle", "Signs", "DepositBeacons"};
+    constexpr const char* labels[] = {"Hide Shared Travel Poles", "Hide Shared Battle Facilities",
+                                      "Hide Shared Signs", "Hide Shared Stash"};
+    settings.push_back(new renodx::utils::settings::Setting{
+        .key = std::string("SharedFacilityHide") + keys[i],
+        .binding = &endfield::shared_facilities::hide[i],
+        .value_type = renodx::utils::settings::SettingValueType::INTEGER,
+        .default_value = 0.f,
+        .label = labels[i],
+        .section = "Shared Facilities",
+        .tooltip = i == 1 ? "Hides shared battle facilities and disables collision and new attacks." : "Hides this shared facility type and disables its collision.",
+        .labels = {"Off", "On"},
+        .tint = kSettingTint,
+        .is_enabled = [] { return !endfield::shared_facilities::unavailable.load() && !endfield::ui_visibility::unavailable.load(); },
+    });
+  }
+  settings.push_back(new renodx::utils::settings::Setting{
+      .key = "SharedFacilityStatus",
+      .value_type = renodx::utils::settings::SettingValueType::CUSTOM,
+      .label = "Shared Facility Status",
+      .section = "Shared Facilities",
+      .on_draw = [] {
+        if (endfield::shared_facilities::unavailable.load() || endfield::ui_visibility::unavailable.load()) {
+          ImGui::TextWrapped("%s", endfield::localization::Translate("Shared facilities unavailable. See ReShade.log."));
         }
-      }
-      renodx::utils::settings::global_name = "endfield-enhancer";
-      renodx::utils::settings::use_presets = false;
-      renodx::utils::settings::overlay_title = "Endfield Enhancer";
-      reshade::register_event<reshade::addon_event::create_device>(OnCreateDevice);
-      reshade::register_event<reshade::addon_event::init_device>(OnInitDevice);
-      reshade::register_event<reshade::addon_event::init_swapchain>(
-          OnInitSwapchain);
-      reshade::register_event<reshade::addon_event::destroy_swapchain>(
-          OnDestroySwapchain);
-      reshade::register_event<reshade::addon_event::present>(OnPresent);
-      reshade::register_event<reshade::addon_event::reshade_overlay>(OnOverlayFrame);
-      break;
-    case DLL_PROCESS_DETACH:
-      reshade::unregister_event<reshade::addon_event::present>(OnPresent);
-      reshade::unregister_event<reshade::addon_event::reshade_overlay>(OnOverlayFrame);
-      reshade::unregister_event<reshade::addon_event::destroy_swapchain>(
-          OnDestroySwapchain);
-      reshade::unregister_event<reshade::addon_event::init_swapchain>(
-          OnInitSwapchain);
-      reshade::unregister_event<reshade::addon_event::init_device>(OnInitDevice);
-      reshade::unregister_event<reshade::addon_event::create_device>(OnCreateDevice);
-      if (!features_initialized.load()) break;
-      endfield::world_distance::Shutdown();
-      endfield::npc_offcamera::Shutdown();
-      endfield::npc_loading::Shutdown();
-      endfield::npc_distance::Shutdown();
-      endfield::lod::requested.store(false);
-      endfield::ui_visibility::Shutdown();
-      endfield::puzzle_phase_transition::Shutdown();
-      endfield::camera::Shutdown();
-      endfield::enhancer::Shutdown();
-      endfield::uncensor::Shutdown();
-      endfield::ssr_resolve::Use(reason);
-      break;
+        return false;
+      },
+  });
+  for (auto* setting : settings) {
+    setting->is_global = true;
+    auto enabled = setting->is_enabled;
+    setting->is_enabled = [setting, enabled] {
+      return endfield::compatibility::SettingAvailable(setting->key) && (!enabled || enabled());
+    };
   }
-
-  if (reason == DLL_PROCESS_DETACH) {
-    reshade::unregister_overlay(renodx::utils::settings::overlay_title.c_str(), OnOverlay);
+  // Preserve explicitly saved legacy caps when introducing enable checkboxes.
+  // A fresh configuration leaves all three checkboxes off.
+  for (const char* key : {"FPSLimit", "FrameGenerationFPSLimit", "BackgroundFPSLimit"}) {
+    float saved_limit = 0.f;
+    float saved_enabled = 0.f;
+    if (!reshade::get_config_value(nullptr, "endfield-enhancer", (std::string(key) + "Enabled").c_str(), saved_enabled)
+        && reshade::get_config_value(nullptr, "endfield-enhancer", key, saved_limit)) {
+      reshade::set_config_value(nullptr, "endfield-enhancer", (std::string(key) + "Enabled").c_str(), saved_limit > 0.f ? 1.f : 0.f);
+    }
   }
-  renodx::utils::settings::Use(reason, &settings);
-  if (reason == DLL_PROCESS_ATTACH) {
-    reshade::unregister_overlay(
-        renodx::utils::settings::overlay_title.c_str(),
-        renodx::utils::settings::OnRegisterOverlay);
-    reshade::register_overlay(renodx::utils::settings::overlay_title.c_str(), OnOverlay);
-  }
-
-  if (reason == DLL_PROCESS_DETACH) reshade::unregister_addon(h_module);
-  return TRUE;
+  renodx::utils::settings::global_name = "endfield-enhancer";
+  renodx::utils::settings::use_presets = false;
+  renodx::utils::settings::overlay_title = "Endfield Enhancer";
+  reshade::register_event<reshade::addon_event::create_device>(OnCreateDevice);
+  reshade::register_event<reshade::addon_event::init_device>(OnInitDevice);
+  reshade::register_event<reshade::addon_event::init_swapchain>(
+      OnInitSwapchain);
+  reshade::register_event<reshade::addon_event::destroy_swapchain>(
+      OnDestroySwapchain);
+  reshade::register_event<reshade::addon_event::present>(OnPresent);
+  reshade::register_event<reshade::addon_event::reshade_overlay>(OnOverlayFrame);
+  renodx::utils::settings::Use(DLL_PROCESS_ATTACH, &settings);
+  reshade::unregister_overlay(renodx::utils::settings::overlay_title.c_str(), renodx::utils::settings::OnRegisterOverlay);
+  reshade::register_overlay(renodx::utils::settings::overlay_title.c_str(), OnOverlay);
 }
+
+void detach(HMODULE) {
+  reshade::unregister_event<reshade::addon_event::present>(OnPresent);
+  reshade::unregister_event<reshade::addon_event::reshade_overlay>(OnOverlayFrame);
+  reshade::unregister_event<reshade::addon_event::destroy_swapchain>(
+      OnDestroySwapchain);
+  reshade::unregister_event<reshade::addon_event::init_swapchain>(
+      OnInitSwapchain);
+  reshade::unregister_event<reshade::addon_event::init_device>(OnInitDevice);
+  reshade::unregister_event<reshade::addon_event::create_device>(OnCreateDevice);
+  if (features_initialized.load()) {
+    endfield::world_distance::Shutdown();
+    endfield::npc_offcamera::Shutdown();
+    endfield::npc_loading::Shutdown();
+    endfield::npc_distance::Shutdown();
+    endfield::lod::requested.store(false);
+    endfield::ui_visibility::Shutdown();
+    endfield::puzzle_phase_transition::Shutdown();
+    endfield::camera::Shutdown();
+    endfield::enhancer::Shutdown();
+    endfield::uncensor::Shutdown();
+    endfield::ssr_resolve::Use(DLL_PROCESS_DETACH);
+  }
+  reshade::unregister_overlay(renodx::utils::settings::overlay_title.c_str(), OnOverlay);
+  renodx::utils::settings::Use(DLL_PROCESS_DETACH, &settings);
+}
+}  // namespace rats::game
 
 // Temporary versioned test bridge. Copies values; never exposes game pointers.
 extern "C" __declspec(dllexport) bool EndfieldLensSnapshotV4(float* output, uint32_t count) {
   return endfield::camera::lens::Read(output, count);
 }
+
+#define RATS_ACCEPT_HOST IsEndfieldProcess
+#include <rats/entry.hpp>

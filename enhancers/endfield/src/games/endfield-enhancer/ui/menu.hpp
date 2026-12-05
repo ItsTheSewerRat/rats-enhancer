@@ -5,6 +5,8 @@
 #include <string>
 
 #include "../../../utils/settings.hpp"
+#include <rats/overlay.hpp>
+#include <rats/addon.hpp>
 #include "localization/localization.hpp"
 
 namespace endfield::menu {
@@ -155,7 +157,16 @@ inline void Draw(const renodx::utils::settings::Settings& settings) {
                       + localization::Translate(setting->section) + " " + localization::Message(setting->tooltip));
   };
   static int page = 0;
-  constexpr const char* pages[] = {"System", "FPS Limiter", "Graphics", "Entities", "Patches", "Camera", "UI", "Keybinds", "Activity Record"};
+  const rats::ui::Page pages[] = {
+      {localization::Translate("System"), 0xA6B1C2},
+      {localization::Translate("FPS Limiter"), 0xE2A86F},
+      {localization::Translate("Graphics"), 0x77B99A},
+      {localization::Translate("Entities"), 0xD8B46A},
+      {localization::Translate("Patches"), 0xAE91D5},
+      {localization::Translate("Camera"), 0xD990AC},
+      {localization::Translate("UI"), 0x4EA8DE},
+      {localization::Translate("Keybinds"), 0xA6B1C2},
+      {localization::Translate("Activity Record"), 0x77B99A}};
   constexpr const char* descriptions[] = {
       "Runtime information and addon credits.",
       "Unlock FPS and adjust frame limits.",
@@ -200,25 +211,9 @@ inline void Draw(const renodx::utils::settings::Settings& settings) {
       {"Puzzle Phase Transition", 4, false},
       {"Uncensor", 4, false}};
 
-  ImGui::PushID("EndfieldEnhancerMenu");
-  ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 2.f);
-  ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6.f, 4.f));
-  ImGui::SetNextItemWidth(-1.f);
-  ImGui::InputTextWithHint("##search", localization::Translate("Search all settings..."), search, IM_ARRAYSIZE(search));
-  if (search[0] != 0) {
-    if (ImGui::SmallButton(localization::Label("Clear search").c_str())) search[0] = 0;
-  } else {
-    if (ImGui::BeginTabBar("Pages", ImGuiTabBarFlags_FittingPolicyScroll)) {
-      for (int i = 0; i < static_cast<int>(std::size(pages)); ++i) {
-        if (ImGui::BeginTabItem(localization::Label(pages[i]).c_str())) {
-          page = i;
-          ImGui::EndTabItem();
-        }
-      }
-      ImGui::EndTabBar();
-    }
-    ImGui::TextWrapped("%s", localization::Translate(descriptions[page]));
-  }
+  rats::ui::Frame frame;
+  rats::ui::Navigation(page, search, pages, localization::Translate("Search all settings..."), localization::Translate("Clear search"));
+  if (search[0] == 0) ImGui::TextWrapped("%s", localization::Translate(descriptions[page]));
   // Language is a System preference, independent of feature compatibility gates.
   if (auto* language = renodx::utils::settings::FindSetting("Language"); language && page == 0 && search[0] == 0) {
     ImGui::Spacing();
@@ -282,8 +277,6 @@ inline void Draw(const renodx::utils::settings::Settings& settings) {
     renodx::utils::settings::SaveSettings();
     renodx::utils::settings::SaveGlobalSettings();
   }
-  ImGui::PopStyleVar(2);
-  ImGui::PopID();
 }
 
 }  // namespace endfield::menu
