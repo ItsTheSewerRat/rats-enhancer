@@ -11,10 +11,10 @@
 
 #pragma comment(lib, "shell32.lib")
 
-#include "../../utils/settings.hpp"
+#include <renodx/src/utils/settings.hpp>
 #include <rats/addon.hpp>
 #include <rats/overlay.hpp>
-#include "../../utils/swapchain.hpp"
+#include <renodx/src/utils/swapchain.hpp>
 #include "./camera/camera.hpp"
 #include "./camera/puzzle_phase_transition.hpp"
 #include "./compatibility/compatibility.hpp"

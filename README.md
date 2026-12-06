@@ -34,7 +34,7 @@ cmake --preset clang-x64
 cmake --build --preset clang-x64-release
 ```
 
-All release addons go to **`build/Release/`**. To build just one, append `--target arknights`, `--target endfield`, or `--target wuwa` to the build command. CMake initializes the pinned dependencies under `external/`. From a regular PowerShell 7 session, `./scripts/build.ps1` opens the developer environment and invokes the same presets.
+All release addons go to **`build/Release/`**. To configure only one game and its dependencies, add `-DRATS_GAME=arknights`, `-DRATS_GAME=endfield`, or `-DRATS_GAME=wuwa` to the first CMake command. CMake initializes the pinned dependencies under `external/`. From a regular PowerShell 7 session, `./scripts/build.ps1` opens the developer environment and invokes the same presets.
 
 To run the regression tests, configure with `-DBUILD_TESTING=ON`, build, then run `ctest --preset clang-x64-release`.
 
