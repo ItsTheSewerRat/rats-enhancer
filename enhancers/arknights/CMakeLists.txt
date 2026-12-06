@@ -11,6 +11,7 @@ endif()
 rats_add_enhancer(arknights
     src/arknights_enhancer.cpp
     src/shortcut_settings.cpp
+    src/system_page.cpp
     src/unity_input.cpp
     src/window_enhancements.cpp
 )
@@ -34,8 +35,11 @@ target_include_directories(arknights SYSTEM PRIVATE
 )
 target_link_libraries(arknights PRIVATE
     dwmapi
+    dxgi
     gdi32
     ole32
+    shell32
+    version
     user32
 )
 

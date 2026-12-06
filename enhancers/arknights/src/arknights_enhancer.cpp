@@ -8,6 +8,7 @@
 #include <rats/addon.hpp>
 
 #include "shortcut_settings.hpp"
+#include "system_page.hpp"
 #include "unity_input.hpp"
 #include "window_enhancements.hpp"
 
@@ -553,6 +554,7 @@ namespace
     {
         if (runtime == g_input.runtime)
         {
+            arknights::reset_system_page();
             g_input.runtime = nullptr;
             g_reshade_overlay_open.store(false, std::memory_order_relaxed);
         }
