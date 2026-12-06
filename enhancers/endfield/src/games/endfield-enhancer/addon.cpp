@@ -4,7 +4,7 @@
 #include <deps/imgui/imgui.h>
 #include <shellapi.h>
 #include <include/reshade.hpp>
-#include "../../utils/settings.hpp"
+#include <renodx/src/utils/settings.hpp>
 #include <rats/addon.hpp>
 #include <rats/overlay.hpp>
 #include "core/enhancer.hpp"
