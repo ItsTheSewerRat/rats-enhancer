@@ -10,3 +10,7 @@
 [submodule "minhook"]
 	path = external/minhook
 	url = https://github.com/TsudaKageyu/minhook.git
+[submodule "renodx"]
+	path = external/renodx
+	url = https://github.com/clshortfuse/renodx.git
+	shallow = true

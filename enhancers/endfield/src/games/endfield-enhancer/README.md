@@ -44,10 +44,10 @@ New hotkeys start unassigned. Temporary visibility overrides reset when you rest
 
 ## Shared allocator compatibility
 
-The private utility headers preserve the shared allocation ABI used by the
+The pinned RenoDX headers provide the shared allocation ABI used by the
 RenoDX renderer. Over-aligned allocations retain their original heap pointer;
 freeing the aligned address directly can corrupt the heap across addon boundaries.
-Keep the allocator and pipeline contracts consistent when updating these headers.
+Check allocator and pipeline compatibility when updating the RenoDX submodule.
 
 ## Building and testing
 
