@@ -10,7 +10,7 @@ A 64-bit ReShade add-on with quality-of-life features for the official Arknights
 - Toggle between windowed and fullscreen with **F12**.
 - Resize the window from any edge or corner while preserving its aspect ratio. The minimum client height is 480 px.
 - Control Arknights audio from the title bar with a mute button, volume slider, or mouse wheel.
-- Configure primary and alternate keys in the Rat’s Enhancer panel in ReShade. Search across Deployment, Story & Recruitment, and Window Controls. Left-click a key field and press a key to bind it, press Esc to cancel capture, or right-click the field to unbind it.
+- Configure primary and alternate keys in the Rat’s Enhancer panel in ReShade. The **Hotkeys** page groups bindings under **Deployment**, **Story & Recruitment**, and **Window Controls**. Search by category, action or assigned key. Left-click a key field and press a key to bind it, press Esc to cancel capture, or right-click the field to unbind it.
 
 The add-on uses Windows, ReShade, and the game's existing Unity UI handlers.
 

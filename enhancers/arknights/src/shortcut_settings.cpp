@@ -61,13 +61,22 @@ namespace
     enum page_id
     {
         system_and_about,
+        hotkeys,
+    };
+
+    constexpr rats::ui::Page k_pages[] = {
+        { "System & About", 0xA6B1C2 },
+        { "Hotkeys", 0xBD987C },
+    };
+
+    enum shortcut_category
+    {
         deployment,
         story_and_recruitment,
         window_controls,
     };
 
-    constexpr rats::ui::Page k_pages[] = {
-        { "System & About", 0xA6B1C2 },
+    constexpr rats::ui::Page k_categories[] = {
         { "Deployment", 0x77B99A },
         { "Story & Recruitment", 0xAE91D5 },
         { "Window Controls", 0x4EA8DE },
@@ -136,7 +145,7 @@ namespace
         return "Key " + std::to_string(key);
     }
 
-    [[nodiscard]] page_id binding_page(std::size_t index) noexcept
+    [[nodiscard]] shortcut_category binding_category(std::size_t index) noexcept
     {
         if (index < action_index(arknights::shortcut_action::skip))
             return deployment;
@@ -211,6 +220,81 @@ namespace
             g_capture_action = -1;
             g_capture_slot = -1;
         }
+    }
+
+    bool draw_hotkeys(reshade::api::effect_runtime *runtime, std::string_view query)
+    {
+        const float key_column_width =
+            ImGui::CalcTextSize("Press a key...").x + 2 * ImGui::GetStyle().FramePadding.x;
+        bool found = false;
+        bool showed_binding_hint = false;
+        for (shortcut_category group : {deployment, story_and_recruitment, window_controls})
+        {
+            const auto &category = k_categories[group];
+            const bool whole_group = arknights::menu_matches(category.label, query);
+            bool visible[action_index(arknights::shortcut_action::count)] = {};
+            bool has_bindings = false;
+            for (std::size_t index = 0; index < action_index(arknights::shortcut_action::count); ++index)
+            {
+                if (binding_category(index) != group)
+                    continue;
+                const auto &value = g_bindings[index];
+                visible[index] = whole_group || arknights::menu_matches(value.label, query) ||
+                    arknights::menu_matches(key_name(value.primary.load(std::memory_order_relaxed)), query) ||
+                    arknights::menu_matches(key_name(value.alternate.load(std::memory_order_relaxed)), query);
+                has_bindings |= visible[index];
+            }
+            const bool show_resize = group == window_controls && (whole_group || arknights::menu_matches(k_resize_help, query));
+            const bool show_audio = group == window_controls && (whole_group || arknights::menu_matches(k_audio_help, query));
+            if (!has_bindings && !show_resize && !show_audio)
+                continue;
+
+            found = true;
+            ImGui::PushID(group);
+            for (const auto color : {ImGuiCol_Button, ImGuiCol_ButtonHovered, ImGuiCol_ButtonActive, ImGuiCol_TableHeaderBg})
+                ImGui::PushStyleColor(color, rats::ui::TintColor(color, category.tint));
+            ImGui::PushStyleColor(ImGuiCol_Separator, IM_COL32(
+                (category.tint >> 16) & 255, (category.tint >> 8) & 255, category.tint & 255, 170));
+            if (has_bindings && !showed_binding_hint)
+            {
+                ImGui::TextWrapped("Left-click a field to bind a key. Right-click it to unbind.");
+                showed_binding_hint = true;
+            }
+            ImGui::SeparatorText(category.label);
+            if (has_bindings && ImGui::BeginTable("ShortcutBindings", 3,
+                    ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit))
+            {
+                ImGui::TableSetupColumn("Action", ImGuiTableColumnFlags_WidthStretch);
+                ImGui::TableSetupColumn("Primary", ImGuiTableColumnFlags_WidthFixed, key_column_width);
+                ImGui::TableSetupColumn("Alternate", ImGuiTableColumnFlags_WidthFixed, key_column_width);
+                ImGui::TableHeadersRow();
+
+                for (std::size_t index = 0; index < action_index(arknights::shortcut_action::count); ++index)
+                {
+                    if (!visible[index])
+                        continue;
+                    ImGui::PushID(static_cast<int>(index));
+                    ImGui::TableNextRow();
+                    ImGui::TableSetColumnIndex(0);
+                    ImGui::AlignTextToFramePadding();
+                    ImGui::TextUnformatted(g_bindings[index].label);
+                    ImGui::TableSetColumnIndex(1);
+                    draw_key_field(runtime, index, 0);
+                    ImGui::TableSetColumnIndex(2);
+                    draw_key_field(runtime, index, 1);
+                    ImGui::PopID();
+                }
+
+                ImGui::EndTable();
+            }
+            if (show_resize)
+                ImGui::TextWrapped("%s", k_resize_help);
+            if (show_audio)
+                ImGui::TextWrapped("%s", k_audio_help);
+            ImGui::PopStyleColor(5);
+            ImGui::PopID();
+        }
+        return found;
     }
 }
 
@@ -329,76 +413,10 @@ namespace arknights
             found = draw_system_page(runtime, whole_page ? std::string_view{} : query);
         }
 
-        const float key_column_width =
-            ImGui::CalcTextSize("Press a key...").x + 2 * style.FramePadding.x;
-        bool showed_binding_hint = false;
-        for (page_id group : {deployment, story_and_recruitment, window_controls})
+        if (page == hotkeys || searching)
         {
-            if (!searching && group != page)
-                continue;
-            const auto &category = k_pages[group];
-            const bool whole_group = !searching || menu_matches(category.label, query);
-            bool visible[action_index(shortcut_action::count)] = {};
-            bool has_bindings = false;
-            for (std::size_t index = 0; index < action_index(shortcut_action::count); ++index)
-            {
-                if (binding_page(index) != group)
-                    continue;
-                const auto &value = g_bindings[index];
-                visible[index] = whole_group || menu_matches(value.label, query) ||
-                    menu_matches(key_name(value.primary.load(std::memory_order_relaxed)), query) ||
-                    menu_matches(key_name(value.alternate.load(std::memory_order_relaxed)), query);
-                has_bindings |= visible[index];
-            }
-            const bool show_resize = group == window_controls && (whole_group || menu_matches(k_resize_help, query));
-            const bool show_audio = group == window_controls && (whole_group || menu_matches(k_audio_help, query));
-            if (!has_bindings && !show_resize && !show_audio)
-                continue;
-
-            found = true;
-            ImGui::PushID(group);
-            for (const auto color : {ImGuiCol_Button, ImGuiCol_ButtonHovered, ImGuiCol_ButtonActive, ImGuiCol_TableHeaderBg})
-                ImGui::PushStyleColor(color, rats::ui::TintColor(color, category.tint));
-            ImGui::PushStyleColor(ImGuiCol_Separator, IM_COL32(
-                (category.tint >> 16) & 255, (category.tint >> 8) & 255, category.tint & 255, 170));
-            ImGui::SeparatorText(searching ? category.label : (has_bindings ? "Key bindings" : "Window controls"));
-            if (has_bindings && !showed_binding_hint)
-            {
-                ImGui::TextWrapped("Left-click a field to bind a key. Right-click it to unbind.");
-                showed_binding_hint = true;
-            }
-            if (has_bindings && ImGui::BeginTable("ShortcutBindings", 3,
-                    ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit))
-            {
-                ImGui::TableSetupColumn("Action", ImGuiTableColumnFlags_WidthStretch);
-                ImGui::TableSetupColumn("Primary", ImGuiTableColumnFlags_WidthFixed, key_column_width);
-                ImGui::TableSetupColumn("Alternate", ImGuiTableColumnFlags_WidthFixed, key_column_width);
-                ImGui::TableHeadersRow();
-
-                for (std::size_t index = 0; index < action_index(shortcut_action::count); ++index)
-                {
-                    if (!visible[index])
-                        continue;
-                    ImGui::PushID(static_cast<int>(index));
-                    ImGui::TableNextRow();
-                    ImGui::TableSetColumnIndex(0);
-                    ImGui::AlignTextToFramePadding();
-                    ImGui::TextUnformatted(g_bindings[index].label);
-                    ImGui::TableSetColumnIndex(1);
-                    draw_key_field(runtime, index, 0);
-                    ImGui::TableSetColumnIndex(2);
-                    draw_key_field(runtime, index, 1);
-                    ImGui::PopID();
-                }
-
-                ImGui::EndTable();
-            }
-            if (show_resize)
-                ImGui::TextWrapped("%s", k_resize_help);
-            if (show_audio)
-                ImGui::TextWrapped("%s", k_audio_help);
-            ImGui::PopStyleColor(5);
-            ImGui::PopID();
+            const bool whole_page = menu_matches(k_pages[hotkeys].label, query);
+            found |= draw_hotkeys(runtime, whole_page ? std::string_view{} : query);
         }
         if (!found)
             ImGui::TextUnformatted("No matching settings.");
