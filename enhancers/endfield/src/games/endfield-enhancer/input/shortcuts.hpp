@@ -3,7 +3,7 @@
 #include <unordered_map>
 #include <vector>
 
-#include "../../../utils/settings.hpp"
+#include <renodx/src/utils/settings.hpp>
 #include "../ui/localization/localization.hpp"
 
 namespace endfield::shortcuts {
