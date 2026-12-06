@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../../../utils/command_action.hpp"
+#include <renodx/src/utils/command_action.hpp>
 
 namespace endfield::shader_dependencies {
 

@@ -7,7 +7,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
-#include "../../../../utils/command_action.hpp"
+#include <renodx/src/utils/command_action.hpp>
 #include "../../compatibility/compatibility.hpp"
 #include "../shader_dependencies.hpp"
 #include "./ssr_resolve_spirv.hpp"

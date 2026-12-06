@@ -8,7 +8,7 @@
 #include <mutex>
 #include <optional>
 #include <tuple>
-#include "../../../utils/icons.hpp"
+#include <renodx/src/utils/icons.hpp>
 #include "./tracker_progress.hpp"
 #include "./tracker_performance.hpp"
 #include "./tracker_preferences.hpp"

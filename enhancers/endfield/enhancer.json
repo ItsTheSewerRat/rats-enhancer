@@ -5,6 +5,8 @@
   "dependencies": [
     "reshade/deps/imgui",
     "minhook",
+    "renodx/external/reshade",
+    "renodx/external/frozen",
     "gtl",
     "reshade/deps/glad",
     "streamline"

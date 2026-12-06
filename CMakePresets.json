@@ -19,7 +19,8 @@
         "CMAKE_C_COMPILER": "clang-cl",
         "CMAKE_CXX_COMPILER": "clang-cl",
         "CMAKE_CONFIGURATION_TYPES": "Debug;Release",
-        "BUILD_TESTING": "OFF"
+        "BUILD_TESTING": "OFF",
+        "RATS_GAME": "all"
       }
     }
   ],

@@ -4,7 +4,7 @@
 #include <cctype>
 #include <string>
 
-#include "../../../utils/settings.hpp"
+#include <renodx/src/utils/settings.hpp>
 #include <rats/overlay.hpp>
 #include <rats/addon.hpp>
 #include "localization/localization.hpp"

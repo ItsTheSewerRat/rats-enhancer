@@ -3,7 +3,7 @@
 #include "localization/localization.hpp"
 
 #include <algorithm>
-#include "../../../utils/settings.hpp"
+#include <renodx/src/utils/settings.hpp>
 
 namespace endfield::ui_auto_hide {
 // Each UI element owns its settings and storage section. The native renderer
