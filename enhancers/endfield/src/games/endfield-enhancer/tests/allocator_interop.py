@@ -5,7 +5,7 @@ import subprocess
 
 parser = argparse.ArgumentParser()
 parser.add_argument('renderer_header', type=Path)
-parser.add_argument('--consumer', type=Path, default=Path(__file__).resolve().parents[3] / 'utils/platform.hpp')
+parser.add_argument('--consumer', type=Path, default=Path(__file__).resolve().parents[6] / 'external/renodx/src/utils/platform.hpp')
 parser.add_argument('--expect-mismatch', action='store_true')
 args = parser.parse_args()
 out = Path('build/endfield-enhancer-tests/allocator-' + ('baseline' if args.expect_mismatch else 'current')).resolve()
