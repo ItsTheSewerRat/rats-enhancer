@@ -5,7 +5,17 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 if (!$BuildDirectory) { $BuildDirectory = "$root/build" }
 
-foreach ($manifest in Get-ChildItem "$root/enhancers/*/enhancer.json") {
+$manifests = @(Get-ChildItem "$root/enhancers/*/enhancer.json")
+$cache = Join-Path $BuildDirectory 'CMakeCache.txt'
+if (Test-Path -LiteralPath $cache) {
+    $selection = Select-String -LiteralPath $cache -Pattern '^RATS_GAME:STRING=(.+)$'
+    if ($selection -and $selection.Matches[0].Groups[1].Value -ne 'all') {
+        $gameName = $selection.Matches[0].Groups[1].Value
+        $manifests = @($manifests | Where-Object { $_.Directory.Name -ceq $gameName })
+        if (!$manifests) { throw "Unknown configured enhancer '$gameName'." }
+    }
+}
+foreach ($manifest in $manifests) {
     $game = $manifest.Directory.Name
     $info = Get-Content $manifest -Raw | ConvertFrom-Json
     $name = "$game-enhancer.addon64"

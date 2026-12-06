@@ -18,20 +18,12 @@ Push-Location $root
 try {
     $preset = "clang-x64-" + $Configuration.ToLowerInvariant()
     $testing = if ($Test) { 'ON' } else { 'OFF' }
-    cmake --preset clang-x64 "-DBUILD_TESTING=$testing"
+    cmake --preset clang-x64 "-DRATS_GAME=$Game" "-DBUILD_TESTING=$testing"
     if ($LASTEXITCODE) { throw 'CMake configuration failed.' }
-    $targets = @()
-    if ($Game -ne 'all') {
-        if (!(Test-Path "enhancers/$Game/enhancer.json")) { throw "Unknown game '$Game'." }
-        $targets = @('--target', $Game)
-    }
-    # The test executables are built by the default target.
-    if ($Test) { $targets = @() }
-    cmake --build --preset $preset @targets
+    cmake --build --preset $preset
     if ($LASTEXITCODE) { throw 'Build failed.' }
     if ($Test) {
-        $filter = if ($Game -ne 'all') { @('-R', "^$Game-") } else { @() }
-        ctest --test-dir build -C $Configuration --output-on-failure @filter
+        ctest --test-dir build -C $Configuration --output-on-failure
         if ($LASTEXITCODE) { throw 'Tests failed.' }
     }
 } finally { Pop-Location }

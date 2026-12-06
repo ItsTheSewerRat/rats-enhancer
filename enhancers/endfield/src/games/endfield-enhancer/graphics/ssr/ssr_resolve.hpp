@@ -10,7 +10,7 @@
 #include "./ssr_resolve_spirv.hpp"
 #include "./ssr_resolve_dx11.hpp"
 
-#include "../../../../utils/command_action.hpp"
+#include <renodx/src/utils/command_action.hpp>
 #include "../../compatibility/compatibility.hpp"
 
 namespace endfield::ssr_resolve {

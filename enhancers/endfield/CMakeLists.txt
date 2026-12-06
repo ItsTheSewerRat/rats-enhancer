@@ -32,6 +32,8 @@ target_compile_features(endfield PRIVATE cxx_std_20)
 target_compile_definitions(endfield PRIVATE NOMINMAX WIN32=1 ENDFIELD_SHADER_UTILS_V2=1)
 target_compile_options(endfield PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/bigobj> $<$<COMPILE_LANGUAGE:CXX>:/EHsc>)
 target_include_directories(endfield PRIVATE "${endfield_generated}" "${RATS_RESHADE_DIR}"
+  "${RATS_ROOT}/external"
+  "${RATS_ROOT}/external/renodx/external/frozen/include"
   "${RATS_GTL_DIR}/include"
 )
 target_link_libraries(endfield PRIVATE rats_minhook user32 shell32 advapi32 crypt32)
