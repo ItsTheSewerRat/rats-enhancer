@@ -135,37 +135,49 @@ namespace
         }
     }
 
-    struct link { const char *label; const char *url; unsigned tint; };
-    constexpr link k_links[] = {
+    struct link
+    {
+        const char *label;
+        const char *url;
+        unsigned tint;
+        const char *help = nullptr;
+    };
+    constexpr link k_community_links[] = {
+        { "Discord", "https://discord.com/invite/renodx", 0x5865F2, "Report issues on Discord." },
         { "GitHub", "https://github.com/ItsTheSewerRat/rats-enhancer", 0x2B3137 },
-        { "Report an issue", "https://github.com/ItsTheSewerRat/rats-enhancer/issues", 0x4EA8DE },
-        { "Discord", "https://discord.com/invite/renodx", 0x5865F2 },
-        { "Ko-fi", "https://ko-fi.com/itsarat", 0xFF5A16 },
+        { "More Mods", "https://github.com/clshortfuse/renodx/wiki/Mods", 0x2B3137 },
+    };
+    constexpr link k_support_links[] = {
+        { "Ko-fi Rat", "https://ko-fi.com/itsarat", 0xFF5A16 },
+        { "Ko-fi ShortFuse", "https://ko-fi.com/shortfuse", 0xFF5A16 },
     };
 
-    void draw_links()
+    template<std::size_t N>
+    void draw_link_row(const link (&row)[N])
     {
         const float spacing = ImGui::GetStyle().ItemSpacing.x;
-        const float available = ImGui::GetContentRegionAvail().x;
-        const float min_width = ImGui::CalcTextSize("Report an issue").x + 2 * ImGui::GetStyle().FramePadding.x;
-        const int columns = std::clamp(static_cast<int>((available + spacing) / (min_width + spacing)), 1, 4);
-        const float width = std::max(1.f, (available - (columns - 1) * spacing) / columns);
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 5.f);
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.f);
-        for (int i = 0; i < static_cast<int>(std::size(k_links)); ++i)
+        const float available = std::max(1.f, ImGui::GetContentRegionAvail().x);
+        const float width = (available - spacing * (N - 1)) / N;
+        const float text_width = width - 2 * ImGui::GetStyle().FramePadding.x;
+        const bool fits = std::all_of(std::begin(row), std::end(row), [text_width](const link &item) {
+            return ImGui::CalcTextSize(item.label).x <= text_width;
+        });
+        for (std::size_t i = 0; i < N; ++i)
         {
-            if (i % columns)
+            if (i && fits)
                 ImGui::SameLine();
-            const auto &item = k_links[i];
+            const auto &item = row[i];
             ImGui::PushStyleColor(ImGuiCol_Border, rats::ui::TintColor(ImGuiCol_SliderGrab, item.tint));
             for (const auto color : {ImGuiCol_Button, ImGuiCol_ButtonHovered, ImGuiCol_ButtonActive})
                 ImGui::PushStyleColor(color, rats::ui::TintColor(color, item.tint));
-            if (ImGui::Button(item.label, ImVec2(width, ImGui::GetFrameHeight() + 12.f)))
+            if (ImGui::Button(item.label, ImVec2(fits ? width : available, ImGui::GetFrameHeight() + 12.f)))
                 ShellExecuteA(nullptr, "open", item.url, nullptr, nullptr, SW_SHOWNORMAL);
-            ImGui::SetItemTooltip("%s", item.url);
+            if (item.help)
+                ImGui::SetItemTooltip("%s\n%s", item.help, item.url);
+            else
+                ImGui::SetItemTooltip("%s", item.url);
             ImGui::PopStyleColor(4);
         }
-        ImGui::PopStyleVar(2);
     }
 }
 
@@ -190,10 +202,13 @@ namespace arknights
         const bool about = menu_matches("About Credits & thanks ItsTheSewerRat ACK72 THRM-EX WASD deployment positioning", query) ||
             menu_matches(rats::addon::description, query);
         const bool risk = menu_matches("About Account risk disclaimer", query) || menu_matches(k_risk, query);
+        const auto matches_link = [query](const link &item) {
+            return menu_matches(item.label, query) || menu_matches(item.url, query) ||
+                (item.help && menu_matches(item.help, query));
+        };
         const bool links = menu_matches("Links Community Support", query) ||
-            std::any_of(std::begin(k_links), std::end(k_links), [query](const link &item) {
-                return menu_matches(item.label, query) || menu_matches(item.url, query);
-            });
+            std::any_of(std::begin(k_community_links), std::end(k_community_links), matches_link) ||
+            std::any_of(std::begin(k_support_links), std::end(k_support_links), matches_link);
         const auto padding = ImGui::GetStyle().SeparatorTextPadding;
         const float spare_width = ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize("Runtime Information").x;
         ImGui::PushStyleVar(ImGuiStyleVar_SeparatorTextPadding, ImVec2(std::clamp(spare_width * .5f, 0.f, padding.x), padding.y));
@@ -245,7 +260,11 @@ namespace arknights
         if (links)
         {
             ImGui::SeparatorText("Links");
-            draw_links();
+            ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 5.f);
+            ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.f);
+            draw_link_row(k_community_links);
+            draw_link_row(k_support_links);
+            ImGui::PopStyleVar(2);
         }
         ImGui::PopStyleVar();
         return runtime_info || components || about || risk || links;
