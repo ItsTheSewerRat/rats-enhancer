@@ -1,12 +1,11 @@
 #include "shortcut_settings.hpp"
+#include "system_page.hpp"
 
 #include <imgui.h>
 #include <reshade.hpp>
 #include <rats/overlay.hpp>
 
-#include <algorithm>
 #include <atomic>
-#include <cctype>
 #include <cstddef>
 #include <string>
 #include <string_view>
@@ -69,9 +68,9 @@ namespace
 
     constexpr rats::ui::Page k_pages[] = {
         { "System & About", 0xA6B1C2 },
-        { "Deployment", 0xFFDEBF00 },
-        { "Story & Recruitment", 0xFF74BBFF },
-        { "Window Controls", 0xFFE0A587 },
+        { "Deployment", 0x77B99A },
+        { "Story & Recruitment", 0xAE91D5 },
+        { "Window Controls", 0x4EA8DE },
     };
 
     constexpr char k_resize_help[] =
@@ -135,15 +134,6 @@ namespace
         }
 
         return "Key " + std::to_string(key);
-    }
-
-    [[nodiscard]] bool contains_ignore_case(std::string_view text, std::string_view query)
-    {
-        return query.empty() ||
-               std::search(text.begin(), text.end(), query.begin(), query.end(),
-                   [](unsigned char a, unsigned char b) {
-                       return std::tolower(a) == std::tolower(b);
-                   }) != text.end();
     }
 
     [[nodiscard]] page_id binding_page(std::size_t index) noexcept
@@ -332,91 +322,85 @@ namespace arknights
 
         const std::string_view query = search;
         const bool searching = !query.empty();
-        bool visible_bindings[action_index(shortcut_action::count)] = {};
-        bool has_bindings = false;
-        for (std::size_t index = 0; index < action_index(shortcut_action::count); ++index)
+        bool found = false;
+        if (page == system_and_about || searching)
         {
-            const binding &value = g_bindings[index];
-            const page_id group = binding_page(index);
-            visible_bindings[index] = searching
-                ? contains_ignore_case(value.label, query) ||
-                    contains_ignore_case(k_pages[group].label, query) ||
-                    contains_ignore_case(key_name(value.primary.load(std::memory_order_relaxed)), query) ||
-                    contains_ignore_case(key_name(value.alternate.load(std::memory_order_relaxed)), query)
-                : page == group;
-            has_bindings |= visible_bindings[index];
-        }
-
-        if (has_bindings)
-        {
-            ImGui::TextUnformatted(
-                "Left-click a field to bind a key. Right-click it to unbind.");
-            ImGui::Spacing();
+            const bool whole_page = menu_matches(k_pages[system_and_about].label, query);
+            found = draw_system_page(runtime, whole_page ? std::string_view{} : query);
         }
 
         const float key_column_width =
-            ImGui::CalcTextSize("Press a key...").x +
-            ImGui::GetStyle().FramePadding.x * 2.0f;
-        if (has_bindings && ImGui::BeginTable(
-                "ShortcutBindings",
-                3,
-                ImGuiTableFlags_BordersInnerV |
-                    ImGuiTableFlags_RowBg |
-                    ImGuiTableFlags_SizingFixedFit))
+            ImGui::CalcTextSize("Press a key...").x + 2 * style.FramePadding.x;
+        bool showed_binding_hint = false;
+        for (page_id group : {deployment, story_and_recruitment, window_controls})
         {
-            ImGui::TableSetupColumn(
-                "Action",
-                ImGuiTableColumnFlags_WidthStretch);
-            ImGui::TableSetupColumn(
-                "Primary",
-                ImGuiTableColumnFlags_WidthFixed,
-                key_column_width);
-            ImGui::TableSetupColumn(
-                "Alternate",
-                ImGuiTableColumnFlags_WidthFixed,
-                key_column_width);
-            ImGui::TableHeadersRow();
-
-            for (std::size_t index = 0;
-                 index < action_index(shortcut_action::count);
-                 ++index)
+            if (!searching && group != page)
+                continue;
+            const auto &category = k_pages[group];
+            const bool whole_group = !searching || menu_matches(category.label, query);
+            bool visible[action_index(shortcut_action::count)] = {};
+            bool has_bindings = false;
+            for (std::size_t index = 0; index < action_index(shortcut_action::count); ++index)
             {
-                if (!visible_bindings[index])
+                if (binding_page(index) != group)
                     continue;
-
-                ImGui::PushID(static_cast<int>(index));
-                ImGui::TableNextRow();
-                ImGui::TableSetColumnIndex(0);
-                ImGui::AlignTextToFramePadding();
-                ImGui::TextUnformatted(g_bindings[index].label);
-                ImGui::TableSetColumnIndex(1);
-                draw_key_field(runtime, index, 0);
-                ImGui::TableSetColumnIndex(2);
-                draw_key_field(runtime, index, 1);
-                ImGui::PopID();
+                const auto &value = g_bindings[index];
+                visible[index] = whole_group || menu_matches(value.label, query) ||
+                    menu_matches(key_name(value.primary.load(std::memory_order_relaxed)), query) ||
+                    menu_matches(key_name(value.alternate.load(std::memory_order_relaxed)), query);
+                has_bindings |= visible[index];
             }
+            const bool show_resize = group == window_controls && (whole_group || menu_matches(k_resize_help, query));
+            const bool show_audio = group == window_controls && (whole_group || menu_matches(k_audio_help, query));
+            if (!has_bindings && !show_resize && !show_audio)
+                continue;
 
-            ImGui::EndTable();
-        }
+            found = true;
+            ImGui::PushID(group);
+            for (const auto color : {ImGuiCol_Button, ImGuiCol_ButtonHovered, ImGuiCol_ButtonActive, ImGuiCol_TableHeaderBg})
+                ImGui::PushStyleColor(color, rats::ui::TintColor(color, category.tint));
+            ImGui::PushStyleColor(ImGuiCol_Separator, IM_COL32(
+                (category.tint >> 16) & 255, (category.tint >> 8) & 255, category.tint & 255, 170));
+            ImGui::SeparatorText(searching ? category.label : (has_bindings ? "Key bindings" : "Window controls"));
+            if (has_bindings && !showed_binding_hint)
+            {
+                ImGui::TextWrapped("Left-click a field to bind a key. Right-click it to unbind.");
+                showed_binding_hint = true;
+            }
+            if (has_bindings && ImGui::BeginTable("ShortcutBindings", 3,
+                    ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit))
+            {
+                ImGui::TableSetupColumn("Action", ImGuiTableColumnFlags_WidthStretch);
+                ImGui::TableSetupColumn("Primary", ImGuiTableColumnFlags_WidthFixed, key_column_width);
+                ImGui::TableSetupColumn("Alternate", ImGuiTableColumnFlags_WidthFixed, key_column_width);
+                ImGui::TableHeadersRow();
 
-        const bool show_window = searching
-            ? contains_ignore_case(k_pages[window_controls].label, query)
-            : page == window_controls;
-        const bool show_resize = show_window || (searching && contains_ignore_case(k_resize_help, query));
-        const bool show_audio = show_window || (searching && contains_ignore_case(k_audio_help, query));
-        const bool show_about = searching
-            ? contains_ignore_case(k_pages[system_and_about].label, query)
-            : page == system_and_about;
-        if (show_resize)
-            ImGui::TextWrapped("%s", k_resize_help);
-        if (show_audio)
-            ImGui::TextWrapped("%s", k_audio_help);
-        if (show_about)
-        {
-            rats::ui::About();
-            ImGui::TextUnformatted("Created by ItsTheSewerRat. WASD positioning is based on ACK72/THRM-EX.");
+                for (std::size_t index = 0; index < action_index(shortcut_action::count); ++index)
+                {
+                    if (!visible[index])
+                        continue;
+                    ImGui::PushID(static_cast<int>(index));
+                    ImGui::TableNextRow();
+                    ImGui::TableSetColumnIndex(0);
+                    ImGui::AlignTextToFramePadding();
+                    ImGui::TextUnformatted(g_bindings[index].label);
+                    ImGui::TableSetColumnIndex(1);
+                    draw_key_field(runtime, index, 0);
+                    ImGui::TableSetColumnIndex(2);
+                    draw_key_field(runtime, index, 1);
+                    ImGui::PopID();
+                }
+
+                ImGui::EndTable();
+            }
+            if (show_resize)
+                ImGui::TextWrapped("%s", k_resize_help);
+            if (show_audio)
+                ImGui::TextWrapped("%s", k_audio_help);
+            ImGui::PopStyleColor(5);
+            ImGui::PopID();
         }
-        if (!has_bindings && !show_resize && !show_audio && !show_about)
+        if (!found)
             ImGui::TextUnformatted("No matching settings.");
     }
 }
