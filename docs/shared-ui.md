@@ -19,6 +19,8 @@ void DrawOverlay(reshade::api::effect_runtime* runtime) {
 }
 ```
 
+`0x4EA8DE` sets the Controls tab's accent to a blue hue. Choose a color in `0xRRGGBB` format for each tab. The active theme supplies the saturation and brightness.
+
 ## Extend System & About
 
 Use `SystemExtensions` to add runtime rows, components, credits, translations, search keywords or a section below the runtime tables. Use `rats::ui::CopyableRow(label, value)` for the shared wrapping, alternating row colors and click-to-copy behavior.
