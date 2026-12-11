@@ -1,13 +1,15 @@
 {
   "name": "Silver Palace Enhancer",
   "version": "0.1.0",
-  "description": "ReShade runtime and display information for Silver Palace.",
+  "description": "Live graphics CVar controls and runtime information for Silver Palace.",
   "dependencies": [
-    "reshade/deps/imgui"
+    "reshade/deps/imgui",
+    "minhook"
   ],
   "notices": [
     "external/reshade/LICENSE.md",
     "external/reshade/deps/imgui/LICENSE.txt",
+    "external/minhook/LICENSE.txt",
     "enhancers/silverpalace/README.md"
   ]
 }

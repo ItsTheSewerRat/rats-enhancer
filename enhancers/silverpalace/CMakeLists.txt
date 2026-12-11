@@ -1,3 +1,12 @@
 rats_add_enhancer(silverpalace addon.cpp)
+target_link_libraries(silverpalace PRIVATE rats_minhook bcrypt)
+target_compile_features(silverpalace PRIVATE cxx_std_20)
 target_compile_definitions(silverpalace PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE ImTextureID=ImU64)
 target_compile_options(silverpalace PRIVATE /W4 /WX /utf-8)
+
+if(BUILD_TESTING)
+  add_executable(silverpalace-cvar-test tests/ownership_test.cpp)
+  target_compile_features(silverpalace-cvar-test PRIVATE cxx_std_20)
+  target_compile_options(silverpalace-cvar-test PRIVATE /UNDEBUG /W4 /WX)
+  add_test(NAME silverpalace-cvar-ownership COMMAND silverpalace-cvar-test)
+endif()
