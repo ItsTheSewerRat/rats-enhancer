@@ -1,6 +1,6 @@
 # Shared UI
 
-The shared overlay provides the title and version, tab styling, cross-page search and System & About. Register `rats::ui::BaseOverlay` to use it as-is. See [Silver Palace](../enhancers/silverpalace/) for a minimal example.
+The shared overlay provides the title and version, tab styling, cross-page search and System & About. Register `rats::ui::BaseOverlay` to use it as-is.
 
 ## Add a page
 
