@@ -3,6 +3,7 @@
 #include <imgui.h>
 #include <reshade.hpp>
 #include <rats/overlay.hpp>
+#include <rats/system_page.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -404,17 +405,17 @@ namespace arknights
             : page == window_controls;
         const bool show_resize = show_window || (searching && contains_ignore_case(k_resize_help, query));
         const bool show_audio = show_window || (searching && contains_ignore_case(k_audio_help, query));
-        const bool show_about = searching
-            ? contains_ignore_case(k_pages[system_and_about].label, query)
-            : page == system_and_about;
         if (show_resize)
             ImGui::TextWrapped("%s", k_resize_help);
         if (show_audio)
             ImGui::TextWrapped("%s", k_audio_help);
-        if (show_about)
+        bool show_about = false;
+        if (page == system_and_about || searching)
         {
-            rats::ui::About();
-            ImGui::TextUnformatted("Created by ItsTheSewerRat. WASD positioning is based on ACK72/THRM-EX.");
+            rats::ui::SystemExtensions extra;
+            extra.credit_rows = [] { rats::ui::CopyableRow("ACK72/THRM-EX", "WASD positioning"); };
+            extra.credit_search = "ACK72 THRM-EX WASD positioning";
+            show_about = rats::ui::SystemPage(runtime, search, extra);
         }
         if (!has_bindings && !show_resize && !show_audio && !show_about)
             ImGui::TextUnformatted("No matching settings.");

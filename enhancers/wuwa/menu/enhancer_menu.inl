@@ -87,133 +87,11 @@ void SaveFpsControl(size_t index) {
   reshade::set_config_value(nullptr,kConfigSection,(std::string(kFpsLimitKeys[index])+".Enabled").c_str(),wuwa::fps::enabled[index].load());
   reshade::set_config_value(nullptr,kConfigSection,(std::string(kFpsLimitKeys[index])+".Hotkey").c_str(),fps_hotkeys[index]);
 }
-inline std::string FormatDriverVersion(uint32_t vendor, uint64_t windows_version, uint32_t nvidia_version = 0) {
-  const char* name = vendor == 0x10de ? "NVIDIA " : vendor == 0x1002 ? "AMD " : vendor == 0x8086 ? "Intel " : "";
-  char text[96];
-  if (vendor == 0x10de) {
-    if (!nvidia_version && windows_version)
-      nvidia_version = ((windows_version >> 16) & 0xffff) % 10 * 10000 + (windows_version & 0xffff);
-    if (nvidia_version) {
-      std::snprintf(text, sizeof(text), "%s%u.%02u", name, nvidia_version / 100, nvidia_version % 100);
-      return text;
-    }
-  }
-  if (!windows_version) return std::string(name) + "Unavailable";
-  std::snprintf(text, sizeof(text), "%s%u.%u.%u.%u", name,
-                unsigned((windows_version >> 48) & 0xffff), unsigned((windows_version >> 32) & 0xffff),
-                unsigned((windows_version >> 16) & 0xffff), unsigned(windows_version & 0xffff));
-  return text;
-}
-inline std::string DriverVersion(reshade::api::device* device) {
-  if (device == nullptr) return "Unavailable";
-  uint32_t vendor = 0, reported = 0;
-  device->get_property(reshade::api::device_properties::vendor_id, &vendor);
-  if (vendor == 0x10de && device->get_property(reshade::api::device_properties::driver_version, &reported) && reported)
-    return FormatDriverVersion(vendor, 0, reported);
-
-  static const HMODULE dxgi = LoadLibraryExW(L"dxgi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-  if (dxgi != nullptr) {
-    const auto create_factory = reinterpret_cast<HRESULT(WINAPI*)(REFIID, void**)>(GetProcAddress(dxgi, "CreateDXGIFactory1"));
-    LUID luid = {};
-    Microsoft::WRL::ComPtr<IDXGIFactory4> factory;
-    Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
-    LARGE_INTEGER version = {};
-    if (create_factory != nullptr
-        && device->get_property(reshade::api::device_properties::adapter_luid, &luid)
-        && SUCCEEDED(create_factory(IID_PPV_ARGS(&factory)))
-        && SUCCEEDED(factory->EnumAdapterByLuid(luid, IID_PPV_ARGS(&adapter)))
-        && SUCCEEDED(adapter->CheckInterfaceSupport(__uuidof(IDXGIDevice), &version))
-        && version.QuadPart != 0) {
-      return FormatDriverVersion(vendor, static_cast<uint64_t>(version.QuadPart));
-    }
-  }
-  return FormatDriverVersion(vendor, 0);
-}
-
-
-inline std::string LoadedVersion(HMODULE module) {
-  if (module == nullptr) return "Not loaded";
-  const HRSRC resource = FindResourceW(module, MAKEINTRESOURCEW(VS_VERSION_INFO), MAKEINTRESOURCEW(16));
-  if (resource == nullptr) return "Loaded (version unavailable)";
-  const DWORD size = SizeofResource(module, resource);
-  const auto* bytes = static_cast<const unsigned char*>(LockResource(LoadResource(module, resource)));
-  constexpr wchar_t key[] = L"VS_VERSION_INFO";
-  constexpr size_t value_offset = (6 + sizeof(key) + 3) & ~size_t(3);
-  if (bytes == nullptr || size < value_offset + sizeof(VS_FIXEDFILEINFO)) return "Loaded (version unavailable)";
-  std::array<WORD, 3> header;
-  std::memcpy(header.data(), bytes, sizeof(header));
-  if (header[0] > size || header[0] < value_offset + sizeof(VS_FIXEDFILEINFO)
-      || header[1] < sizeof(VS_FIXEDFILEINFO) || header[2] != 0
-      || std::memcmp(bytes + 6, key, sizeof(key)) != 0) return "Loaded (version unavailable)";
-  VS_FIXEDFILEINFO version;
-  std::memcpy(&version, bytes + value_offset, sizeof(version));
-  if (version.dwSignature != VS_FFI_SIGNATURE) return "Loaded (version unavailable)";
-  return std::to_string(HIWORD(version.dwFileVersionMS)) + "."
-         + std::to_string(LOWORD(version.dwFileVersionMS)) + "."
-         + std::to_string(HIWORD(version.dwFileVersionLS)) + "."
-         + std::to_string(LOWORD(version.dwFileVersionLS));
-}
-
 using rats::ui::TintColor;
-
-bool DrawLink(const char* label, const char* base, const char* path, uint32_t color, int remaining) {
-  ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 5.f);
-  ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.f);
-  ImGui::PushStyleColor(ImGuiCol_Border, TintColor(ImGuiCol_SliderGrab, color));
-  ImGui::PushStyleColor(ImGuiCol_Button, TintColor(ImGuiCol_Button, color));
-  ImGui::PushStyleColor(ImGuiCol_ButtonHovered, TintColor(ImGuiCol_ButtonHovered, color));
-  ImGui::PushStyleColor(ImGuiCol_ButtonActive, TintColor(ImGuiCol_ButtonActive, color));
-  const float width = std::max(1.f, (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x * (remaining - 1)) / remaining);
-  if (ImGui::Button(i18n::Label(label), ImVec2(width, ImGui::GetFrameHeight() + 12.f))) {
-    const std::string url=std::string(base)+path;
-    ShellExecuteA(nullptr,"open",url.c_str(),nullptr,nullptr,SW_SHOWNORMAL);
-  }
-  ImGui::PopStyleColor(4);
-  ImGui::PopStyleVar(2);
-  return false;
-}
-
-void DrawRuntimeInfoRow(const char* label,const char* value,const char* help=nullptr) {
-  static ImGuiID copied_row=0;
-  static double copied_until=0;
-  const char* displayed_value=i18n::Tr(value);
-  ImGui::TableNextRow();
-  for(const char* text:{i18n::Tr(label),displayed_value}){
-    ImGui::TableNextColumn();
-    ImGui::TextWrapped("%s",text);
-    if(!ImGui::IsItemHovered())continue;
-    ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-    const auto row=ImGui::GetID(label);
-    if(ImGui::IsItemClicked(ImGuiMouseButton_Left)){
-      ImGui::SetClipboardText(displayed_value);
-      copied_row=row;
-      copied_until=ImGui::GetTime()+1.5;
-    }
-    const char* hint=i18n::Tr(copied_row==row && ImGui::GetTime()<copied_until?"Copied":"Click to copy");
-    if(help)ImGui::SetTooltip("%s\n\n%s",i18n::Tr(help),hint);
-    else ImGui::SetTooltip("%s",hint);
-  }
-}
-
-void DrawRuntime(reshade::api::effect_runtime* runtime) {
-  if(ImGui::BeginTable("runtime",2,ImGuiTableFlags_SizingStretchProp|ImGuiTableFlags_NoSavedSettings)) {
-    ImGui::TableSetupColumn(i18n::Label("Property"),ImGuiTableColumnFlags_WidthStretch,.55f);
-    ImGui::TableSetupColumn(i18n::Label("Value"),ImGuiTableColumnFlags_WidthStretch,.45f);
-    auto* device=runtime?runtime->get_device():nullptr;
-    static std::array<char,256> gpu{};
-    static reshade::api::device* driver_device=nullptr;
-    static std::string driver="Unavailable";
-    if(driver_device!=device){
-      driver_device=device;driver=DriverVersion(device);gpu.fill(0);
-      if(device)device->get_property(reshade::api::device_properties::description,gpu.data());
-      gpu.back()=0;
-    }
-    DrawRuntimeInfoRow("GPU",gpu[0]?gpu.data():"Unavailable");
-    DrawRuntimeInfoRow("GPU Driver",driver.c_str());
-    DrawRuntimeInfoRow("Graphics API",!device?"Unavailable":device->get_api()==reshade::api::device_api::d3d12?"DX12":device->get_api()==reshade::api::device_api::d3d11?"DX11":device->get_api()==reshade::api::device_api::vulkan?"Vulkan":"Other");
-    uint32_t width=0,height=0;
-    if(runtime)runtime->get_screenshot_width_and_height(&width,&height);
-    DrawRuntimeInfoRow("Resolution",(std::to_string(width)+" x "+std::to_string(height)).c_str());
+void DrawGameRuntime(reshade::api::effect_runtime*) {
+    const auto DrawRuntimeInfoRow = [](const char* label, const char* value, const char* help = nullptr) {
+        rats::ui::CopyableRow(i18n::Tr(label), i18n::Tr(value), help ? i18n::Tr(help) : nullptr);
+    };
     DrawRuntimeInfoRow("Frame generation shutdown fix",shutdown_compat::runtime_status.load(std::memory_order_relaxed));
     DrawRuntimeInfoRow("LGUI HDR compositing",wuwa::hdr::status.load(std::memory_order_relaxed));
     DrawRuntimeInfoRow("HDR precompilation",wuwa::pipeline_cache::status.load(std::memory_order_relaxed),
@@ -221,34 +99,17 @@ void DrawRuntime(reshade::api::effect_runtime* runtime) {
     if(wuwa::pipeline_cache::added.load(std::memory_order_relaxed) || wuwa::pipeline_cache::rejected.load(std::memory_order_relaxed))
       DrawRuntimeInfoRow("HDR pipelines submitted",(std::to_string(wuwa::pipeline_cache::added.load(std::memory_order_relaxed))+" ("+std::to_string(wuwa::pipeline_cache::shader_count.load(std::memory_order_relaxed))+" shader variants, "+std::to_string(wuwa::pipeline_cache::rejected.load(std::memory_order_relaxed))+" rejected)").c_str());
     DrawRuntimeInfoRow("UI visibility hooks",ui_hook_status.load(std::memory_order_relaxed));
-    ImGui::EndTable();
-  }
-  if(ImGui::BeginTable("modules",2,ImGuiTableFlags_RowBg|ImGuiTableFlags_SizingStretchProp|ImGuiTableFlags_NoSavedSettings)) {
-    ImGui::TableSetupColumn(i18n::Label("Component"),ImGuiTableColumnFlags_WidthStretch,.55f);
-    ImGui::TableSetupColumn(i18n::Label("Version"),ImGuiTableColumnFlags_WidthStretch,.45f);
-    ImGui::TableHeadersRow();
-    static std::array<HMODULE,3> modules{};
-    static std::array<std::string,3> versions{};
-    static uint64_t refreshed=0;
-    const auto now=GetTickCount64();
-    if(!refreshed || now-refreshed>=1000) {
-      size_t index=0;
-      for(const auto& component:std::array<std::pair<const char*,HMODULE>,3>{{
-        {"WuWa Enhancer",reshade::internal::get_current_module_handle()},
-        {"ReShade",reshade::internal::get_reshade_module_handle()},
-          {"RenoDX Wuthering Waves",GetModuleHandleW(L"renodx-wutheringwaves.addon64")}}}) {
-        if(!refreshed || modules[index]!=component.second) {
-          modules[index]=component.second;
-          versions[index]=index==0?std::string(rats::addon::version):LoadedVersion(component.second);
-        }
-        ++index;
-      }
-      refreshed=now;
-    }
-    constexpr const char* labels[]={"WuWa Enhancer","ReShade","RenoDX Wuthering Waves"};
-    for(size_t index=0;index<versions.size();++index)DrawRuntimeInfoRow(labels[index],versions[index].c_str());
-    ImGui::EndTable();
-  }
+}
+
+void DrawGameComponents() {
+    const auto version = rats::ui::LoadedVersion(GetModuleHandleW(L"renodx-wutheringwaves.addon64"));
+    rats::ui::CopyableRow("RenoDX Wuthering Waves", version.c_str());
+}
+
+void DrawGameCredits() {
+    for (const char* name : {"spiwar", "wuwano"})
+        rats::ui::CopyableRow(name, i18n::Tr("RenoDX WuWa addon"));
+    rats::ui::CopyableRow("Alfred (pennyone4444)", i18n::Tr("Chinese translation"));
 }
 #include "hud_editor.inl"
 
@@ -488,9 +349,25 @@ void Draw(reshade::api::effect_runtime* runtime) {
     LoadEnhancerProfile(selected_profile);
     reshade::set_config_value(nullptr,kPresetLibrarySection,"Enhancer.Preset",selected_profile);
   }
-  if(!enhancer_profile){
-    rats::ui::About(i18n::Tr("Account risk"),i18n::Tr(rats::ui::risk_text));
-    ImGui::PopFont();return;
+  rats::ui::SystemExtensions extra;
+  extra.translate = i18n::Tr;
+  extra.matches = i18n::Matches;
+  extra.runtime_rows = DrawGameRuntime;
+  extra.component_rows = DrawGameComponents;
+  extra.credit_rows = DrawGameCredits;
+  extra.runtime_search = "Frame generation shutdown fix LGUI HDR compositing precompilation UI visibility hooks RenoDX Wuthering Waves";
+  extra.credit_search = "spiwar wuwano Alfred pennyone4444 Chinese translation";
+  extra.after_runtime_search = "Performance CPU timings measure capture";
+  extra.after_runtime = [] { ImGui::SeparatorText(i18n::Tr("Performance")); DrawCpuTimings(); };
+  if (!enhancer_profile) {
+    int system_page = 0;
+    const rats::ui::Page tabs[] = {{i18n::Label("System & About"), 0xA6B1C2}};
+    rats::ui::Navigation(system_page, search, tabs, i18n::Tr("Search this page..."), i18n::Label("Clear search"));
+    extra.after_runtime = nullptr;
+    if (!rats::ui::SystemPage(runtime, search, extra))
+      ImGui::TextDisabled("%s", i18n::Tr("No matching information"));
+    ImGui::PopFont();
+    return;
   }
   const rats::ui::Page pages[] = {
     {i18n::Label("System & About"),0xA6B1C2}, {i18n::Label("UI"),0x4EA8DE},
@@ -518,41 +395,8 @@ void Draw(reshade::api::effect_runtime* runtime) {
     ImGui::SetItemTooltip("%s",i18n::Tr("Prevent WuWa from forcing the cursor into its window while the game is out of focus."));
     if(background_cursor_requested && !wuwa::background_cursor::enabled.load())ImGui::TextDisabled("%s",i18n::Tr("Unavailable for this session."));
   }
-  if(section("Runtime Information",0,matches("Runtime Information Graphics API Module GPU Driver resolution Frame generation shutdown fix"))) {
-    DrawRuntime(runtime);
-    ImGui::Spacing();
-  }
-  if(section("Performance",0,matches("Performance CPU timings measure capture"))) {
-    DrawCpuTimings();
-    ImGui::Spacing();
-  }
-  if(section("About",0,matches("About credits support version WuWa Enhancer Account risk"))) {
-    ImGui::TextWrapped("%s",i18n::Tr("WuWa Enhancer by ItsTheSewerRat"));
-    ImGui::SeparatorText(i18n::Tr("Credits & thanks"));
-    if(ImGui::BeginTable("credits",2,ImGuiTableFlags_SizingStretchProp|ImGuiTableFlags_RowBg|ImGuiTableFlags_NoSavedSettings)) {
-      ImGui::TableSetupColumn(i18n::Label("Contributor"),ImGuiTableColumnFlags_WidthStretch,.55f);
-      ImGui::TableSetupColumn(i18n::Label("Contribution"),ImGuiTableColumnFlags_WidthStretch,.45f);
-      ImGui::TableNextRow();ImGui::TableNextColumn();ImGui::TextUnformatted(i18n::Tr("ShortFuse"));
-      ImGui::TableNextColumn();ImGui::TextUnformatted(i18n::Tr("RenoDX"));
-      for(const char* name:{"spiwar","wuwano"}) {
-        ImGui::TableNextRow();ImGui::TableNextColumn();ImGui::TextUnformatted(i18n::Tr(name));
-        ImGui::TableNextColumn();ImGui::TextUnformatted(i18n::Tr("RenoDX WuWa addon"));
-      }
-      ImGui::TableNextRow();ImGui::TableNextColumn();ImGui::TextUnformatted("Alfred (pennyone4444)");
-      ImGui::TableNextColumn();ImGui::TextUnformatted(i18n::Tr("Chinese translation"));
-      ImGui::EndTable();
-    }
-    ImGui::Spacing();ImGui::Separator();
-    rats::ui::About(i18n::Tr("Account risk"),i18n::Tr(rats::ui::risk_text));
-    ImGui::Spacing();
-  }
-  if(section("Links",0,matches("Links Discord GitHub Mods Ko-fi Support"))) {
-    DrawLink("Discord","https://discord.com/invite/","renodx",0x5865F2,3);ImGui::SameLine();
-    DrawLink("GitHub","https://github.com/","ItsTheSewerRat/rats-enhancer",0x2B3137,2);ImGui::SameLine();
-    DrawLink("More Mods","https://github.com/","clshortfuse/renodx/wiki/Mods",0x2B3137,1);
-    DrawLink("Ko-fi Rat","https://ko-fi.com/","itsarat",0xFF5A16,2);ImGui::SameLine();
-    DrawLink("Ko-fi ShortFuse","https://ko-fi.com/","shortfuse",0xFF5A16,1);
-    ImGui::Spacing();
+  if (page == 0 || search[0]) {
+    found_section |= rats::ui::SystemPage(runtime, search, extra);
   }
   if(section("FPS",3,matches("FPS Unlock Limit Frame generation Background"))) {
     {

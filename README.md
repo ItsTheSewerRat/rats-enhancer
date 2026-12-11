@@ -44,6 +44,29 @@ To run the regression tests, configure with `-DBUILD_TESTING=ON`, build, then ru
 
 Each enhancer owns a `major.minor.patch` version in its `enhancer.json`. Its overlay, Windows file properties and release tag use that version. A push to `main` builds the collection and publishes a release only for games whose version increased. For example, `wuwa-v1.3.6` contains the WuWa addon and its notices. Rebuilding the same version leaves the published download intact.
 
+## Shared System & About page
+
+Register `rats::ui::BaseOverlay` for the standard overlay. The shared entry point registers the swapchain lifecycle callbacks. Silver Palace is the minimal example.
+
+To add tabs, keep a `rats::ui::PageMenu` in the game and pass an array of `GamePage` callbacks. The menu supplies System & About, navigation and cross-page search.
+
+```cpp
+#include <rats/page_menu.hpp>
+
+// DrawControls renders matching controls and returns whether it displayed any.
+void DrawOverlay(reshade::api::effect_runtime* runtime) {
+    static rats::ui::PageMenu menu;
+    static constexpr std::array<rats::ui::GamePage, 1> pages = {{
+        {{"Controls", 0x4EA8DE}, DrawControls},
+    }};
+    menu.Draw(runtime, pages);
+}
+```
+
+For an existing menu with custom navigation or presets, use `rats::ui::Frame` and `rats::ui::Navigation` with a `rats::ui::Page[]` containing System & About and your game pages. Call `rats::ui::SystemPage(runtime, search, extensions)` on the system tab and during a search. Draw the other pages from the selected index. The return value tells the menu whether the base page displayed a search result.
+
+`SystemExtensions` accepts additional runtime rows, component versions, credits, a section following the runtime tables, translations, and search keywords. Use `rats::ui::CopyableRow(label, value)` inside row callbacks to inherit column wrapping, alternating table colors, and click-to-copy behavior. The shared page supplies the enhancer and ReShade versions, ShortFuse credit, account-risk text, and community links.
+
 ## Add a game
 
 Create `enhancers/<slug>/enhancer.json` with its name, version, description, dependencies and notices. Register its sources with `rats_add_enhancer(<slug> ...)`. The shared addon entry point, metadata, overlay and output naming are under `shared/` and `cmake/`. The game owns its feature callbacks and settings. See the [maintainer skills](.agents/skills/) for development and release checks.

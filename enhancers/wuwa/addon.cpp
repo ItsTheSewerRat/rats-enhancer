@@ -46,6 +46,7 @@
 #include "hud/auto_visibility.hpp"
 #include "hud/hover_geometry.hpp"
 #include <rats/overlay.hpp>
+#include <rats/system_page.hpp>
 #include "menu/localization.hpp"
 #include "core/checked_memory.hpp"
 #include "hud/canvas_bindings.hpp"
