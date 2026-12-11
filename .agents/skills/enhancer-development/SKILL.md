@@ -5,6 +5,8 @@ description: Implement a game-specific enhancer feature once its owner is unders
 
 # Develop an enhancer
 
+Rat’s Enhancer does not bypass anti-cheat. Design features to work with the game’s protections enabled. A feature that requires disabling or evading those protections is unsupported. Using the addon can still carry account risk.
+
 Read the game's manifest, CMake target, lifecycle entry points and local instructions. For an unknown owner or a changed game implementation, use [game investigation](../enhancer-investigation/SKILL.md) first. Carry the confirmed owner, update thread, value domain and lifetime into the design.
 
 ## Choose where the change belongs

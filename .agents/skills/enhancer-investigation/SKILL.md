@@ -5,6 +5,8 @@ description: Trace a game feature to its active owner before implementing an enh
 
 # Investigate a game feature
 
+Rat’s Enhancer does not bypass anti-cheat. Investigate with protections enabled. If they block live observation, record the limitation and continue from game files or an offline fixture.
+
 Start with a difference you can recognize. For “hide the camera prompt,” use “the bottom-left controller prompt appears on the first frame of dialogue; dialogue choices still work.” That distinguishes hiding one visual from disabling an entire interactive screen.
 
 ## Find the owner from the game files

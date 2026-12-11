@@ -5,6 +5,8 @@ description: Diagnose a built enhancer that loads but has no effect, loses bindi
 
 # Diagnose an enhancer in game
 
+Keep anti-cheat enabled during testing. If it explicitly blocks the addon, record the message and stop that test. A failed binding alone is insufficient evidence to attribute the failure to anti-cheat.
+
 Start with the exact failing action and the last known working configuration. Match the launch to the addon using the game path, current ReShade log and installed artifact. Record the API, profile or input mode when relevant. An open overlay establishes that the frontend loaded; a working feature needs its own evidence.
 
 Follow one request through the addon. Compare the same action once disabled and once enabled. Look for the first step that produces a different result than expected.
