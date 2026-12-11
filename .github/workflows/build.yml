@@ -1,9 +1,7 @@
 name: Build enhancers
 on:
   push:
-    branches: ['**']
-  pull_request:
-    branches: ['**']
+    branches: [main]
   workflow_dispatch:
     inputs:
       publish_missing:
