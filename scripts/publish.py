@@ -19,12 +19,18 @@ def version_parts(version):
     return parts
 
 
-def should_publish(previous, current):
+def should_publish(previous, current, *, game=None, introducing_notes=False):
     current_parts = version_parts(current)
     if previous is None:
         return True
     previous_parts = version_parts(previous)
     if current_parts < previous_parts:
+        # The collection migration assigned packaging-only numbers to these two games.
+        if introducing_notes and (game, previous, current) in {
+            ("endfield", "1.7.2", "1.7.1"),
+            ("wuwa", "1.3.6", "1.3.5"),
+        }:
+            return True
         raise ValueError(f"Game version decreased from {previous} to {current}")
     return current_parts != previous_parts
 
@@ -40,7 +46,9 @@ def release_plan(before, head):
         game = match[1]
         info = json.loads(run("git", "show", f"{head}:{path}"))
         previous = json.loads(run("git", "show", f"{before}:{path}")).get("version") if path in previous_paths else None
-        if should_publish(previous, info["version"]):
+        notes = notes_path(game, info["version"]).as_posix()
+        if should_publish(previous, info["version"], game=game,
+                          introducing_notes=notes in paths and notes not in previous_paths):
             yield game, info
 
 

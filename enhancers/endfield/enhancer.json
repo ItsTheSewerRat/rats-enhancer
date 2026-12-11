@@ -1,6 +1,6 @@
 {
   "name": "Endfield Enhancer",
-  "version": "1.7.2",
+  "version": "1.7.1",
   "description": "Graphics, HUD and input controls for Arknights: Endfield.",
   "dependencies": [
     "reshade/deps/imgui",

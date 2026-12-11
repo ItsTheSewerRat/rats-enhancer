@@ -8,6 +8,12 @@ from scripts import publish
 
 
 class ReleaseNotes(unittest.TestCase):
+    def test_current_versions_have_manual_notes(self):
+        for manifest in Path("enhancers").glob("*/enhancer.json"):
+            with self.subTest(game=manifest.parent.name):
+                version = json.loads(manifest.read_text(encoding="utf-8"))["version"]
+                publish.require_notes(publish.notes_path(manifest.parent.name, version))
+
     def test_missing_and_blank_notes_fail(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp, "notes.md")
