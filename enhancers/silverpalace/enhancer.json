@@ -1,0 +1,13 @@
+{
+  "name": "Silver Palace Enhancer",
+  "version": "0.1.0",
+  "description": "ReShade runtime and display information for Silver Palace.",
+  "dependencies": [
+    "reshade/deps/imgui"
+  ],
+  "notices": [
+    "external/reshade/LICENSE.md",
+    "external/reshade/deps/imgui/LICENSE.txt",
+    "enhancers/silverpalace/README.md"
+  ]
+}

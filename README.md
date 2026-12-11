@@ -6,6 +6,7 @@ Game-specific quality-of-life features and graphical improvements.
 | --- | --- | --- |
 | Arknights | `arknights-enhancer.addon64` | [Arknights](enhancers/arknights/) |
 | Arknights: Endfield | `endfield-enhancer.addon64` | [Endfield](enhancers/endfield/) |
+| Silver Palace | `silverpalace-enhancer.addon64` | [Silver Palace](enhancers/silverpalace/) |
 | Wuthering Waves | `wuwa-enhancer.addon64` | [WuWa](enhancers/wuwa/) |
 
 Download your game’s addon from [GitHub Releases](https://github.com/ItsTheSewerRat/rats-enhancer/releases). Install ReShade with full add-on support and place the addon beside the game’s ReShade DLL. To update, replace the old addon file (for example, `enhancer.addon64`) with the new download. Your ReShade settings carry over.
@@ -22,6 +23,7 @@ Download your game’s addon from [GitHub Releases](https://github.com/ItsTheSew
 | [main](https://github.com/ItsTheSewerRat/rats-enhancer/tree/main) | Released enhancers |
 | [arknights](https://github.com/ItsTheSewerRat/rats-enhancer/tree/arknights) | Arknights development |
 | [endfield](https://github.com/ItsTheSewerRat/rats-enhancer/tree/endfield) | Endfield development |
+| `silverpalace` | Silver Palace development |
 | [wuwa](https://github.com/ItsTheSewerRat/rats-enhancer/tree/wuwa) | Wuthering Waves development |
 | [endfield-legacy](https://github.com/ItsTheSewerRat/rats-enhancer/tree/endfield-legacy) | Archived full Endfield Enhancer. Players reported ACE detections, account warnings and bans. |
 
@@ -34,7 +36,7 @@ cmake --preset clang-x64
 cmake --build --preset clang-x64-release
 ```
 
-All release addons go to **`build/Release/`**. To configure only one game and its dependencies, add `-DRATS_GAME=arknights`, `-DRATS_GAME=endfield`, or `-DRATS_GAME=wuwa` to the first CMake command. CMake initializes the pinned dependencies under `external/`. From a regular PowerShell 7 session, `./scripts/build.ps1` opens the developer environment and invokes the same presets.
+All release addons go to **`build/Release/`**. To configure only one game and its dependencies, add `-DRATS_GAME=arknights`, `-DRATS_GAME=endfield`, `-DRATS_GAME=silverpalace`, or `-DRATS_GAME=wuwa` to the first CMake command. CMake initializes the pinned dependencies under `external/`. From a regular PowerShell 7 session, `./scripts/build.ps1` opens the developer environment and invokes the same presets.
 
 To run the regression tests, configure with `-DBUILD_TESTING=ON`, build, then run `ctest --preset clang-x64-release`.
 

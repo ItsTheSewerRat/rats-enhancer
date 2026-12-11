@@ -4,7 +4,7 @@ import re
 import subprocess
 import sys
 
-BRANCHES = ("main", "arknights", "endfield", "wuwa", "endfield-legacy")
+BRANCHES = ("main", "arknights", "endfield", "silverpalace", "wuwa", "endfield-legacy")
 SUBJECT = re.compile(
     r"(?:feat|fix|docs|style|refactor|perf|test|chore)"
     rf"\(({'|'.join(BRANCHES)})\): \S.*"
