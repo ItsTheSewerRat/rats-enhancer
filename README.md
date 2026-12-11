@@ -44,6 +44,8 @@ To run the regression tests, configure with `-DBUILD_TESTING=ON`, build, then ru
 
 Each enhancer owns a `major.minor.patch` version in its `enhancer.json`. Its overlay, Windows file properties and release tag use that version. A push to `main` builds the collection and publishes a release only for games whose version increased. For example, `wuwa-v1.3.6` contains the WuWa addon and its notices. Rebuilding the same version leaves the published download intact.
 
+Write the release body in `enhancers/<slug>/releases/<major.minor.patch>.md` alongside the matching manifest change. Describe only the changes introduced in that version. Each older release keeps its own notes. Markdown, mentions, and contributor credits go into GitHub verbatim. Publishing requires a nonempty file. Editing a historical notes file on `main` updates that release's description if the tag already has a published release. A notes-only edit leaves the tag and assets intact.
+
 ## Shared System & About page
 
 Register `rats::ui::BaseOverlay` for the standard overlay. The shared entry point registers the swapchain lifecycle callbacks. Silver Palace is the minimal example.
