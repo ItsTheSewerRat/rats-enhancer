@@ -5,4 +5,5 @@
 - Use MinHook for inline detours. Each addon owns its MinHook state. Win32 message hooks, window subclassing and ReShade callbacks have their own supported lifecycles.
 - Prefer the game’s named interfaces and exposed metadata. Verify object ownership and lifetime, keep expensive discovery off frame-critical paths, and restore changed state when disabling or unloading a feature.
 - Use rats_add_enhancer and the shared frontend. Each game keeps its version in its manifest and its stable <slug>-enhancer.addon64 filename. Preserve settings keys, translation credits and licenses on upgrades. Keep private captures, local machine paths and temporary probes outside the repo.
+- Use [game investigation](.agents/skills/enhancer-investigation/SKILL.md) to trace an unknown feature from game files to its active owner. Use [runtime diagnosis](.agents/skills/enhancer-runtime-diagnosis/SKILL.md) when a built feature fails, flashes or hitches.
 - Use the [game integration skill](.agents/skills/enhancer-development/SKILL.md) for a new module or gameplay feature. Use the [release skill](.agents/skills/enhancer-release/SKILL.md) for build, packaging and promotion.
