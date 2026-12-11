@@ -73,4 +73,4 @@ For an existing menu with custom navigation or presets, use `rats::ui::Frame` an
 
 Create `enhancers/<slug>/enhancer.json` with its name, version, description, dependencies and notices. Register its sources with `rats_add_enhancer(<slug> ...)`. The shared addon entry point, metadata, overlay and output naming are under `shared/` and `cmake/`. The game owns its feature callbacks and settings. See the [maintainer skills](.agents/skills/) for development and release checks.
 
-Name commits `type(branch): summary`, for example `fix(main): correct the build preset` or `feat(endfield): add mouse smoothing`. See [the commit naming rule](AGENTS.md).
+Name commits `type(scope): summary` using the affected enhancer, folder, or cross-folder feature. Examples include `fix(cmake): correct the build preset` and `feat(ui): share the System & About page`. See the [commit scope guide](AGENTS.md).
