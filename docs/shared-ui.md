@@ -1,6 +1,6 @@
 # Shared UI
 
-The [Silver Palace branch](https://github.com/ItsTheSewerRat/rats-enhancer/tree/silverpalace/shared/) implements the overlay described here. It provides the title and version, tab styling, cross-page search and System & About. Register `rats::ui::BaseOverlay` to use it as-is. See [Silver Palace](https://github.com/ItsTheSewerRat/rats-enhancer/tree/silverpalace/enhancers/silverpalace/) for a minimal example.
+The [Silver Palace branch](https://github.com/ItsTheSewerRat/rats-enhancer/tree/silverpalace/shared/) implements the overlay described here. It provides the title and version, tab styling, cross-page search and System & About. Register `rats::ui::BaseOverlay` to use it as-is.
 
 ## Add a page
 
