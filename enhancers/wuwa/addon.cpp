@@ -5,6 +5,8 @@
 #define ImTextureID ImU64
 #include <deps/imgui/imgui.h>
 #include <Windows.h>
+#include <rats/ui_visibility.hpp>
+#include <rats/widget_menu.hpp>
 #include "core/cpu_timing.hpp"
 
 #include <intrin.h>

@@ -694,35 +694,26 @@ void Draw(reshade::api::effect_runtime* runtime) {
   bool any=matches("Hide UI Hotkey");
   for(const auto& group:hud_controls)any|=matches("UI Visibility Auto-Hide "+group.label);
   if(section("UI Visibility",1,any)) {
-    bool enable_controls;
-    {const std::lock_guard lock(probe::callback_mutex);enable_controls=ui_enabled;}
-    if(ImGui::Checkbox(i18n::Label("Enable UI controls"),&enable_controls)) {
-      const std::lock_guard lock(probe::callback_mutex);
-      ui_enabled=enable_controls;
-      reshade::set_config_value(nullptr,kConfigSection,"UI.Enabled",ui_enabled);
-      QueueInheritance();
+    rats::ui::VisibilityMenu controls;
+    {const std::lock_guard lock(probe::callback_mutex);
+      controls.enabled=ui_enabled;controls.hidden=whole_ui_hidden;
+      if(whole_ui_hidden && camera_motion_binding.ui_roots_checked && !camera_motion_binding.ui_roots)
+        controls.status="Unavailable for this session.";
     }
-    for(const auto color:{ImGuiCol_FrameBg,ImGuiCol_FrameBgHovered,ImGuiCol_FrameBgActive,ImGuiCol_CheckMark,ImGuiCol_SliderGrab,ImGuiCol_SliderGrabActive,ImGuiCol_Header,ImGuiCol_HeaderHovered,ImGuiCol_HeaderActive})
-      ImGui::PushStyleColor(color,TintColor(color,0x4EA8DE));
-    {
-      bool hidden=false,unavailable=false;uint32_t chord=0;
-      {const std::lock_guard lock(probe::callback_mutex);hidden=whole_ui_hidden;chord=whole_ui_hotkey;unavailable=camera_motion_binding.ui_roots_checked && !camera_motion_binding.ui_roots;}
-      if(ImGui::Checkbox(i18n::Label("Hide UI"),&hidden)){const std::lock_guard lock(probe::callback_mutex);whole_ui_hidden=hidden;SaveWholeUiSettings();}
-      ImGui::SetItemTooltip("%s",i18n::Tr("Hide the game UI."));
-      DrawHotkey(-1,chord);
-      if(hidden && unavailable)
-        ImGui::TextDisabled("%s",i18n::Tr("Unavailable for this session."));
-    }
-    ImGui::Spacing();
-    DrawHudEditor();
-    ImGui::PopStyleColor(9);
-    ImGui::Spacing();
-    if(ImGui::Button(i18n::Label("Reset UI settings"))) {
-      const std::lock_guard lock(probe::callback_mutex);
+    controls.translate=i18n::Tr;controls.label=i18n::Label;
+    controls.set_enabled=[](bool enabled){const std::lock_guard lock(probe::callback_mutex);ui_enabled=enabled;
+      reshade::set_config_value(nullptr,kConfigSection,"UI.Enabled",ui_enabled);QueueInheritance();};
+    controls.set_hidden=[](bool hidden){const std::lock_guard lock(probe::callback_mutex);whole_ui_hidden=hidden;SaveWholeUiSettings();};
+    controls.draw_hotkey=[](){
+      uint32_t chord;
+      {const std::lock_guard lock(probe::callback_mutex);chord=whole_ui_hotkey;}
+      DrawHotkeyBinding(-1,chord);
+    };
+    controls.draw_widgets=DrawHudEditor;
+    controls.reset=[](){const std::lock_guard lock(probe::callback_mutex);
       for(auto& item:hud_controls){item.configured={};item.override_group=false;item.hotkey=0;item.hotkey_override=-1;SaveUiRule(item);}
-      whole_ui_hidden=false;whole_ui_hotkey=0;hotkey_capture=-2;SaveWholeUiSettings();
-      QueueInheritance();
-    }
+      whole_ui_hidden=false;whole_ui_hotkey=0;hotkey_capture=-2;SaveWholeUiSettings();QueueInheritance();};
+    rats::ui::DrawVisibilityMenu(controls);
   }
   if(!found_section)ImGui::TextWrapped("%s",i18n::Tr("No matching settings. Try minimap, party or UI."));
   ImGui::PopFont();
