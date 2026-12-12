@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
-#include "widget_catalog.hpp"
-#include "ui_target.hpp"
+#include "catalog.hpp"
+#include "../target.hpp"
 #include <array>
 #include <cstdint>
 #include <string_view>
