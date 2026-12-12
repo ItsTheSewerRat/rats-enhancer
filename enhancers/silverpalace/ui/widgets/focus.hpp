@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 #pragma once
-#include "ui_target.hpp"
+#include "../target.hpp"
 
 namespace silverpalace::ui_widgets {
 // Match the selected UWidget to its own visual ancestors, never to siblings.

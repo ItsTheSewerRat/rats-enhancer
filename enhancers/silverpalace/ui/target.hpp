@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
-#include "ui_capture.hpp"
-#include "ui_hide.hpp"
+#include "capture.hpp"
+#include "hide.hpp"
 
 namespace silverpalace::ui_hide {
 // Revalidate the array slot and UObject header, including the numbered name and

@@ -28,15 +28,15 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
-#include "console.hpp"
-#include "ownership.hpp"
-#include "ui_capture.hpp"
-#include "ui_native.hpp"
-#include "widget_catalog.hpp"
-#include "widget_input.hpp"
-#include "widget_focus.hpp"
-#include "widget_events.hpp"
-#include "widget_override.hpp"
+#include "cvars/console.hpp"
+#include "cvars/ownership.hpp"
+#include "ui/capture.hpp"
+#include "ui/native.hpp"
+#include "ui/widgets/catalog.hpp"
+#include "ui/widgets/input.hpp"
+#include "ui/widgets/focus.hpp"
+#include "ui/widgets/events.hpp"
+#include "ui/widgets/override.hpp"
 
 namespace silverpalace {
 namespace {
@@ -46,7 +46,7 @@ const char* Tr(const char* text) { return text; }
 const char* Label(const char* text) { return text; }
 const char* Items(const char* text) { return text; }
 }
-#include "runtime.inl"
+#include "cvars/runtime.inl"
 #include "menu/editor.inl"
 #include "menu/ui.inl"
 std::unordered_set<reshade::api::effect_runtime*> active_runtimes;
