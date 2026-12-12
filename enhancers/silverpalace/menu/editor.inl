@@ -173,6 +173,7 @@ void PollHotkeys(reshade::api::effect_runtime* runtime) {
 }
 
 bool DrawCVars(reshade::api::effect_runtime*, const char* search) {
+    ImGui::SeparatorText("CVars");
     rats::ui::StatusText(runtime_status.load());
     bool can_retry = false;
     {

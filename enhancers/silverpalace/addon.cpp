@@ -62,7 +62,10 @@ void Draw(reshade::api::effect_runtime* runtime) {
         InitializeRuntime();
     }
     static rats::ui::PageMenu menu;
-    static constexpr std::array<rats::ui::GamePage, 2> pages{{{{"UI", 0x4EA8DE}, DrawUI}, {{"CVars", 0x4EA8DE}, DrawCVars}}};
+    static constexpr std::array<rats::ui::GamePage, 2> pages{{
+        {{"UI", 0x27B5AE, true}, DrawUI},
+        {{"CVars", 0xF5A524, true}, DrawCVars},
+    }};
     rats::ui::SystemExtensions extensions{};
     extensions.runtime_rows = DrawRuntime;
     extensions.runtime_search = "Live CVar editor";
