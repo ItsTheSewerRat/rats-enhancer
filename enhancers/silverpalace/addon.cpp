@@ -72,18 +72,35 @@ void Init(reshade::api::effect_runtime* runtime) {
         if (reshade::get_config_value(nullptr, kConfigSection, "Preset.Current", key, &length)) current_preset_key = key;
     }
     for (auto& entry : console_graphics_settings) entry.refresh = true;
+    if (!shortcut_runtime.load() && runtime->get_hwnd()) {
+        ConfigureShortcuts();
+        shortcut_runtime.store(runtime);
+        reshade::log::message(reshade::log::level::info, "Shortcuts: ReShade keyboard input");
+    }
 }
 void Destroy(reshade::api::effect_runtime* runtime) {
     // The engine callback performs restoration; never call a game setter on the RHI thread.
     const std::lock_guard lock(probe::callback_mutex);
     active_runtimes.erase(runtime);
+    if (shortcut_runtime.load() == runtime) {
+        shortcut_runtime.store(nullptr);
+        FlushShortcutSettings();
+        overlay_open.store(false);
+        hotkey_capture.Cancel();
+    }
     runtime_active.store(!active_runtimes.empty());
 }
 void Present(reshade::api::effect_runtime*) {
     const std::unique_lock lock(probe::callback_mutex, std::try_to_lock);
-    if (lock.owns_lock()) InitializeRuntime();
+    if (!lock.owns_lock()) return;
+    InitializeRuntime();
+    FlushShortcutSettings();
 }
-bool Overlay(reshade::api::effect_runtime*, bool open, reshade::api::input_source) {
+bool Overlay(reshade::api::effect_runtime* runtime, bool open, reshade::api::input_source) {
+    if (shortcut_runtime.load() != runtime) return false;
+    const std::lock_guard lock(probe::callback_mutex);
+    hotkey_capture.Cancel();
+    if (!open) ConfigureShortcuts();
     overlay_open.store(open);
     return false;
 }

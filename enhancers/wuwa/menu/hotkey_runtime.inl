@@ -48,6 +48,17 @@ hotkeys::Bindings GameHotkeys() {
   return bindings;
 }
 #include <rats/cvars/hotkey_widgets.inl>
+std::atomic<uint64_t> shortcut_revision{0};
+bool OnHoverOverlay(reshade::api::effect_runtime*,bool open,reshade::api::input_source) {
+  // Closing the overlay commits edits from every page, including CVar imports.
+  if (!open) {
+    hotkey_capture.Cancel();
+    ++shortcut_revision;
+  }
+  hover_overlay_open.store(open);
+  return false;
+}
+
 void PollUiHotkeys(reshade::api::effect_runtime* runtime) {
   wuwa::cpu_timing::Scope timing(wuwa::cpu_timing::Feature::Hotkeys);
   const auto window = runtime->get_hwnd();
@@ -56,23 +67,30 @@ void PollUiHotkeys(reshade::api::effect_runtime* runtime) {
     PollHotkeyCapture(runtime);
     return;
   }
-  if (hotkey_capture.Active()) hotkey_capture.Cancel();
-  const std::unique_lock snapshot_lock(snapshot_mutex, std::try_to_lock);
-  if (!snapshot_lock.owns_lock()) return;
-  const std::unique_lock command_lock(probe::callback_mutex, std::try_to_lock);
-  if (!command_lock.owns_lock()) return;
-  static std::array<bool,256> before{};static bool initialized=false;
-  std::array<bool,256> down{},needed{};
-  needed[VK_SHIFT]=needed[VK_CONTROL]=needed[VK_MENU]=true;
-  needed[whole_ui_hotkey&255]=true;
-  for(const auto& item:hud_controls)needed[item.hotkey&255]=true;
-  for(const auto& item:graphics_controls)needed[item.hotkey&255]=true;
-  for(const auto chord:fps_hotkeys)needed[chord&255]=true;
-  for(unsigned key=8;key<255;++key)if(needed[key])down[key]=runtime->is_key_down(key);
-  if (!initialized) { before=down;initialized=true;return; }
-  const auto pressed = hotkeys::Pressed(down, before);
-  before = down;
+  if (ImGui::GetIO().WantCaptureKeyboard || ImGui::GetIO().WantCaptureMouse) return;
+
+  // Present can initialize settings on a different thread. Only rebuild the
+  // polling thread's copy when a profile loads or the user finishes editing.
+  static thread_local uint64_t revision = 0;
+  static thread_local hotkeys::Shortcuts shortcuts;
+  if (revision != shortcut_revision.load()) {
+    const std::lock_guard snapshot_lock(snapshot_mutex);
+    const std::lock_guard command_lock(probe::callback_mutex);
+    shortcuts = {};
+    if (ui_enabled) {
+      shortcuts.Add(whole_ui_hotkey);
+      for (const auto& item : hud_controls) shortcuts.Add(item.hotkey);
+    }
+    for (const auto& control : graphics_controls) shortcuts.Add(control.hotkey);
+    for (const auto chord : fps_hotkeys) shortcuts.Add(chord);
+    revision = shortcut_revision.load();
+  }
+
+  const auto pressed = shortcuts.Pressed(runtime);
   if (pressed.none()) return;
+  const std::lock_guard snapshot_lock(snapshot_mutex);
+  const std::lock_guard command_lock(probe::callback_mutex);
+  if (hover_overlay_open.load() || revision != shortcut_revision.load()) return;
   for (size_t i = 0; i < fps_hotkeys.size(); ++i) if (pressed[fps_hotkeys[i]]) {
     wuwa::fps::enabled[i].store(!wuwa::fps::enabled[i].load());
     wuwa::fps::retry.store(true);

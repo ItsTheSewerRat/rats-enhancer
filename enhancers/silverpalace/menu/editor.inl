@@ -42,25 +42,44 @@ void DrawPresetDescription(size_t) {} // No game-specific preset collection.
 #include "presets.inl"
 #include <rats/cvars/editor.inl>
 
+std::atomic<reshade::api::effect_runtime*> shortcut_runtime{};
+hotkeys::Shortcuts shortcut_bindings;
+bool dirty_cvars = false;
+
+void ConfigureShortcuts() {
+    shortcut_bindings = {};
+    for (const auto& control : graphics_controls) shortcut_bindings.Add(control.hotkey);
+}
+
+// Never write ReShade settings on the game thread. Only persist rows the
+// shortcut actually changed, even when several share one press.
+void FlushShortcutSettings() {
+    if (dirty_cvars) { SaveCVars(); dirty_cvars = false; }
+}
+
 void PollHotkeys(reshade::api::effect_runtime* runtime) {
-    const auto window = runtime->get_hwnd();
-    if (!window || window != GetForegroundWindow()) return;
-    if (overlay_open.load()) {
+    if (runtime != shortcut_runtime.load()) return;
+    const bool foreground = GetForegroundWindow() == runtime->get_hwnd();
+    const bool overlay = overlay_open.load();
+    if (!foreground) {
+        hotkey_capture.Cancel();
+        return;
+    }
+    if (overlay) {
         PollHotkeyCapture(runtime);
         return;
     }
-    if (hotkey_capture.Active()) hotkey_capture.Cancel();
-    const std::unique_lock lock(probe::callback_mutex, std::try_to_lock);
-    if (!lock.owns_lock()) return;
-    static std::array<bool, 256> before{};
-    static bool initialized = false;
-    std::array<bool, 256> down{}, needed{};
-    needed[VK_CONTROL] = needed[VK_SHIFT] = needed[VK_MENU] = true;
-    for (const auto& control : graphics_controls) needed[control.hotkey & 255] = true;
-    for (unsigned key = 8; key < 255; ++key) if (needed[key]) down[key] = runtime->is_key_down(key);
-    if (initialized) ToggleGraphicsHotkeys(hotkeys::Pressed(down, before));
-    before = down;
-    initialized = true;
+
+    // ReShade tracks the press edge. Check it before any game-state lock so
+    // an active widget scan cannot discard a press with a failed try_lock.
+    hotkeys::Presses pressed;
+    if (!ImGui::GetIO().WantCaptureKeyboard && !ImGui::GetIO().WantCaptureMouse)
+        pressed = shortcut_bindings.Pressed(runtime);
+    if (pressed.none()) return;
+
+    const std::lock_guard lock(probe::callback_mutex);
+    if (runtime != shortcut_runtime.load() || overlay_open.load()) return;
+    if (pressed.any()) dirty_cvars |= ApplyGraphicsHotkeys(pressed);
 }
 
 bool DrawCVars(reshade::api::effect_runtime*, const char* search) {

@@ -159,6 +159,7 @@ void ResetGraphicsControl(size_t index) {
 #include "cvar_editor.inl"
 
 void LoadEnhancerProfile(int profile){
+    ++shortcut_revision;
     enhancer_profile=profile;kConfigSection=kProfileSections[profile];
     LoadBackgroundCursor(profile);
     ConfigureCursorEarlyLoad(background_cursor_requested);

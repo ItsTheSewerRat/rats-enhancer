@@ -167,20 +167,25 @@ int main() {
     hotkey_capture.Begin(target,4);
     OfferHotkey(0x142);
     assert(!hotkey_capture.Active()); // Re-selecting the same key is a no-op.
-    std::array<bool,256> before{},down{};
-    down[VK_CONTROL]=down['B']=true;
+    struct Input {
+        bool ctrl=true, pressed=true;
+        bool is_key_down(unsigned key) const {return key==VK_CONTROL && ctrl;}
+        bool is_key_pressed(unsigned key) const {return key=='B' && pressed;}
+    } input;
+    hotkeys::Shortcuts shortcuts;
+    for(const auto& control:graphics_controls)shortcuts.Add(control.hotkey);
     const auto revision=cvar_setup_revision;
-    ToggleGraphicsHotkeys(hotkeys::Pressed(down,before));
-    before=down;
-    ToggleGraphicsHotkeys(hotkeys::Pressed(down,before));
+    ToggleGraphicsHotkeys(shortcuts.Pressed(&input));
+    input.pressed=false;
+    ToggleGraphicsHotkeys(shortcuts.Pressed(&input));
     assert(cvar_setup_revision==revision+1);
     assert(graphics_controls[first].enabled && graphics_controls[second].enabled && graphics_controls[third].enabled);
-    before.fill(false);
-    down[VK_CONTROL]=false;
-    ToggleGraphicsHotkeys(hotkeys::Pressed(down,before));
+    input.pressed=true;
+    input.ctrl=false;
+    ToggleGraphicsHotkeys(shortcuts.Pressed(&input)); // B alone must not trigger Ctrl+B.
     assert(cvar_setup_revision==revision+1);
-    down[VK_CONTROL]=true;
-    ToggleGraphicsHotkeys(hotkeys::Pressed(down,before));
+    input.ctrl=true;
+    ToggleGraphicsHotkeys(shortcuts.Pressed(&input));
     assert(cvar_setup_revision==revision+2);
     assert(!graphics_controls[first].enabled && !graphics_controls[second].enabled && !graphics_controls[third].enabled);
     const auto shared=ExportCVarSetup();

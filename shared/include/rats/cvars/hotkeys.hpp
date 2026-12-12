@@ -65,11 +65,37 @@ uint32_t Modifiers(Runtime* runtime) {
 
 using Presses = std::bitset<2048>;
 
-inline Presses Pressed(const std::array<bool,256>& down, const std::array<bool,256>& before) {
-  Presses pressed;
-  const auto modifiers = (down[VK_CONTROL] ? 256u : 0u) | (down[VK_MENU] ? 512u : 0u) | (down[VK_SHIFT] ? 1024u : 0u);
-  for (unsigned key = 8; key < 255; ++key)
-    if (down[key] && !before[key] && Valid(key)) pressed.set(key | modifiers);
-  return pressed;
-}
+// Rebuild on settings changes. Poll each bound key once, even when multiple
+// actions use it or it has different bindings with and without modifiers.
+class Shortcuts {
+  std::vector<uint32_t> keys;
+  Presses bound;
+public:
+  void Add(uint32_t chord, bool allow_mouse = false) {
+    if (!chord || !Valid(chord, allow_mouse) || bound[chord]) return;
+    const auto key = chord & 255u;
+    if (std::find(keys.begin(), keys.end(), key) == keys.end()) keys.push_back(key);
+    bound.set(chord);
+  }
+
+  template<class Runtime>
+  Presses Pressed(Runtime* runtime) const {
+    Presses pressed;
+    if (keys.empty() || runtime->is_key_down(VK_LWIN) || runtime->is_key_down(VK_RWIN)) return pressed;
+    const auto modifiers = Modifiers(runtime);
+    for (const auto key : keys) {
+      if (!runtime->is_key_pressed(key)) continue;
+      if (bound[key | modifiers]) {
+        pressed.set(key | modifiers);
+      } else if (bound[key]) {
+        // A plain binding tolerates extra modifiers unless a shortcut
+        // reserves a subset of the held modifiers (as in Endfield).
+        auto subset = modifiers;
+        while (subset && !bound[key | subset]) subset = (subset - 1) & modifiers;
+        if (!subset) pressed.set(key);
+      }
+    }
+    return pressed;
+  }
+};
 }

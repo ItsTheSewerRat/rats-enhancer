@@ -5,9 +5,6 @@ std::atomic<bool> hover_overlay_open{false};
 struct HoverCursor { bool valid=false; float x=0,y=0,width=0,height=0; uint64_t time=0; };
 HoverCursor hover_cursor;
 bool hover_projection_verified=false;
-bool OnHoverOverlay(reshade::api::effect_runtime*,bool open,reshade::api::input_source) {
-  hover_overlay_open.store(open);return false;
-}
 void UpdateHoverCursor(reshade::api::swapchain* swapchain) {
   if(!ui_enabled || hover_overlay_open.load() || std::none_of(hud_controls.begin(),hud_controls.end(),[](const auto& group){
       return group.automatic.mode==2 && (group.automatic.reveal_hover || group.automatic.reveal_group_hover);
