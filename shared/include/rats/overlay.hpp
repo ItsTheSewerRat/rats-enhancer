@@ -3,11 +3,19 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <iterator>
 
 namespace rats::ui {
+inline void StatusText(const char* text) {
+    ImGui::PushTextWrapPos(0.f);
+    ImGui::TextDisabled("%s", text);
+    ImGui::PopTextWrapPos();
+}
+
 struct Page {
     const char* label;
     unsigned tint;
+    bool balance_fills = false;
 };
 
 inline constexpr char risk_text[] =
@@ -31,14 +39,44 @@ public:
     ~Frame() { ImGui::PopStyleVar(2); ImGui::PopID(); }
 };
 
-inline ImVec4 TintColor(ImGuiCol base, unsigned tint) {
+inline ImVec4 TintColor(ImGuiCol base, unsigned tint, bool balance_fill = false) {
     ImVec4 color = ImGui::GetStyleColorVec4(base);
+    const auto luma = [](const ImVec4& c) { return .2126f * c.x + .7152f * c.y + .0722f * c.z; };
+    const float original = luma(color);
     float hue, saturation, value, accent_hue, unused_s, unused_v;
     ImGui::ColorConvertRGBtoHSV(((tint >> 16) & 255) / 255.f, ((tint >> 8) & 255) / 255.f,
         (tint & 255) / 255.f, accent_hue, unused_s, unused_v);
     ImGui::ColorConvertRGBtoHSV(color.x, color.y, color.z, hue, saturation, value);
     ImGui::ColorConvertHSVtoRGB(accent_hue, saturation, value, color.x, color.y, color.z);
+    // At equal HSV value teal and amber are much brighter than the theme blue.
+    // Keep light labels readable without changing neutral backgrounds or text.
+    if (balance_fill && saturation > 0.f && luma(color) > original) {
+        const float text = luma(ImGui::GetStyleColorVec4(ImGuiCol_Text));
+        if (text > original) {
+            const float scale = std::min(original, .54f * text) / luma(color);
+            color.x *= scale; color.y *= scale; color.z *= scale;
+        }
+    }
     return color;
+}
+
+inline int PushControlTint(unsigned tint, bool balance_fills = false) {
+    if (!tint) return 0;
+    constexpr ImGuiCol controls[] = {
+        ImGuiCol_FrameBg, ImGuiCol_FrameBgHovered, ImGuiCol_FrameBgActive, ImGuiCol_CheckMark,
+        ImGuiCol_SliderGrab, ImGuiCol_SliderGrabActive
+    };
+    constexpr ImGuiCol headers[] = {ImGuiCol_Header, ImGuiCol_HeaderHovered, ImGuiCol_HeaderActive};
+    for (auto color : controls) ImGui::PushStyleColor(color, TintColor(color, tint));
+    for (auto color : headers) ImGui::PushStyleColor(color, TintColor(color, tint, balance_fills));
+    return static_cast<int>(std::size(controls) + std::size(headers));
+}
+
+inline int PushPageTint(const Page& page) {
+    const int controls = PushControlTint(page.tint, page.balance_fills);
+    constexpr ImGuiCol buttons[] = {ImGuiCol_Button, ImGuiCol_ButtonHovered, ImGuiCol_ButtonActive};
+    for (auto color : buttons) ImGui::PushStyleColor(color, TintColor(color, page.tint, page.balance_fills));
+    return controls + static_cast<int>(std::size(buttons));
 }
 
 template<std::size_t N, std::size_t P>
@@ -74,9 +112,10 @@ bool Navigation(int& page, char (&search)[N], const Page (&pages)[P],
         for (std::size_t i = 0; i < P; ++i) {
             if (i) ImGui::SameLine(0.f, spacing);
             const auto& item = pages[i];
-            ImGui::PushStyleColor(ImGuiCol_Button, TintColor(page == static_cast<int>(i) ? ImGuiCol_TabSelected : ImGuiCol_Tab, item.tint));
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, TintColor(ImGuiCol_TabHovered, item.tint));
-            ImGui::PushStyleColor(ImGuiCol_ButtonActive, TintColor(ImGuiCol_TabSelected, item.tint));
+            const auto fill = [&](ImGuiCol color) { return TintColor(color, item.tint, item.balance_fills); };
+            ImGui::PushStyleColor(ImGuiCol_Button, fill(page == static_cast<int>(i) ? ImGuiCol_TabSelected : ImGuiCol_Tab));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, fill(ImGuiCol_TabHovered));
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive, fill(ImGuiCol_TabSelected));
             if (ImGui::Button(item.label, ImVec2(widths[i] + extra, height)) && page != static_cast<int>(i)) {
                 page = static_cast<int>(i);
                 changed = true;

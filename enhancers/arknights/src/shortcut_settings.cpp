@@ -1,11 +1,13 @@
 #include "shortcut_settings.hpp"
-#include "system_page.hpp"
 
 #include <imgui.h>
 #include <reshade.hpp>
 #include <rats/overlay.hpp>
+#include <rats/system_page.hpp>
 
+#include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <cstddef>
 #include <string>
 #include <string_view>
@@ -145,6 +147,15 @@ namespace
         return "Key " + std::to_string(key);
     }
 
+    [[nodiscard]] bool contains_ignore_case(std::string_view text, std::string_view query)
+    {
+        return query.empty() ||
+               std::search(text.begin(), text.end(), query.begin(), query.end(),
+                   [](unsigned char a, unsigned char b) {
+                       return std::tolower(a) == std::tolower(b);
+                   }) != text.end();
+    }
+
     [[nodiscard]] shortcut_category binding_category(std::size_t index) noexcept
     {
         if (index < action_index(arknights::shortcut_action::skip))
@@ -231,7 +242,7 @@ namespace
         for (shortcut_category group : {deployment, story_and_recruitment, window_controls})
         {
             const auto &category = k_categories[group];
-            const bool whole_group = arknights::menu_matches(category.label, query);
+            const bool whole_group = contains_ignore_case(category.label, query);
             bool visible[action_index(arknights::shortcut_action::count)] = {};
             bool has_bindings = false;
             for (std::size_t index = 0; index < action_index(arknights::shortcut_action::count); ++index)
@@ -239,13 +250,13 @@ namespace
                 if (binding_category(index) != group)
                     continue;
                 const auto &value = g_bindings[index];
-                visible[index] = whole_group || arknights::menu_matches(value.label, query) ||
-                    arknights::menu_matches(key_name(value.primary.load(std::memory_order_relaxed)), query) ||
-                    arknights::menu_matches(key_name(value.alternate.load(std::memory_order_relaxed)), query);
+                visible[index] = whole_group || contains_ignore_case(value.label, query) ||
+                    contains_ignore_case(key_name(value.primary.load(std::memory_order_relaxed)), query) ||
+                    contains_ignore_case(key_name(value.alternate.load(std::memory_order_relaxed)), query);
                 has_bindings |= visible[index];
             }
-            const bool show_resize = group == window_controls && (whole_group || arknights::menu_matches(k_resize_help, query));
-            const bool show_audio = group == window_controls && (whole_group || arknights::menu_matches(k_audio_help, query));
+            const bool show_resize = group == window_controls && (whole_group || contains_ignore_case(k_resize_help, query));
+            const bool show_audio = group == window_controls && (whole_group || contains_ignore_case(k_audio_help, query));
             if (!has_bindings && !show_resize && !show_audio)
                 continue;
 
@@ -409,13 +420,16 @@ namespace arknights
         bool found = false;
         if (page == system_and_about || searching)
         {
-            const bool whole_page = menu_matches(k_pages[system_and_about].label, query);
-            found = draw_system_page(runtime, whole_page ? std::string_view{} : query);
+            const bool whole_page = contains_ignore_case(k_pages[system_and_about].label, query);
+            rats::ui::SystemExtensions extra;
+            extra.credit_rows = [] { rats::ui::CopyableRow("ACK72/THRM-EX", "WASD positioning"); };
+            extra.credit_search = "ACK72 THRM-EX WASD positioning";
+            found = rats::ui::SystemPage(runtime, whole_page ? "" : search, extra);
         }
 
         if (page == hotkeys || searching)
         {
-            const bool whole_page = menu_matches(k_pages[hotkeys].label, query);
+            const bool whole_page = contains_ignore_case(k_pages[hotkeys].label, query);
             found |= draw_hotkeys(runtime, whole_page ? std::string_view{} : query);
         }
         if (!found)

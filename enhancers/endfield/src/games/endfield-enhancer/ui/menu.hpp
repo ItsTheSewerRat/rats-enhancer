@@ -13,21 +13,6 @@
 
 namespace endfield::menu {
 
-inline void DrawLink(const char* label, const char* url, uint32_t color, int remaining) {
-  ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 5.f);
-  ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.f);
-  ImGui::PushStyleColor(ImGuiCol_Border, rats::ui::TintColor(ImGuiCol_SliderGrab, color));
-  ImGui::PushStyleColor(ImGuiCol_Button, rats::ui::TintColor(ImGuiCol_Button, color));
-  ImGui::PushStyleColor(ImGuiCol_ButtonHovered, rats::ui::TintColor(ImGuiCol_ButtonHovered, color));
-  ImGui::PushStyleColor(ImGuiCol_ButtonActive, rats::ui::TintColor(ImGuiCol_ButtonActive, color));
-  const float width = std::max(1.f, (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x * (remaining - 1)) / remaining);
-  if (ImGui::Button(localization::Label(label).c_str(), ImVec2(width, ImGui::GetFrameHeight() + 12.f)))
-    ShellExecuteA(nullptr, "open", url, nullptr, nullptr, SW_SHOWNORMAL);
-  ImGui::SetItemTooltip("%s", url);
-  ImGui::PopStyleColor(4);
-  ImGui::PopStyleVar(2);
-}
-
 inline bool DrawResetCircle() {
   const float size = ImGui::GetFrameHeight();
   const ImVec2 origin = ImGui::GetCursorScreenPos();
@@ -126,7 +111,7 @@ inline bool DrawSetting(renodx::utils::settings::Setting* setting) {
   return changed;
 }
 
-inline void Draw(const renodx::utils::settings::Settings& settings) {
+inline void Draw(reshade::api::effect_runtime* runtime, const renodx::utils::settings::Settings& settings) {
   static char search[128] = {};
   const auto matches = [&](const std::string& text) {
     return search[0] == 0 || std::search(text.begin(), text.end(), std::begin(search), std::begin(search) + std::char_traits<char>::length(search), [](unsigned char a, unsigned char b) { return std::tolower(a) == std::tolower(b); }) != text.end();
@@ -147,9 +132,6 @@ inline void Draw(const renodx::utils::settings::Settings& settings) {
     const char* name;
     int page;
   } sections[] = {
-      {"Runtime Information", 0},
-      {"About", 0},
-      {"Links", 0},
       {"Ambient Occlusion", 2},
       {"Screen Space Reflections", 2},
       {"Geometry", 2},
@@ -166,6 +148,23 @@ inline void Draw(const renodx::utils::settings::Settings& settings) {
   };
   bool changed = false;
   bool found = false;
+  if (page == 0 || search[0]) {
+    rats::ui::SystemExtensions extra;
+    extra.translate = localization::Translate;
+    extra.component_rows = [] {
+      rats::ui::CopyableRow("RenoDX Endfield", rats::ui::LoadedVersion(endfield::RendererAddon()).c_str());
+      rats::ui::CopyableRow("Streamline", rats::ui::LoadedVersion(GetModuleHandleW(L"sl.interposer.dll")).c_str());
+      rats::ui::CopyableRow("NVIDIA DLSS", rats::ui::LoadedVersion(GetModuleHandleW(L"nvngx_dlss.dll")).c_str());
+    };
+    extra.credit_rows = [] {
+      rats::ui::CopyableRow("RankFTW", localization::Translate("ReLimiter"));
+      rats::ui::CopyableRow("EightySixK", localization::Translate("Original FPS Unlocker and Graphical Enhancement Tool"));
+    };
+    extra.runtime_search = "RenoDX Endfield Streamline NVIDIA DLSS";
+    extra.after_about = [] { ImGui::TextWrapped("Built %s at %s", __DATE__, __TIME__); };
+    extra.credit_search = "RankFTW ReLimiter EightySixK FPS Unlocker";
+    found = rats::ui::SystemPage(runtime, search, extra);
+  }
   for (const auto& section : sections) {
     if (search[0] == 0 && section.page != page) continue;
     bool has_match = false;

@@ -5,6 +5,8 @@
 #define ImTextureID ImU64
 #include <deps/imgui/imgui.h>
 #include <Windows.h>
+#include <rats/ui_visibility.hpp>
+#include <rats/widget_menu.hpp>
 #include "core/cpu_timing.hpp"
 
 #include <intrin.h>
@@ -20,6 +22,7 @@
 #include <climits>
 #include "res/fonts/forkawesome.h"
 #include <include/reshade.hpp>
+#include <rats/config.hpp>
 
 #include <array>
 #include <cctype>
@@ -46,6 +49,7 @@
 #include "hud/auto_visibility.hpp"
 #include "hud/hover_geometry.hpp"
 #include <rats/overlay.hpp>
+#include <rats/system_page.hpp>
 #include "menu/localization.hpp"
 #include "core/checked_memory.hpp"
 #include "hud/canvas_bindings.hpp"
@@ -349,6 +353,7 @@ void OnPresent(reshade::api::command_queue*, reshade::api::swapchain* swapchain,
 
 namespace rats::game {
 void attach(HMODULE) {
+    rats::config::UseEnhancerIni(wuwa::inspector::kProfileSections, "WuWaEnhancer.UI.");
     wuwa::inspector::InitializeBackgroundCursor();
     wuwa::hzb_compat::Use(true);
     wuwa::inline_hook::Reserve(reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)));
@@ -378,6 +383,7 @@ void detach(HMODULE) {
     reshade::unregister_event<reshade::addon_event::present>(wuwa::inspector::OnPresent);
     reshade::unregister_overlay(rats::addon::name, wuwa::inspector::Draw);
     reshade::unregister_event<reshade::addon_event::reshade_overlay>(wuwa::inspector::PollUiHotkeys);
+    rats::config::Shutdown();
 }
 } // namespace rats::game
 
