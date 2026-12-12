@@ -8,6 +8,7 @@ struct Config {
     policy::Rule rule;
     bool independent = false;
     uint32_t hotkey = 0;
+    uint16_t controller = 0;
     int previous_mode = 0;
 };
 std::array<Config, model::groups.size()> group_config;

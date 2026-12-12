@@ -2,6 +2,7 @@
 #include <imgui.h>
 #include <reshade.hpp>
 #include <MinHook.h>
+#include <Xinput.h>
 #include <rats/page_menu.hpp>
 #include <rats/ui_visibility.hpp>
 #include <rats/widget_menu.hpp>
@@ -85,7 +86,7 @@ void Init(reshade::api::effect_runtime* runtime) {
     if (!shortcut_runtime.load() && runtime->get_hwnd()) {
         ConfigureShortcuts();
         shortcut_runtime.store(runtime);
-        reshade::log::message(reshade::log::level::info, "Shortcuts: ReShade keyboard input");
+        reshade::log::message(reshade::log::level::info, "Shortcuts: ReShade keyboard and mouse input");
     }
 }
 void Destroy(reshade::api::effect_runtime* runtime) {

@@ -38,13 +38,14 @@ void WidgetConfig(bool load, bool changed_only) {
         field(prefix, "Notification", &control.rule.reveal_notification);
         field(prefix, "Quest", &control.rule.reveal_quest);
         field(prefix, "Hotkey", &control.hotkey);
+        field(prefix, "Controller", &control.controller);
         field(prefix, "PreviousMode", &control.previous_mode);
         if (load) {
             control.rule.mode = std::clamp(control.rule.mode, 0, 2);
             control.rule.transparency = std::clamp(control.rule.transparency, 0, 100);
             control.rule.delay_seconds = std::clamp(control.rule.delay_seconds, 3, 300);
             if (control.previous_mode != 0 && control.previous_mode != 2) control.previous_mode = 0;
-            if (!hotkeys::Valid(control.hotkey)) control.hotkey = 0;
+            if (!hotkeys::Valid(control.hotkey, true)) control.hotkey = 0;
             if (control.rule.mode || control.rule.transparency) widget_controls::interested = true;
         }
     }
@@ -103,6 +104,32 @@ void DrawWidgetControls() {
         auto& control = index < widget_controls::group_config.size() ? widget_controls::group_config[index] : widget_controls::config[index - widget_controls::group_config.size()];
         const int id = kWidgetHotkeyBase + static_cast<int>(index);
         DrawHotkeyBinding(id, control.hotkey);
+        constexpr const char* names[]{"None", "Back + D-pad Up", "Back + D-pad Down", "Back + D-pad Left", "Back + D-pad Right", "Back + A", "Back + B", "Back + X", "Back + Y"};
+        constexpr uint16_t masks[]{0,0x21,0x22,0x24,0x28,0x1020,0x2020,0x4020,0x8020};
+        static hotkeys::Capture controller_capture;
+        const auto choice = [&](uint32_t mask) {
+            for (int i = 1; i < static_cast<int>(std::size(masks)); ++i) if (mask == masks[i]) return i;
+            return 0;
+        };
+        const auto assign = [&](int target, uint32_t mask) {
+            if (target != id) return;
+            control.controller = static_cast<uint16_t>(mask);
+            WidgetConfig(false);
+        };
+        int selected = choice(control.controller);
+        ImGui::TextUnformatted("Controller shortcut"); ImGui::SetNextItemWidth(-1.f);
+        if (ImGui::Combo("##controller", &selected, names, static_cast<int>(std::size(names)))) {
+            controller_capture.Begin(id, ImGui::GetFrameCount());
+            controller_capture.Offer(masks[selected], GameHotkeys(true), assign);
+            if (controller_capture.pending) ImGui::OpenPopup("share_controller");
+        }
+        ImGui::SetItemTooltip("Toggles Hide for this element or group. Uses the active controller without remapping game input.");
+        if (controller_capture.id == id) {
+            if (ImGui::BeginPopup("share_controller")) {
+                DrawShareHotkey(&controller_capture, names[choice(controller_capture.pending)], assign);
+                ImGui::EndPopup();
+            } else controller_capture.Cancel();
+        }
     });
     if (widget_controls::input.attempted && (!widget_controls::input.HoverReady() || !widget_controls::input.FocusReady() || !widget_controls::navigation.Ready())) {
         rats::ui::StatusText("Unresolved hover / focus options are omitted. Binding details are under Widget inspection.");
@@ -119,7 +146,7 @@ void LoadUISettings() {
     reshade::get_config_value(nullptr, kConfigSection, "UI.Enabled", ui_enabled);
     reshade::get_config_value(nullptr, kConfigSection, "UI.HideAll", whole_ui_hidden);
     reshade::get_config_value(nullptr, kConfigSection, "UI.HideAllHotkey", whole_ui_hotkey);
-    if (!hotkeys::Valid(whole_ui_hotkey)) whole_ui_hotkey = 0;
+    if (!hotkeys::Valid(whole_ui_hotkey, true)) whole_ui_hotkey = 0;
     WidgetConfig(true);
 }
 bool DrawUI(reshade::api::effect_runtime*, const char* search) {

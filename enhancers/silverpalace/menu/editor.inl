@@ -46,13 +46,13 @@ void SetControlHotkey(int index, uint32_t chord) {
     graphics_controls[index - kGraphicsHotkeyBase].hotkey = chord;
     SaveCVars();
 }
-hotkeys::Bindings GameHotkeys() {
+hotkeys::Bindings GameHotkeys(bool controller = false) {
     hotkeys::Bindings bindings;
-    if (whole_ui_hotkey) bindings.push_back({kWholeUiHotkey, whole_ui_hotkey, "Hide UI"});
+    if (!controller && whole_ui_hotkey) bindings.push_back({kWholeUiHotkey, whole_ui_hotkey, "Hide UI"});
     const auto groups = widget_controls::group_config.size();
     for (size_t i = 0; i < groups + widget_controls::config.size(); ++i) {
         const auto& control = i < groups ? widget_controls::group_config[i] : widget_controls::config[i - groups];
-        const auto shortcut = control.hotkey;
+        const auto shortcut = controller ? control.controller : control.hotkey;
         if (!shortcut) continue;
         const auto label = i < groups ? std::string(ui_widgets::groups[i]) + " (group)" : ui_widgets::definitions[i - groups].label;
         bindings.push_back({kWidgetHotkeyBase + static_cast<int>(i), shortcut, label});
@@ -67,12 +67,14 @@ void DrawPresetDescription(size_t) {} // No game-specific preset collection.
 
 std::atomic<reshade::api::effect_runtime*> shortcut_runtime{};
 hotkeys::Shortcuts shortcut_bindings;
+std::atomic<bool> controller_bound{false};
 std::bitset<widget_controls::group_config.size() + widget_controls::config.size()> dirty_widgets;
 bool dirty_whole_ui = false, dirty_cvars = false;
 
 void ConfigureShortcuts() {
     shortcut_bindings = {};
-    if (ui_enabled) for (const auto& binding : GameHotkeys()) shortcut_bindings.Add(binding.chord);
+    controller_bound.store(ui_enabled && !GameHotkeys(true).empty());
+    if (ui_enabled) for (const auto& binding : GameHotkeys()) shortcut_bindings.Add(binding.chord, true);
     for (const auto& control : graphics_controls) shortcut_bindings.Add(control.hotkey);
 }
 
@@ -116,12 +118,30 @@ void PollHotkeys(reshade::api::effect_runtime* runtime) {
     widget_controls::input_allowed.store(foreground && !overlay);
     widget_controls::input_sample_time.store(GetTickCount64());
 
+    // XInput queries for disconnected pads can block. Do not hold the game
+    // callback lock or query any controllers for keyboard-only setups.
+    using GetControllerState = DWORD(WINAPI*)(DWORD, XINPUT_STATE*);
+    static const auto controller_state = []() -> GetControllerState {
+        const auto module = LoadLibraryExW(L"XInput1_4.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        return module ? reinterpret_cast<GetControllerState>(GetProcAddress(module, "XInputGetState")) : nullptr;
+    }();
+    static std::array<uint16_t, 4> controller_before{};
+    static std::array<bool, 4> controller_seen{};
+    std::array<uint16_t, 4> controller_down{}, controller_pressed{};
+    if (!controller_bound.load()) controller_seen.fill(false);
+    else for (DWORD i = 0; i < 4; ++i) {
+        XINPUT_STATE state{};
+        if (!controller_state || controller_state(i, &state) != ERROR_SUCCESS) { controller_seen[i] = false; controller_before[i] = 0; continue; }
+        controller_down[i] = state.Gamepad.wButtons;
+        if (controller_seen[i] && widget_controls::input_allowed.load()) controller_pressed[i] = controller_down[i] & ~controller_before[i];
+        controller_before[i] = controller_down[i]; controller_seen[i] = true;
+    }
     if (!foreground) {
         hotkey_capture.Cancel();
         return;
     }
     if (overlay) {
-        PollHotkeyCapture(runtime);
+        PollHotkeyCapture(runtime, hotkey_capture.id < kGraphicsHotkeyBase);
         return;
     }
 
@@ -130,7 +150,8 @@ void PollHotkeys(reshade::api::effect_runtime* runtime) {
     hotkeys::Presses pressed;
     if (!ImGui::GetIO().WantCaptureKeyboard && !ImGui::GetIO().WantCaptureMouse)
         pressed = shortcut_bindings.Pressed(runtime);
-    if (pressed.none()) return;
+    const bool pad_pressed = std::any_of(controller_pressed.begin(), controller_pressed.end(), [](auto mask) { return mask != 0; });
+    if (pressed.none() && !pad_pressed) return;
 
     const std::lock_guard lock(probe::callback_mutex);
     if (runtime != shortcut_runtime.load() || overlay_open.load()) return;
@@ -140,7 +161,14 @@ void PollHotkeys(reshade::api::effect_runtime* runtime) {
         ui_next_bind = 0;
         dirty_whole_ui = true;
     }
-    if (ui_enabled) ToggleWidgets([&](const auto& control) { return pressed[control.hotkey]; });
+    if (ui_enabled) ToggleWidgets([&](const auto& control) {
+        if (pressed[control.hotkey]) return true;
+        if (pad_pressed && control.controller) {
+            for (size_t pad = 0; pad < controller_down.size(); ++pad)
+                if ((controller_down[pad] & control.controller) == control.controller && (controller_pressed[pad] & control.controller)) return true;
+        }
+        return false;
+    });
     if (pressed.any()) dirty_cvars |= ApplyGraphicsHotkeys(pressed);
 }
 
