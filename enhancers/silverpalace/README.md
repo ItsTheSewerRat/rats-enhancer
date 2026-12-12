@@ -2,7 +2,11 @@
 
 A standalone Windows x64 ReShade addon for the Silver Palace shipping client. Open **Silver Palace Enhancer → System & About** in the ReShade overlay to see the active graphics API, GPU, Windows GPU driver, backbuffer size and format, and the presentation color space reported by ReShade.
 
-The **UI** page lets you hide the game UI and inspect active widgets. Disabling Hide UI restores the original visibility and opacity. The **CVars** page provides live Unreal Engine console-variable editing.
+The **UI** page provides Hide UI and a shared widget editor with group defaults and individual overrides, including UID, ping, quest entries, HUD elements and buttons. Controls support transparency, auto-hide, mouse hover, keyboard/controller focus, quest updates and notification reveals where applicable. Keyboard shortcuts can toggle controls. Settings persist between launches; disabling overrides restores owned visibility and opacity while preserving newer game changes. The **CVars** page provides live Unreal Engine console-variable editing.
+
+Gameplay menu buttons are individually identified from the game's configured icons, including recycled list entries. Quest reveals track the relevant main quest, point-of-interest or dungeon panel; eligible buttons reveal while their notification is visible. Passive visuals offer Hide and transparency. Input-only surfaces and invisible layout helpers are excluded from visual controls.
+
+Welcome-screen hiding, restoration, hover and controller-focus reveal have been tested in game. Gameplay bindings are based on the packaged UI/Lua and configuration tables and still need gameplay verification. Widgets absent from the current screen are marked unavailable.
 
 ## Installation
 

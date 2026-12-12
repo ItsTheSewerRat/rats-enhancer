@@ -14,6 +14,7 @@ unsigned validation_attempts = 0;
 using EngineSinks = void (*)(uintptr_t);
 EngineSinks original_sinks = nullptr;
 #include "ui_runtime.inl"
+#include "widget_runtime.inl"
 
 void ConsoleTick() {
     for (auto& entry : console_graphics_settings) {
@@ -97,6 +98,7 @@ __declspec(noinline) void EngineCallback(uintptr_t manager) {
             const std::unique_lock lock(probe::callback_mutex, std::try_to_lock);
             if (lock.owns_lock()) {
                 ConsoleTick();
+                widget_controls::Tick();
                 UIHideTick();
                 if (runtime_active.load(std::memory_order_relaxed)) CaptureWidgetsTick();
             }

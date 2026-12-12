@@ -4,6 +4,7 @@
 #include <MinHook.h>
 #include <rats/page_menu.hpp>
 #include <rats/ui_visibility.hpp>
+#include <rats/widget_menu.hpp>
 #include <rats/inline_hook.hpp>
 #include <rats/cvars/hotkeys.hpp>
 #include <atomic>
@@ -28,6 +29,11 @@
 #include "ownership.hpp"
 #include "ui_capture.hpp"
 #include "ui_native.hpp"
+#include "widget_catalog.hpp"
+#include "widget_input.hpp"
+#include "widget_focus.hpp"
+#include "widget_events.hpp"
+#include "widget_override.hpp"
 
 namespace silverpalace {
 namespace {
@@ -91,6 +97,7 @@ void Destroy(reshade::api::effect_runtime* runtime) {
         FlushShortcutSettings();
         overlay_open.store(false);
         hotkey_capture.Cancel();
+        widget_controls::input_allowed.store(false);
     }
     runtime_active.store(!active_runtimes.empty());
 }

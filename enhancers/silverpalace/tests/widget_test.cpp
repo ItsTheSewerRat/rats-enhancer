@@ -1,0 +1,238 @@
+// SPDX-License-Identifier: MIT
+#include "../widget_override.hpp"
+#include "../widget_bool_call.hpp"
+#include "../widget_events.hpp"
+#include <rats/widget_visibility.hpp>
+#include <cassert>
+#include <iostream>
+#include <set>
+#include <vector>
+
+namespace ui = silverpalace::ui_hide;
+namespace policy = rats::ui::widgets;
+struct Widget {
+    ui::State state{4, .625f};
+    ui::Access access = ui::Access::Live;
+    bool owner = true, reject_opacity = false, reject_visibility = false, unreadable_after_write = false, notify_opacity = false;
+    unsigned writes = 0;
+    bool OwnsRoot() const { return owner; }
+    ui::Access Read(ui::State* output) { if (access == ui::Access::Live) *output = state; return access; }
+    bool SetOpacity(float value) {
+        if (reject_opacity) return false;
+        ++writes; state.opacity = value;
+        if (unreadable_after_write) { unreadable_after_write = false; access = ui::Access::Unreadable; }
+        return true;
+    }
+    bool SetVisibility(uint8_t value) {
+        if (reject_visibility) return false;
+        ++writes; state.visibility = value;
+        if (notify_opacity) state.opacity = .3f;
+        return true;
+    }
+};
+int main() {
+    {
+        namespace model = silverpalace::ui_widgets;
+        std::set<std::string_view> ids, icons;
+        for (const auto& definition : model::definitions) {
+            assert(ids.insert(definition.id).second);
+            if (definition.icon_resource) assert(icons.insert(definition.icon_resource).second);
+            assert(std::string_view(definition.child) != "Next_Button");
+            assert(std::string_view(definition.child) != "SPRichTextBlock_Hypertext_SizeSupport");
+            if (definition.quest_watch) assert(definition.capabilities & policy::Quest);
+            if (definition.capabilities & (policy::Hover | policy::Focus | policy::Quest | policy::Notification))
+                assert(definition.capabilities & policy::AutoHide);
+        }
+        assert(icons.size() == 14);
+        assert(model::QuestText(model::MainQuest, "Text_ActionName"));
+        assert(model::QuestText(model::PointOfInterest, "RichText_Operation"));
+        assert(model::QuestText(model::Dungeon, "SPRichTextBlock_Tip"));
+        assert(model::QuestText(model::Dungeon, "Txt_Requirement"));
+        assert(!model::QuestText(model::MainQuest, "SPRichTextBlock_Tip"));
+        assert(!model::QuestText(model::Dungeon, "Text_ActionName"));
+        assert(!model::QuestText(model::MainQuest | model::PointOfInterest, "Text_Distance"));
+        model::ContentEvent main, poi, dungeon;
+        assert(main.Observe({1,2}, true));
+        assert(!main.Observe({1,2}, true)); // Discovery/tick does not restart reveal.
+        assert(!poi.Observe({3,4}, false)); // Hidden objectives don't reveal another panel.
+        assert(poi.Observe({3,4}, true));
+        assert(!main.Observe({1,2}, true));
+        assert(dungeon.Observe({5,6}, true));
+        assert(dungeon.Observe({7,8}, true)); // Progress update while auto-hidden.
+        assert(!main.Observe({9,10}, false));
+        assert(main.Observe({9,10}, true)); // The updated panel becomes active.
+        const auto copied = main;
+        assert(!main.Observe(copied.previous, true));
+    }
+    {
+        // A named bool thunk preserves this in RBX and the result pointer in
+        // RDI, calls a this-only method, and stores AL to the result pointer.
+        const std::array<unsigned char, 19> direct{0x48,0x8b,0xd9,0x49,0x8b,0xf8,0x48,0x8b,0xcb,
+            0xe8,0x10,0,0,0,0x88,0x07,0x5f,0x5b,0xc3};
+        const auto call = silverpalace::ui_widgets::FindBoolCall(direct, 0x10000);
+        assert(call && call->address == 0x1001e && !call->slot);
+        const std::array<unsigned char, 23> indirect{0x48,0x8b,0xd9,0x49,0x8b,0xf8,0x48,0x8b,0xcb,
+            0x48,0x8b,0x03,0xff,0x90,0xc0,2,0,0,0x88,0x07,0x5f,0x5b,0xc3};
+        const auto virtual_call = silverpalace::ui_widgets::FindBoolCall(indirect, 0x10000);
+        assert(virtual_call && !virtual_call->address && virtual_call->slot == 0x2c0);
+        auto wrong = direct; wrong[3] = 0x48;
+        assert(!silverpalace::ui_widgets::FindBoolCall(wrong, 0x10000));
+        assert(!silverpalace::ui_widgets::FindBoolCall(std::span(direct.data(), 14), 0x10000));
+        std::vector<unsigned char> ambiguous(direct.begin(), direct.end());
+        ambiguous.insert(ambiguous.end(), direct.begin(), direct.end());
+        assert(!silverpalace::ui_widgets::FindBoolCall(ambiguous, 0x10000));
+    }
+    {
+        // Named Lua bool wrapper contract, independent of protected exec thunks.
+        constexpr uintptr_t image = 0x140000000, wrapper = image + 0x6756850;
+        std::array<unsigned char, 160> code{};
+        const auto bytes = [&](size_t at, std::initializer_list<unsigned char> data) {
+            std::copy(data.begin(), data.end(), code.begin() + at);
+        };
+        const auto call = [&](size_t at, uintptr_t target) {
+            code[at] = 0xe8;
+            const auto displacement = static_cast<int32_t>(target - (wrapper + at + 5));
+            std::memcpy(code.data() + at + 1, &displacement, 4);
+        };
+        bytes(0, {0x40,0x53,0x48,0x83,0xec,0x20,0x48,0x8b,0xd9}); call(9, image + 0x8d62b00);
+        bytes(0x39, {0x41,0xb0,0x01,0x48,0x89,0x7c,0x24,0x30,0xba,0x01,0,0,0}); call(0x46, image + 0x4a01790);
+        bytes(0x4b, {0x48,0x8b,0xf8,0x48,0x85,0xc0,0x74}); call(0x53, image + 0x36db740);
+        bytes(0x58, {0x48,0x8b,0x4f,0x10,0x48,0x83,0xc0,0x30,0x48,0x63,0x50,0x08,0x3b,0x51,0x38,0x7f});
+        bytes(0x69, {0x48,0x8b,0x49,0x30,0x48,0x39,0x04,0xd1,0x75});
+        bytes(0x73, {0x8b,0x4f,0x08,0xc1,0xe9,0x1e,0xf6,0xd1,0xf6,0xc1,0x01,0x74});
+        bytes(0x80, {0x48,0x8b,0x17,0x48,0x8b,0xcf,0xff,0x92,0xd0,0x02,0,0,0x0f,0xb6,0xd0,0x48,0x8b,0xcb});
+        call(0x92, image + 0x8d62f70);
+        const auto hover = silverpalace::ui_widgets::FindLuaBoolCall(code, wrapper, image);
+        assert(hover && hover->slot == 0x2d0 && !hover->address);
+        auto wrong = code; wrong[0x8e] = 0xc8; // Return register is not AL -> EDX.
+        assert(!silverpalace::ui_widgets::FindLuaBoolCall(wrong, wrapper, image));
+        wrong = code; wrong[0x54] ^= 0x10; // Wrong declaring UObject class.
+        assert(!silverpalace::ui_widgets::FindLuaBoolCall(wrong, wrapper, image));
+        assert(!silverpalace::ui_widgets::FindLuaBoolCall(std::span(code.data(), 0x8c), wrapper, image));
+        bytes(0x80, {0x48,0x8b,0xcf}); call(0x83, image + 0x36de4d0);
+        bytes(0x88, {0x0f,0xb6,0xd0,0x48,0x8b,0xcb}); call(0x8e, image + 0x8d62f70);
+        const auto focus = silverpalace::ui_widgets::FindLuaBoolCall(code, wrapper, image);
+        assert(focus && !focus->slot && focus->address == image + 0x36de4d0);
+    }
+    for (uint8_t visibility = 0; visibility < 5; ++visibility) for (float opacity : {0.f, .625f, 1.f}) {
+        Widget widget; widget.state = {visibility, opacity}; const auto original = widget.state;
+        ui::WidgetOverride control;
+        // Auto-hide keeps native visibility/hit testing and never makes a
+        // game-hidden/collapsed element visible when focus/hover reveals it.
+        assert(control.Apply(&widget, false, 0.f));
+        assert(widget.state.visibility == visibility && widget.state.opacity == 0.f);
+        assert(control.GameState(widget.state) == original);
+        assert(control.Apply(&widget, false, .5f));
+        assert(widget.state.visibility == visibility && widget.state.opacity == opacity * .5f);
+        assert(control.Apply(&widget, true, 0.f));
+        assert(widget.state.visibility == (visibility == 1 ? 1 : 2));
+        assert(control.Apply(&widget, false, 1.f) && widget.state == original);
+        assert(control.Restore(&widget) && control.restored && widget.state == original);
+        assert(control.Apply(&widget, false, 0.f) && !control.restored);
+        assert(control.Restore(&widget) && control.restored && widget.state == original);
+    }
+    {
+        Widget widget; ui::WidgetOverride control;
+        assert(control.Apply(&widget, false, 0.f)); const auto writes = widget.writes;
+        for (int i = 0; i < 200; ++i) assert(control.Apply(&widget, false, 0.f));
+        assert(widget.writes == writes);
+        widget.state = {1, .375f}; // Cutscene changes both fields while hidden.
+        assert((control.GameState(widget.state) == ui::State{1, .375f}));
+        assert(control.Apply(&widget, false, 0.f));
+        assert(control.Restore(&widget) && (widget.state == ui::State{1, .375f}));
+    }
+    {
+        Widget widget; ui::WidgetOverride control;
+        assert(control.Apply(&widget, true, 0.f));
+        widget.state = {3, .25f}; // A newer game change wins on disable.
+        assert(control.Restore(&widget) && (widget.state == ui::State{3, .25f}) && !control.restored);
+    }
+    {
+        Widget widget; ui::WidgetOverride control;
+        assert(control.Apply(&widget, true, 0.f)); widget.owner = false;
+        assert(!control.Apply(&widget, false, .4f));
+        assert(control.Restore(&widget) && (widget.state == ui::State{4, .625f}));
+    }
+    for (bool visibility_failure : {false, true}) {
+        Widget widget; ui::WidgetOverride control;
+        widget.reject_visibility = visibility_failure; widget.reject_opacity = !visibility_failure;
+        assert(!control.Apply(&widget, true, 0.f));
+        widget.reject_visibility = widget.reject_opacity = false;
+        assert(control.Restore(&widget) && (widget.state == ui::State{4, .625f}));
+    }
+    {
+        Widget widget; ui::WidgetOverride control; widget.unreadable_after_write = true;
+        assert(!control.Apply(&widget, false, 0.f) && control.PendingRestore());
+        assert(!control.Restore(&widget)); widget.access = ui::Access::Live;
+        assert(control.Restore(&widget) && control.restored && widget.state.opacity == .625f);
+    }
+    {
+        Widget widget; ui::WidgetOverride control;
+        assert(control.Apply(&widget, true, 0.f)); widget.notify_opacity = true;
+        assert(control.Restore(&widget) && widget.state.opacity == .3f && widget.state.visibility == 4);
+    }
+    {
+        Widget widget; ui::WidgetOverride control;
+        assert(control.Apply(&widget, true, 0.f)); widget.access = ui::Access::Retired;
+        const auto writes = widget.writes;
+        assert(control.Restore(&widget) && !control.PendingRestore() && widget.writes == writes);
+    }
+    {
+        policy::Rule rule; rule.mode = 2; rule.delay_seconds = 3;
+        assert(!rule.reveal_focus); // Navigation reveal is opt-in.
+        rule.reveal_hover = rule.reveal_notification = rule.reveal_quest = rule.reveal_group_hover = true;
+        policy::Timer first, second;
+        assert(!first.Hidden(rule, 0, {}) && !second.Hidden(rule, 0, {}));
+        assert(first.Hidden(rule, 3000, {}) && second.Hidden(rule, 3000, {}));
+        policy::Signals signal; signal.hover = true;
+        assert(!first.Hidden(rule, 3100, signal) && second.Hidden(rule, 3100, {}));
+        signal = {}; signal.focus = true; // Slate and game navigation feed the same per-element policy.
+        assert(first.Hidden(rule, 8000, signal) && second.Hidden(rule, 8000, signal));
+        rule.reveal_focus = true;
+        assert(!first.Hidden(rule, 8000, signal));
+        assert(second.Hidden(rule, 8000, {})); // Focus does not reveal siblings.
+        signal = {}; signal.notification = true;
+        assert(!first.Hidden(rule, 12000, signal));
+        assert(!first.Hidden(rule, 50000, signal)); // Pending badge keeps revealing.
+        assert(first.Hidden(rule, 53000, {}));
+        signal = {}; signal.quest = true;
+        assert(!first.Hidden(rule, 54000, signal) && first.Hidden(rule, 57000, {}));
+        rule.mode = 1; assert(first.Hidden(rule, 58000, signal));
+        rule.mode = 0; assert(!first.Hidden(rule, 59000, {}));
+        rule.mode = 2; assert(!first.Hidden(rule, 60000, {}));
+    }
+    {
+        // Live editing keeps the original reveal time: transparency/option
+        // edits don't reveal hidden widgets, and a shorter delay applies now.
+        policy::Rule rule; rule.mode = 2; rule.delay_seconds = 15;
+        policy::Timer timer;
+        assert(!timer.Hidden(rule, 1000, {}));
+        rule.delay_seconds = 3;
+        assert(timer.Hidden(rule, 4000, {}));
+        rule.transparency = 40;
+        rule.reveal_focus = true;
+        assert(timer.Hidden(rule, 4001, {}));
+        policy::Signals signal; signal.focus = true;
+        assert(!timer.Hidden(rule, 4017, signal));
+        assert(timer.Hidden(rule, 7017, {}));
+        rule.delay_seconds = 10;
+        assert(!timer.Hidden(rule, 7018, {}));
+        assert(timer.Hidden(rule, 14017, {}));
+        rule.mode = 1;
+        assert(timer.Hidden(rule, 14018, {}));
+        rule.mode = 0;
+        assert(!timer.Hidden(rule, 14019, {}));
+    }
+    {
+        policy::Rule rule; rule.mode = 2; rule.delay_seconds = 3;
+        rule.reveal_hover = rule.reveal_focus = true;
+        policy::Timer timer;
+        // Missing observations are false, not a command to restore all widgets.
+        assert(!timer.Hidden(rule, 0, {}) && timer.Hidden(rule, 3000, {}));
+        policy::Signals group; group.group_hover = true;
+        assert(timer.Hidden(rule, 4000, group));
+        rule.reveal_group_hover = true;
+        assert(!timer.Hidden(rule, 4000, group));
+    }
+    std::cout << "Widget restoration, replacement, partial writes, auto-hide, hover, focus and event timers PASS\n";
+}

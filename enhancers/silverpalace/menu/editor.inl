@@ -10,6 +10,7 @@ std::vector<GraphicsControl> graphics_controls;
 constexpr size_t kConsoleGraphicsControlBase = 0;
 constexpr int kGraphicsHotkeyBase = 10000;
 constexpr int kWholeUiHotkey = 1;
+constexpr int kWidgetHotkeyBase = 100;
 std::atomic<bool> overlay_open{false};
 
 #include <rats/cvars/config.inl>
@@ -32,8 +33,15 @@ void ResetGraphicsControl(size_t index) {
     SaveCVars();
 }
 void SaveUISettings();
+void WidgetConfig(bool load, bool changed_only = false);
 void SetControlHotkey(int index, uint32_t chord) {
     if (index == kWholeUiHotkey) { whole_ui_hotkey = chord; SaveUISettings(); return; }
+    if (index >= kWidgetHotkeyBase && index < kWidgetHotkeyBase + static_cast<int>(widget_controls::group_config.size() + widget_controls::config.size())) {
+        const auto item = static_cast<size_t>(index - kWidgetHotkeyBase);
+        (item < widget_controls::group_config.size() ? widget_controls::group_config[item]
+            : widget_controls::config[item - widget_controls::group_config.size()]).hotkey = chord;
+        WidgetConfig(false); return;
+    }
     if (index < kGraphicsHotkeyBase || static_cast<size_t>(index - kGraphicsHotkeyBase) >= graphics_controls.size()) return;
     graphics_controls[index - kGraphicsHotkeyBase].hotkey = chord;
     SaveCVars();
@@ -41,6 +49,14 @@ void SetControlHotkey(int index, uint32_t chord) {
 hotkeys::Bindings GameHotkeys() {
     hotkeys::Bindings bindings;
     if (whole_ui_hotkey) bindings.push_back({kWholeUiHotkey, whole_ui_hotkey, "Hide UI"});
+    const auto groups = widget_controls::group_config.size();
+    for (size_t i = 0; i < groups + widget_controls::config.size(); ++i) {
+        const auto& control = i < groups ? widget_controls::group_config[i] : widget_controls::config[i - groups];
+        const auto shortcut = control.hotkey;
+        if (!shortcut) continue;
+        const auto label = i < groups ? std::string(ui_widgets::groups[i]) + " (group)" : ui_widgets::definitions[i - groups].label;
+        bindings.push_back({kWidgetHotkeyBase + static_cast<int>(i), shortcut, label});
+    }
     return bindings;
 }
 #include <rats/cvars/hotkey_widgets.inl>
@@ -51,6 +67,7 @@ void DrawPresetDescription(size_t) {} // No game-specific preset collection.
 
 std::atomic<reshade::api::effect_runtime*> shortcut_runtime{};
 hotkeys::Shortcuts shortcut_bindings;
+std::bitset<widget_controls::group_config.size() + widget_controls::config.size()> dirty_widgets;
 bool dirty_whole_ui = false, dirty_cvars = false;
 
 void ConfigureShortcuts() {
@@ -66,13 +83,39 @@ void FlushShortcutSettings() {
         reshade::set_config_value(nullptr, kConfigSection, "UI.HideAll", whole_ui_hidden);
         dirty_whole_ui = false;
     }
+    if (dirty_widgets.any()) WidgetConfig(false, true);
     if (dirty_cvars) { SaveCVars(); dirty_cvars = false; }
+}
+
+template<class Matches>
+void ToggleWidgets(Matches matches) {
+    std::array<bool, ui_widgets::groups.size()> toggled_groups{};
+    for (size_t i = 0; i < dirty_widgets.size(); ++i) {
+        const bool group = i < widget_controls::group_config.size();
+        const auto index = group ? i : i - widget_controls::group_config.size();
+        auto& control = group ? widget_controls::group_config[index] : widget_controls::config[index];
+        if (!matches(control)) continue;
+        // A child inheriting its group's toggle has already changed once.
+        if (!group && !control.independent && toggled_groups[ui_widgets::definitions[index].group]) continue;
+        if (!group && !control.independent) { control.rule = widget_controls::Effective(index); control.independent = true; }
+        if (control.rule.mode == 1) control.rule.mode = control.previous_mode;
+        else { control.previous_mode = control.rule.mode; control.rule.mode = 1; }
+        if (group) {
+            toggled_groups[index] = true;
+            for (size_t child = 0; child < widget_controls::config.size(); ++child)
+                if (ui_widgets::definitions[child].group == static_cast<int>(index)) widget_controls::Changed(child);
+        } else widget_controls::Changed(index);
+        dirty_widgets.set(i);
+    }
 }
 
 void PollHotkeys(reshade::api::effect_runtime* runtime) {
     if (runtime != shortcut_runtime.load()) return;
     const bool foreground = GetForegroundWindow() == runtime->get_hwnd();
     const bool overlay = overlay_open.load();
+    widget_controls::input_allowed.store(foreground && !overlay);
+    widget_controls::input_sample_time.store(GetTickCount64());
+
     if (!foreground) {
         hotkey_capture.Cancel();
         return;
@@ -97,6 +140,7 @@ void PollHotkeys(reshade::api::effect_runtime* runtime) {
         ui_next_bind = 0;
         dirty_whole_ui = true;
     }
+    if (ui_enabled) ToggleWidgets([&](const auto& control) { return pressed[control.hotkey]; });
     if (pressed.any()) dirty_cvars |= ApplyGraphicsHotkeys(pressed);
 }
 

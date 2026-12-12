@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "../ui_capture.hpp"
 #include "../ui_target.hpp"
+#include "../widget_focus.hpp"
+#include "../widget_events.hpp"
 #include <cassert>
 #include <iostream>
 
@@ -167,10 +169,28 @@ int main() {
         assert(buttons.size() == 1 && buttons.front().name == "StartButton");
         silverpalace::ui_hide::Target child(Read, buttons.front().binding);
         assert(child.OwnsRoot() && child.Read(&state) == silverpalace::ui_hide::Access::Live && state.opacity == .5f);
+        std::unordered_map<uintptr_t, capture::WidgetNode> hierarchy{{Fixture::Address(145), *root_node},
+            {Fixture::Address(147), canvas.front()}, {Fixture::Address(148), buttons.front()}};
+        const auto path = silverpalace::ui_widgets::FocusPath(Read, hierarchy, Fixture::Address(148));
+        assert((path == std::vector<uintptr_t>{Fixture::Address(148), Fixture::Address(147), Fixture::Address(145)}));
+        assert(std::find(path.begin(), path.end(), Fixture::Address(150)) == path.end()); // No sibling selection.
+        assert(silverpalace::ui_widgets::FocusPath(Read, hierarchy, Fixture::Address(150)).empty());
+        fixture.Put(Fixture::Address(148) + 0xf0, 0.f);
+        assert(silverpalace::ui_widgets::FocusPath(Read, hierarchy, Fixture::Address(148)) == path); // Auto-hidden remains navigable.
+        for (uint8_t visibility : {1,2}) {
+            fixture.Put(Fixture::Address(148) + 0xe9, visibility);
+            assert(silverpalace::ui_widgets::FocusPath(Read, hierarchy, Fixture::Address(148)).empty());
+        }
+        fixture.Put(Fixture::Address(148) + 0xe9, uint8_t{0});
+        fixture.Put(Fixture::Address(148) + 0xf0, .5f);
+        hierarchy.at(Fixture::Address(147)).parent = Fixture::Address(148);
+        assert(silverpalace::ui_widgets::FocusPath(Read, hierarchy, Fixture::Address(148)).empty()); // Broken/cyclic snapshot.
+        hierarchy.at(Fixture::Address(147)).parent = Fixture::Address(145);
         // Reparenting invalidates ownership without making the still-live object
         // unavailable for restoration. Restoring it cannot touch a replacement.
         fixture.Put(Fixture::Address(149) + 0x40, Fixture::Address(145));
         assert(!child.OwnsRoot() && child.Read(&state) == silverpalace::ui_hide::Access::Live);
+        assert(silverpalace::ui_widgets::FocusPath(Read, hierarchy, Fixture::Address(148)).empty());
         fixture.Put(Fixture::Address(149) + 0x40, Fixture::Address(147));
         assert(child.OwnsRoot());
         // Plain UMG panels/images often have no allocated weak serial. They
@@ -199,6 +219,53 @@ int main() {
         assert(!target.OwnsRoot() && target.Read(&state) == silverpalace::ui_hide::Access::Live);
         fixture.Put(Fixture::base + 0x20000 + 145 * sizeof(capture::Slot) + 16, int32_t{2});
         assert(target.Read(&state) == silverpalace::ui_hide::Access::Retired);
+    }
+    {
+        // A switcher's inactive page remains a live UObject tree. It must not
+        // reveal notifications/quests or report controller focus.
+        Fixture fixture;
+        fixture.Object(18, "WidgetSwitcher", 1, 3);
+        fixture.Put(Fixture::Address(18) + 0x40, Fixture::Address(6));
+        fixture.Put(Fixture::Address(18) + 0x58, int32_t{0x380});
+        fixture.AddFields(18, {{"ActiveWidgetIndex","IntProperty",0x200,4}});
+        fixture.Object(147, "RootSwitcher", 18, 146);
+        fixture.Put(Fixture::Address(147) + 0x200, int32_t{0});
+        fixture.Put(Fixture::base + 0x18c, fixture.cursor);
+        active = &fixture;
+        capture::Session session(Read, {{Fixture::base + 0x100,0x100}}, Fixture::base, fixture.data.size(), true);
+        for (unsigned i = 0; i < 1000 && !session.Done(); ++i) session.Step();
+        assert(session.MainWidget());
+        auto root = session.DescribeWidget(*session.MainWidget(), Fixture::Address(145), 0, {});
+        assert(root);
+        auto panel = session.Children(*root); assert(panel.size() == 1);
+        auto buttons = session.Children(panel.front()); assert(buttons.size() == 1);
+        assert(buttons.front().active_index_field == Fixture::Address(147) + 0x200 && buttons.front().active_index == 0);
+        std::unordered_map<uintptr_t, capture::WidgetNode> tree{{Fixture::Address(145), *root},
+            {Fixture::Address(147), panel.front()}, {Fixture::Address(148), buttons.front()}};
+        const auto unmodified = [](uintptr_t, silverpalace::ui_hide::State state) { return state; };
+        std::unordered_map<uintptr_t, bool> cache;
+        assert(silverpalace::ui_widgets::GameVisible(Read, tree, Fixture::Address(148), &cache, unmodified));
+        assert(!silverpalace::ui_widgets::FocusPath(Read, tree, Fixture::Address(148)).empty());
+        fixture.Put(Fixture::Address(147) + 0x200, int32_t{1}); cache.clear();
+        assert(!silverpalace::ui_widgets::GameVisible(Read, tree, Fixture::Address(148), &cache, unmodified));
+        assert(silverpalace::ui_widgets::FocusPath(Read, tree, Fixture::Address(148)).empty());
+        assert(silverpalace::ui_widgets::GameVisible(Read, tree, Fixture::Address(147), &cache, unmodified)); // Siblings/parent unaffected.
+        fixture.Put(Fixture::Address(147) + 0x200, int32_t{0});
+        fixture.Put(Fixture::Address(147) + 0xf0, 0.f); cache.clear();
+        assert(!silverpalace::ui_widgets::GameVisible(Read, tree, Fixture::Address(148), &cache, unmodified));
+        cache.clear();
+        assert(silverpalace::ui_widgets::GameVisible(Read, tree, Fixture::Address(148), &cache,
+            [](uintptr_t address, silverpalace::ui_hide::State state) {
+                if (address == Fixture::Address(147)) state.opacity = 1.f; // Owned auto-hide, not the game's intent.
+                return state;
+            }));
+        fixture.Put(Fixture::Address(145) + 0xe9, uint8_t{1}); cache.clear();
+        assert(!silverpalace::ui_widgets::GameVisible(Read, tree, Fixture::Address(148), &cache,
+            [](uintptr_t address, silverpalace::ui_hide::State state) {
+                if (address == Fixture::Address(147)) state.opacity = 1.f;
+                return state;
+            }));
+        assert(silverpalace::ui_widgets::FocusPath(Read, tree, Fixture::Address(148)).empty());
     }
     {
         // Generated list entries are not UPanelWidget Slots. Follow only the

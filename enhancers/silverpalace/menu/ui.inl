@@ -1,14 +1,126 @@
 // SPDX-License-Identifier: MIT
+void WidgetConfig(bool load, bool changed_only) {
+    // The first widget build saved Focus=true for every row, even untouched
+    // ones. Migrate that default once; subsequent explicit choices are kept.
+    bool focus_opt_in = false;
+    bool migrated = false;
+    if (load) reshade::get_config_value(nullptr, kConfigSection, "UI.Widget.FocusOptIn", focus_opt_in);
+    const auto field = [&](const std::string& prefix, const char* name, auto* value) {
+        const auto key = prefix + name;
+        if (load) reshade::get_config_value(nullptr, kConfigSection, key.c_str(), *value);
+        else reshade::set_config_value(nullptr, kConfigSection, key.c_str(), *value);
+    };
+    for (size_t i = 0; i < widget_controls::group_config.size() + widget_controls::config.size(); ++i) {
+        if (changed_only && !dirty_widgets[i]) continue;
+        const bool group = i < widget_controls::group_config.size();
+        const auto index = group ? i : i - widget_controls::group_config.size();
+        auto& control = group ? widget_controls::group_config[index] : widget_controls::config[index];
+        auto prefix = std::string("UI.Widget.") + (group ? "Group" + std::to_string(index) : ui_widgets::definitions[index].id) + ".";
+        if (load && !group && ui_widgets::definitions[index].legacy_settings
+            && !reshade::get_config_value(nullptr, kConfigSection, (prefix + "Independent").c_str(), control.independent)) {
+            // Split old toolbar rules into their constituent entries. Existing
+            // toolbar shortcuts continue toggling that same set of buttons;
+            // each entry can subsequently be rebound independently.
+            prefix = std::string("UI.Widget.") + ui_widgets::definitions[index].legacy_settings + ".";
+            migrated = true;
+        }
+        field(prefix, "Independent", &control.independent);
+        field(prefix, "Mode", &control.rule.mode);
+        field(prefix, "Transparency", &control.rule.transparency);
+        field(prefix, "Delay", &control.rule.delay_seconds);
+        field(prefix, "Hover", &control.rule.reveal_hover);
+        field(prefix, "GroupHover", &control.rule.reveal_group_hover);
+        field(prefix, "Focus", &control.rule.reveal_focus);
+        if (load && !focus_opt_in) {
+            control.rule.reveal_focus = false;
+            reshade::set_config_value(nullptr, kConfigSection, (prefix + "Focus").c_str(), false);
+        }
+        field(prefix, "Notification", &control.rule.reveal_notification);
+        field(prefix, "Quest", &control.rule.reveal_quest);
+        field(prefix, "Hotkey", &control.hotkey);
+        field(prefix, "PreviousMode", &control.previous_mode);
+        if (load) {
+            control.rule.mode = std::clamp(control.rule.mode, 0, 2);
+            control.rule.transparency = std::clamp(control.rule.transparency, 0, 100);
+            control.rule.delay_seconds = std::clamp(control.rule.delay_seconds, 3, 300);
+            if (control.previous_mode != 0 && control.previous_mode != 2) control.previous_mode = 0;
+            if (!hotkeys::Valid(control.hotkey)) control.hotkey = 0;
+            if (control.rule.mode || control.rule.transparency) widget_controls::interested = true;
+        }
+    }
+    dirty_widgets.reset();
+    if (!changed_only) reshade::set_config_value(nullptr, kConfigSection, "UI.Widget.FocusOptIn", true);
+    if (load && migrated) WidgetConfig(false);
+}
+void DrawWidgetControls() {
+    namespace widgets = rats::ui::widgets;
+    static widgets::MenuState menu;
+    static const std::vector<const char*> groups(ui_widgets::groups.begin(), ui_widgets::groups.end());
+    std::vector<widgets::MenuRow> rows;
+    std::vector<size_t> indices;
+    const auto capabilities = [](size_t index) {
+        auto caps = ui_widgets::definitions[index].capabilities;
+        if (!widget_controls::input.HoverReady()) caps &= ~(widgets::Hover | widgets::GroupHover);
+        if (!widget_controls::input.FocusReady() || !widget_controls::navigation.Ready()) caps &= ~widgets::Focus;
+        return caps;
+    };
+    widget_controls::interested = true;
+    for (size_t group = 0; group < groups.size(); ++group) {
+        unsigned caps = 0; bool available = false;
+        for (size_t i = 0; i < widget_controls::config.size(); ++i) if (ui_widgets::definitions[i].group == static_cast<int>(group)) {
+            caps |= capabilities(i); available |= widget_controls::counts[i] != 0;
+        }
+        // Group IDs are fixed labels; child IDs are stable configuration keys.
+        rows.push_back({groups[group], "Group defaults", static_cast<int>(group), widget_controls::group_config[group].rule, caps, true, true, available});
+        indices.push_back(group);
+        for (size_t i = 0; i < widget_controls::config.size(); ++i) {
+            const auto& definition = ui_widgets::definitions[i];
+            if (definition.group != static_cast<int>(group)) continue;
+            const auto& state = widget_controls::config[i];
+            rows.push_back({definition.id, definition.label, definition.group, widget_controls::Effective(i), capabilities(i),
+                false, state.independent, widget_controls::counts[i] != 0, widget_controls::hidden[i],
+                !widget_controls::counts[i] ? "Not present in the current screen" : widget_controls::item_status[i].empty() ? "Game default" : widget_controls::item_status[i].c_str()});
+            indices.push_back(widget_controls::group_config.size() + i);
+        }
+    }
+    rats::ui::StatusText(widget_controls::status.c_str());
+    widgets::DrawMenu(&menu, groups, &rows, [&](int row_index, bool inheritance) {
+        const auto index = indices[row_index]; auto& row = rows[row_index];
+        if (index < widget_controls::group_config.size()) {
+            widget_controls::group_config[index].rule = row.rule;
+            for (size_t i = 0; i < widget_controls::config.size(); ++i) if (ui_widgets::definitions[i].group == static_cast<int>(index)) widget_controls::Changed(i);
+        } else {
+            const auto element = index - widget_controls::group_config.size();
+            auto& control = widget_controls::config[element];
+            if (inheritance && row.independent) control.rule = widget_controls::Effective(element);
+            control.independent = row.independent;
+            if (!inheritance) control.rule = row.rule;
+            row.rule = widget_controls::Effective(element); widget_controls::Changed(element);
+        }
+        WidgetConfig(false);
+    }, [&](int row_index) {
+        const auto index = indices[row_index];
+        auto& control = index < widget_controls::group_config.size() ? widget_controls::group_config[index] : widget_controls::config[index - widget_controls::group_config.size()];
+        const int id = kWidgetHotkeyBase + static_cast<int>(index);
+        DrawHotkeyBinding(id, control.hotkey);
+    });
+    if (widget_controls::input.attempted && (!widget_controls::input.HoverReady() || !widget_controls::input.FocusReady() || !widget_controls::navigation.Ready())) {
+        rats::ui::StatusText("Unresolved hover / focus options are omitted. Binding details are under Widget inspection.");
+        if (ImGui::Button("Retry widget input binding")) widget_controls::input.attempted = false;
+    }
+}
 void SaveUISettings() {
     reshade::set_config_value(nullptr, kConfigSection, "UI.Enabled", ui_enabled);
     reshade::set_config_value(nullptr, kConfigSection, "UI.HideAll", whole_ui_hidden);
     reshade::set_config_value(nullptr, kConfigSection, "UI.HideAllHotkey", whole_ui_hotkey);
+    WidgetConfig(false);
 }
 void LoadUISettings() {
     reshade::get_config_value(nullptr, kConfigSection, "UI.Enabled", ui_enabled);
     reshade::get_config_value(nullptr, kConfigSection, "UI.HideAll", whole_ui_hidden);
     reshade::get_config_value(nullptr, kConfigSection, "UI.HideAllHotkey", whole_ui_hotkey);
     if (!hotkeys::Valid(whole_ui_hotkey)) whole_ui_hotkey = 0;
+    WidgetConfig(true);
 }
 bool DrawUI(reshade::api::effect_runtime*, const char* search) {
     const auto matches = [&](const char* keywords) {
@@ -16,9 +128,10 @@ bool DrawUI(reshade::api::effect_runtime*, const char* search) {
             [](unsigned char a, unsigned char b) { return std::tolower(a) == std::tolower(b); }) != keywords + std::strlen(keywords);
     };
     const bool visibility = matches("UI Visibility Enable UI controls Hide UI Hotkey Reset UI settings");
+    const bool widgets = matches("Individual widgets HUD Minimap Quest Log Menu Buttons Combat Team List Chat Prompts Story Welcome Screen UID Ping Transparency Auto-hide Hover Focus Controller Notifications");
     const bool inspection = matches("Widget inspection Capture active UI widgets read-only UI manager hierarchy");
     const std::lock_guard lock(probe::callback_mutex);
-    if (visibility) {
+    if (visibility || widgets) {
         ImGui::SeparatorText("UI Visibility");
         rats::ui::VisibilityMenu controls;
         controls.enabled = ui_enabled; controls.hidden = whole_ui_hidden;
@@ -27,7 +140,10 @@ bool DrawUI(reshade::api::effect_runtime*, const char* search) {
         controls.set_enabled = [](bool enabled) { ui_enabled = enabled; SaveUISettings(); };
         controls.set_hidden = [](bool hidden) { whole_ui_hidden = hidden; ui_failed = false; ui_next_bind = 0; SaveUISettings(); };
         controls.draw_hotkey = [] { DrawHotkeyBinding(kWholeUiHotkey, whole_ui_hotkey); };
+        controls.draw_widgets = DrawWidgetControls;
         controls.reset = [] {
+            widget_controls::group_config = {}; widget_controls::config = {};
+            for (size_t i = 0; i < widget_controls::config.size(); ++i) widget_controls::Changed(i);
             whole_ui_hidden = false; whole_ui_hotkey = 0; hotkey_capture.Cancel(); SaveUISettings();
         };
         rats::ui::DrawVisibilityMenu(controls);
@@ -42,6 +158,10 @@ bool DrawUI(reshade::api::effect_runtime*, const char* search) {
         ImGui::EndDisabled();
         ImGui::TextWrapped("Captures the live manager's widget hierarchy to ReShade.log. Hidden subtrees and widget text are omitted. Turn off Hide UI before capturing.");
         rats::ui::StatusText(widget_capture_status.c_str());
+        rats::ui::StatusText(!widget_controls::input.attempted ? "Hover / keyboard focus: not resolved"
+            : widget_controls::input.HoverReady() && widget_controls::input.FocusReady()
+                ? "Native mouse and keyboard focus resolved" : "Hover / keyboard focus: binding incomplete");
+        rats::ui::StatusText(widget_controls::navigation_status.c_str());
     }
-    return visibility || inspection;
+    return visibility || widgets || inspection;
 }

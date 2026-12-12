@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+#include <rats/widget_visibility.hpp>
+#include <array>
+#include <string_view>
+namespace silverpalace::ui_widgets {
+namespace widgets = rats::ui::widgets;
+inline constexpr std::array<const char*, 10> groups{"Connection / Account", "Minimap", "Quest Log", "Menu Buttons", "Combat HUD", "Team List", "Chat", "Prompts", "Story", "Welcome Screen"};
+struct Definition {
+    const char* id; const char* label; int group; const char* owner; const char* child; unsigned capabilities;
+    const char* additional_child = nullptr;
+    const char* focus_parent = nullptr;
+    const char* icon_resource = nullptr;
+    const char* legacy_settings = nullptr;
+    const char* input_peer = nullptr;
+    unsigned quest_sources = 0, quest_watch = 0;
+    bool notification_self = false;
+};
+enum QuestSource : unsigned { MainQuest = 1, PointOfInterest = 2, Dungeon = 4 };
+inline constexpr unsigned visual = widgets::Transparency;
+inline constexpr unsigned automatic = visual | widgets::AutoHide;
+inline constexpr unsigned basic = widgets::Hover | widgets::GroupHover | widgets::Focus | widgets::AutoHide | widgets::Transparency;
+// Asset classes and exact child names from the installed UI JSON, SMC widget
+// registrations and Lua controllers. Resolve only below the live manager root.
+inline constexpr Definition definitions[]{
+    {"uid", "UID", 0, "/Game/StartUpDev/UI/UIBP_P/CommonUI/UMG_Common_BottomPlayerInfo.UMG_Common_BottomPlayerInfo_C", "Txt_UIDContent", visual},
+    {"ping", "Ping", 0, "/Game/StartUpDev/UI/UIBP_P/CommonUI/UMG_Common_BottomPlayerInfo.UMG_Common_BottomPlayerInfo_C", "WidgetSwitcher_Signal", visual},
+    {"test-label", "Test build label", 0, "/Game/StartUpDev/UI/UIBP_P/CommonUI/UMG_Common_BottomPlayerInfo.UMG_Common_BottomPlayerInfo_C", "Txt_TestTips", visual},
+    {"minimap", "Minimap", 1, "/Game/UI/Common/UIBP_P/MainModule_BigWorld/SM_BW_SmallMap/UMG_MiniMap.UMG_MiniMap_C", "UMG_MapView", automatic | widgets::Hover | widgets::GroupHover | widgets::Quest, nullptr, nullptr, nullptr, nullptr, "Button_MiniMap", MainQuest | PointOfInterest},
+    {"minimap-player", "Minimap player marker", 1, "/Game/UI/Common/UIBP_P/MainModule_BigWorld/SM_BW_SmallMap/UMG_MiniMap.UMG_MiniMap_C", "Hero", automatic | widgets::Hover | widgets::GroupHover | widgets::Quest, nullptr, nullptr, nullptr, nullptr, "Button_MiniMap", MainQuest | PointOfInterest},
+    {"weather", "Weather button", 1, "/Game/UI/Common/UIBP_P/MainModule_BigWorld/SM_BW_SmallMap/UMG_MiniMap.UMG_MiniMap_C", "Btn_Weather", basic | 0},
+    {"radar", "Battle radar", 1, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_BattleRadarUI/UMG_BattleRadarUI_MiniMap.UMG_BattleRadarUI_MiniMap_C", "", visual},
+    {"quest", "Quest log", 2, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_TaskSystem/UMG_TaskDisplay_area_New.UMG_TaskDisplay_area_New_C", "Task_QuestMain", basic | widgets::Quest, nullptr, nullptr, nullptr, nullptr, nullptr, MainQuest, MainQuest},
+    {"poi", "Point-of-interest objectives", 2, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_TaskSystem/UMG_TaskDisplay_area_New.UMG_TaskDisplay_area_New_C", "Task_POI", basic | widgets::Quest, nullptr, nullptr, nullptr, nullptr, nullptr, PointOfInterest, PointOfInterest},
+    {"quest-new", "New quest notice", 2, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_TaskSystem/UMG_TaskDisplay_area_New.UMG_TaskDisplay_area_New_C", "Panel_Task_New", automatic | widgets::GroupHover | widgets::Quest, nullptr, nullptr, nullptr, nullptr, nullptr, MainQuest, 0},
+    {"dungeon-objectives", "Dungeon objectives", 2, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_GameDungeonUI/UMG_Dungeon_Task.UMG_Dungeon_Task_C", "", automatic | widgets::GroupHover | widgets::Quest, nullptr, nullptr, nullptr, nullptr, nullptr, Dungeon, Dungeon},
+    // C_ActivityListTable / C_ActivityListLeftTable and c_UMG_ActivityButtonList
+    // assign these Image brushes. Recycled entries use icon identity, not order.
+    {"activity-1", "Main menu", 3, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UIController/UMG_Activity_Button_2K.UMG_Activity_Button_2K_C", "", basic | widgets::Notification, nullptr, nullptr, "/Game/UI/Common/Atlas/Sprites/CommonSubModule/UIController/WorldHUD_Icon/icon_hud_lukou_caidan.icon_hud_lukou_caidan", "activity-expanded"},
+    {"activity-2", "Characters", 3, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UIController/UMG_Activity_Button_2K.UMG_Activity_Button_2K_C", "", basic | widgets::Notification, nullptr, nullptr, "/Game/UI/Common/Atlas/Sprites/CommonSubModule/UIController/WorldHUD_Icon/icon_hud_lukou_juese.icon_hud_lukou_juese", "activity-expanded"},
+    {"activity-3", "Backpack", 3, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UIController/UMG_Activity_Button_2K.UMG_Activity_Button_2K_C", "", basic | widgets::Notification, nullptr, nullptr, "/Game/UI/Common/Atlas/Sprites/CommonSubModule/UIController/WorldHUD_Icon/icon_hud_lukou_beibao.icon_hud_lukou_beibao", "activity-expanded"},
+    {"activity-4", "Team setup", 3, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UIController/UMG_Activity_Button_2K.UMG_Activity_Button_2K_C", "", basic | widgets::Notification, nullptr, nullptr, "/Game/UI/Common/Atlas/Sprites/CommonSubModule/UIController/WorldHUD_Icon/icon_hud_lukou_biandui.icon_hud_lukou_biandui", "activity-expanded"},
+    {"activity-5", "Gacha", 3, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UIController/UMG_Activity_Button_2K.UMG_Activity_Button_2K_C", "", basic | widgets::Notification, nullptr, nullptr, "/Game/UI/Common/Atlas/Sprites/CommonSubModule/UIController/WorldHUD_Icon/icon_hud_gacha.icon_hud_gacha", "activity-expanded"},
+    {"activity-6", "Detective Guide", 3, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UIController/UMG_Activity_Button_2K.UMG_Activity_Button_2K_C", "", basic | widgets::Notification, nullptr, nullptr, "/Game/UI/Common/Atlas/Sprites/CommonSubModule/UIController/WorldHUD_Icon/icon_hud_fuben.icon_hud_fuben", "activity-expanded"},
+    {"activity-7", "Events", 3, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UIController/UMG_Activity_Button_2K.UMG_Activity_Button_2K_C", "", basic | widgets::Notification, nullptr, nullptr, "/Game/UI/Common/Atlas/Sprites/CommonSubModule/UIController/WorldHUD_Icon/icon_hud_huodong.icon_hud_huodong", "activity-expanded"},
+    {"activity-8", "Battle pass", 3, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UIController/UMG_Activity_Button_2K.UMG_Activity_Button_2K_C", "", basic | widgets::Notification, nullptr, nullptr, "/Game/UI/Common/Atlas/Sprites/CommonSubModule/UIController/WorldHUD_Icon/icon_hud_battlepass.icon_hud_battlepass", "activity-expanded"},
+    {"activity-9", "Beginner objectives", 3, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UIController/UMG_Activity_Button_2K.UMG_Activity_Button_2K_C", "", basic | widgets::Notification, nullptr, nullptr, "/Game/UI/Common/Atlas/Sprites/CommonSubModule/UIController/WorldHUD_Icon/icon_hud_lukou_Beginner.icon_hud_lukou_Beginner", "activity-expanded"},
+    {"activity-10", "Clue board", 3, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UIController/UMG_Activity_Button_2K.UMG_Activity_Button_2K_C", "", basic, nullptr, nullptr, "/Game/UI/Common/Atlas/Sprites/CommonSubModule/UIController/WorldHUD_Icon/icon_hud_ClueBoard.icon_hud_ClueBoard", "activity"},
+    {"activity-11", "Team characters", 3, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UIController/UMG_Activity_Button_2K.UMG_Activity_Button_2K_C", "", basic, nullptr, nullptr, "/Game/UI/Common/Atlas/Sprites/CommonSubModule/UIController/WorldHUD_Icon/icon_hud_Character.icon_hud_Character", "activity"},
+    {"activity-12", "Build browser", 3, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UIController/UMG_Activity_Button_2K.UMG_Activity_Button_2K_C", "", basic, nullptr, nullptr, "/Game/UI/Common/Atlas/Sprites/CommonSubModule/UIController/WorldHUD_Icon/icon_hud_Build_Browsing.icon_hud_Build_Browsing", "activity"},
+    {"activity-13", "Activators", 3, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UIController/UMG_Activity_Button_2K.UMG_Activity_Button_2K_C", "", basic, nullptr, nullptr, "/Game/UI/Common/Atlas/Sprites/CommonSubModule/UIController/WorldHUD_Icon/icon_hud_Catalyst.icon_hud_Catalyst", "activity"},
+    {"activity-left-1", "Tutorials", 3, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UIController/UMG_Activity_Button_Left.UMG_Activity_Button_Left_C", "", basic, nullptr, nullptr, "/Game/UI/Common/Atlas/Sprites/CommonSubModule/UIController/WorldHUD_Icon/icon_hud_Tutorial.icon_hud_Tutorial", "activity-left"},
+    {"payment-due", "Payment due notice", 3, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UIController/UMG_ActivityButtonList_2K.UMG_ActivityButtonList_2K_C", "PaymentDue", basic | widgets::Notification, nullptr, nullptr, nullptr, nullptr, nullptr, 0, 0, true},
+    {"menu-toggle", "Expand / collapse menu button", 3, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UIController/UMG_ActivityButtonList_2K.UMG_ActivityButtonList_2K_C", "Btn_Toggle", basic | widgets::Notification},
+    {"menu-quit", "Main menu button", 3, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UIController/UMG_Controller_Quit.UMG_Controller_Quit_C", "", basic | 0},
+    {"health", "Health bar", 4, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UIController/UMG_HealthBar.UMG_HealthBar_C", "", visual},
+    {"buffs", "Buff icons", 4, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UIController/UMG_CharacterBuff.UMG_CharacterBuff_C", "", visual},
+    {"status", "Character status bar", 4, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UIController/UMG_StatusBar.UMG_StatusBar_C", "", visual},
+    {"stamina", "Stamina bar", 4, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_CharacterSkillsUI/Common/UMG_Skills_StaminaBar.UMG_Skills_StaminaBar_C", "", visual},
+    {"reactor", "Reactor gauge", 4, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UIController/UMG_ReactorWidget_Character.UMG_ReactorWidget_Character_C", "", visual},
+    {"party-1", "Party member 1", 5, "/Game/UI/PC/UIBP_P/CommonSubModule/SubModule_UIController/UMG_MainHeadList_PC.UMG_MainHeadList_PC_C", "HeadListItem01", visual},
+    {"party-2", "Party member 2", 5, "/Game/UI/PC/UIBP_P/CommonSubModule/SubModule_UIController/UMG_MainHeadList_PC.UMG_MainHeadList_PC_C", "HeadListItem02", visual},
+    {"party-3", "Party member 3", 5, "/Game/UI/PC/UIBP_P/CommonSubModule/SubModule_UIController/UMG_MainHeadList_PC.UMG_MainHeadList_PC_C", "HeadListItem03", visual},
+    {"party-4", "Party member 4", 5, "/Game/UI/PC/UIBP_P/CommonSubModule/SubModule_UIController/UMG_MainHeadList_PC.UMG_MainHeadList_PC_C", "HeadListItem04", visual},
+    {"party-activator", "Activator", 5, "/Game/UI/PC/UIBP_P/CommonSubModule/SubModule_UIController/UMG_MainHeadList_PC.UMG_MainHeadList_PC_C", "ActivatorItem", visual},
+    {"chat", "Chat entry", 6, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UIController/UMG_Chat_Entry.UMG_Chat_Entry_C", "", basic | widgets::Notification},
+    {"operation-1", "Operation prompt 1", 7, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UIController/UMG_Common_Operation.UMG_Common_Operation_C", "UMG_CommonActionEntry_Operation1", visual},
+    {"operation-2", "Operation prompt 2", 7, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UIController/UMG_Common_Operation.UMG_Common_Operation_C", "UMG_CommonActionEntry_Operation2", visual},
+    {"operation-3", "Operation prompt 3", 7, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UIController/UMG_Common_Operation.UMG_Common_Operation_C", "UMG_CommonActionEntry_Operation3", visual},
+    {"operation-4", "Operation prompt 4", 7, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UIController/UMG_Common_Operation.UMG_Common_Operation_C", "UMG_CommonActionEntry_Operation4", visual},
+    {"operation-5", "Operation prompt 5", 7, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UIController/UMG_Common_Operation.UMG_Common_Operation_C", "UMG_CommonActionEntry_Operation5", visual},
+    {"operation-6", "Operation prompt 6", 7, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UIController/UMG_Common_Operation.UMG_Common_Operation_C", "UMG_CommonActionEntry_Operation6", visual},
+    {"operation-7", "Operation prompt 7", 7, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UIController/UMG_Common_Operation.UMG_Common_Operation_C", "UMG_CommonActionEntry_Operation7", visual},
+    {"trace-info", "Navigation hint", 7, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UIController/TraceInfo/UMG_HUDCommon_TraceInfo_New.UMG_HUDCommon_TraceInfo_New_C", "", visual},
+    {"countdown", "HUD countdown", 7, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UIController/Countdown/UMG_HUD_Countdown_New.UMG_HUD_Countdown_New_C", "", visual},
+    {"story-Btn_AutoPlay", "Dialogue autoplay", 8, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_Scenario/Scenario_Customize/UMG_Scenario_Skip.UMG_Scenario_Skip_C", "Btn_AutoPlay", basic | 0},
+    {"story-Btn_Photo", "Dialogue photo", 8, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_Scenario/Scenario_Customize/UMG_Scenario_Skip.UMG_Scenario_Skip_C", "Btn_Photo", basic | 0},
+    {"story-Btn_Review", "Dialogue history", 8, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_Scenario/Scenario_Customize/UMG_Scenario_Skip.UMG_Scenario_Skip_C", "Btn_Review", basic | 0},
+    {"story-Btn_Skip", "Skip dialogue", 8, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_Scenario/Scenario_Customize/UMG_Scenario_Skip.UMG_Scenario_Skip_C", "Btn_Skip", basic | 0},
+    {"dialogue-SPRichTextBlock_Hypertext", "Dialogue text", 8, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_Scenario/UMG_Scenario_Dialogue.UMG_Scenario_Dialogue_C", "SPRichTextBlock_Hypertext", visual},
+    {"dialogue-Txt_Operation_Prompt", "Dialogue input prompt", 8, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_Scenario/UMG_Scenario_Dialogue.UMG_Scenario_Dialogue_C", "Txt_Operation_Prompt", visual},
+    {"dialogue-UMG_Scenario_InteractingObjectList", "Dialogue choices", 8, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_Scenario/UMG_Scenario_Dialogue.UMG_Scenario_Dialogue_C", "UMG_Scenario_InteractingObjectList", basic | 0},
+    // Visible welcome-screen tools. Keep Button_Start's input-only surface
+    // separate from the toolbar's actual visuals.
+    {"welcome-Btn_Change", "Switch account", 9, "/Game/UI/Common/UIBP_P/MainModule_LoginV1/SM_LV1_UserLogin/UMG_UserLogin_Main.UMG_UserLogin_Main_C", "Btn_Change", basic | 0},
+    {"welcome-Btn_Exit", "Exit game", 9, "/Game/UI/Common/UIBP_P/MainModule_LoginV1/SM_LV1_UserLogin/UMG_UserLogin_Main.UMG_UserLogin_Main_C", "Btn_Exit", basic | 0},
+    // The controller registers the announcement badge outside Btn_Notice.
+    // Panel_Notice owns both visuals; keep the existing setting/shortcut ID.
+    {"welcome-Btn_Notice", "Bulletins", 9, "/Game/UI/Common/UIBP_P/MainModule_LoginV1/SM_LV1_UserLogin/UMG_UserLogin_Main.UMG_UserLogin_Main_C", "Panel_Notice", basic | widgets::Notification},
+    {"welcome-Btn_Setting", "Settings", 9, "/Game/UI/Common/UIBP_P/MainModule_LoginV1/SM_LV1_UserLogin/UMG_UserLogin_Main.UMG_UserLogin_Main_C", "Btn_Setting", basic},
+    {"welcome-Btn_ResRestore", "Repair resources", 9, "/Game/UI/Common/UIBP_P/MainModule_LoginV1/SM_LV1_UserLogin/UMG_UserLogin_Main.UMG_UserLogin_Main_C", "Btn_ResRestore", basic},
+    {"welcome-background", "Controller side bar", 9, "/Game/UI/Common/UIBP_P/MainModule_LoginV1/SM_LV1_UserLogin/UMG_UserLogin_Main.UMG_UserLogin_Main_C", "Overlay_ButtonList/Img_Right_BG", widgets::GroupHover | widgets::Focus | widgets::AutoHide | widgets::Transparency, "Overlay_ButtonList/FrameFocus", "Overlay_ButtonList"},
+    {"welcome-server", "Server selector", 9, "/Game/UI/Common/UIBP_P/MainModule_LoginV1/SM_LV1_UserLogin/UMG_UserLogin_login.UMG_UserLogin_login_C", "Panel_Server", basic},
+    {"welcome-start-prompt", "Start prompt", 9, "/Game/UI/Common/UIBP_P/MainModule_LoginV1/SM_LV1_UserLogin/UMG_UserLogin_login.UMG_UserLogin_login_C", "TextBlock_Start", widgets::GroupHover | widgets::AutoHide | widgets::Transparency, "InputPrompt_GameStart"},
+    {"controller-action-bar", "Controller action bar", 7, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UINavigationActionBar/UMG_ActionBar_Gamepad.UMG_ActionBar_Gamepad_C", "", visual},
+};
+}
