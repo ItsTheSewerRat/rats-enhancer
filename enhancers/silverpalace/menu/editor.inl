@@ -120,10 +120,10 @@ void PollHotkeys(reshade::api::effect_runtime* runtime) {
 
     // XInput queries for disconnected pads can block. Do not hold the game
     // callback lock or query any controllers for keyboard-only setups.
-    using GetControllerState = DWORD(WINAPI*)(DWORD, XINPUT_STATE*);
+    using GetControllerState = decltype(&XInputGetState);
     static const auto controller_state = []() -> GetControllerState {
         const auto module = LoadLibraryExW(L"XInput1_4.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-        return module ? reinterpret_cast<GetControllerState>(GetProcAddress(module, "XInputGetState")) : nullptr;
+        return module ? std::bit_cast<GetControllerState>(GetProcAddress(module, "XInputGetState")) : nullptr;
     }();
     static std::array<uint16_t, 4> controller_before{};
     static std::array<bool, 4> controller_seen{};

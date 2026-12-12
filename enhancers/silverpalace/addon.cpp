@@ -10,6 +10,7 @@
 #include <rats/inline_hook.hpp>
 #include <rats/cvars/hotkeys.hpp>
 #include <atomic>
+#include <bit>
 #include <cctype>
 #include <cfloat>
 #include <climits>
