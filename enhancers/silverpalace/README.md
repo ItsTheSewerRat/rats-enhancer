@@ -1,12 +1,26 @@
 # Silver Palace Enhancer
 
-A standalone Windows x64 ReShade addon for the Silver Palace shipping client. Open **Silver Palace Enhancer → System & About** in the ReShade overlay to see the active graphics API, GPU, Windows GPU driver, backbuffer size and format, and the presentation color space reported by ReShade.
+Customize Silver Palace’s HUD and fine-tune graphics in real time from the ReShade overlay.
 
-The **UI** page provides Hide UI and a shared widget editor with group defaults and individual overrides, including UID, ping, quest entries, HUD elements and buttons. Controls support transparency, auto-hide, mouse hover, keyboard/controller focus, quest updates and notification reveals where applicable. Keyboard/mouse shortcuts and controller button combinations can toggle controls. Settings persist between launches; disabling overrides restores owned visibility and opacity while preserving newer game changes. The **CVars** page provides live Unreal Engine console-variable editing.
+## Features
 
-Gameplay menu buttons are individually identified from the game's configured icons, including recycled list entries. Quest reveals track the relevant main quest, point-of-interest or dungeon panel; eligible buttons reveal while their notification is visible. Passive visuals offer Hide and transparency. Input-only surfaces and invisible layout helpers are excluded from visual controls.
+**HUD and menus**
 
-Welcome-screen hiding, restoration, hover and controller-focus reveal have been tested in game. Gameplay bindings are based on the packaged UI/Lua and configuration tables and still need gameplay verification. Widgets absent from the current screen are marked unavailable.
+- Hide the entire UI or individual elements like the UID, ping indicator and minimap.
+- Set transparency and auto-hide delays for groups or individual elements.
+- Reveal hidden buttons by hovering over them or navigating to them with a keyboard or controller.
+- Show the quest log on updates and reveal menu buttons with new notifications.
+
+**Live CVar editor**
+
+- Read and edit Unreal Engine graphics CVars individually or in batches.
+- Link multiple CVars to a single slider, toggle or dropdown.
+- Save presets and share setups through the clipboard.
+
+**Shortcuts**
+
+- Assign keyboard or mouse shortcuts to individual UI elements and CVar overrides. You can also share a shortcut across actions.
+- Bind controller button combinations to individual UI elements.
 
 ## Installation
 
