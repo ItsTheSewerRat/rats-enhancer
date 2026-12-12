@@ -6,7 +6,7 @@ import sys
 
 GAME_SCOPES = ("arknights", "endfield", "endfield-legacy", "silverpalace", "wuwa", "wuwa-cloud-test")
 FOLDER_SCOPES = ("scripts", "enhancers", "external", "cmake", "shared", "tests")
-FEATURE_SCOPES = ("ui", "release", "ci")
+FEATURE_SCOPES = ("ui", "hotkeys", "release", "ci")
 SCOPES = (*GAME_SCOPES, *FOLDER_SCOPES, *FEATURE_SCOPES)
 SUBJECT = re.compile(
     r"(?:feat|fix|docs|style|refactor|perf|test|chore)"

@@ -19,12 +19,18 @@ def version_parts(version):
     return parts
 
 
-def should_publish(previous, current):
+def should_publish(previous, current, *, game=None, introducing_notes=False):
     current_parts = version_parts(current)
     if previous is None:
         return True
     previous_parts = version_parts(previous)
     if current_parts < previous_parts:
+        # The collection migration assigned packaging-only numbers to these two games.
+        if introducing_notes and (game, previous, current) in {
+            ("endfield", "1.7.2", "1.7.1"),
+            ("wuwa", "1.3.6", "1.3.5"),
+        }:
+            return True
         raise ValueError(f"Game version decreased from {previous} to {current}")
     return current_parts != previous_parts
 
@@ -40,12 +46,48 @@ def release_plan(before, head):
         game = match[1]
         info = json.loads(run("git", "show", f"{head}:{path}"))
         previous = json.loads(run("git", "show", f"{before}:{path}")).get("version") if path in previous_paths else None
-        if should_publish(previous, info["version"]):
+        notes = notes_path(game, info["version"]).as_posix()
+        if should_publish(previous, info["version"], game=game,
+                          introducing_notes=notes in paths and notes not in previous_paths):
             yield game, info
+
+
+def notes_path(game, version):
+    version_parts(version)
+    return Path("enhancers") / game / "releases" / f"{version}.md"
+
+
+def require_notes(path):
+    if not path.is_file() or not path.read_text(encoding="utf-8").strip():
+        raise ValueError(f"Missing or empty release notes: {path}")
+    return path
+
+
+def changed_notes(before, head):
+    if before and before.strip("0"):
+        paths = run("git", "diff", "--name-only", "--diff-filter=AM", "--no-renames", before, head, "--", "enhancers")
+    else:
+        paths = run("git", "ls-tree", "-r", "--name-only", head, "enhancers")
+    for path in paths.splitlines():
+        match = re.fullmatch(r"enhancers/([a-z0-9-]+)/releases/(.+)\.md", path)
+        if match:
+            game, version = match.groups()
+            yield f"{game}-v{version}", require_notes(notes_path(game, version))
+
+
+def sync_published_notes(changes):
+    if not changes:
+        return
+    published = set(run("gh", "api", "--paginate", "repos/{owner}/{repo}/releases?per_page=100",
+                        "--jq", ".[] | select(.draft == false) | .tag_name").splitlines())
+    for tag, path in changes:
+        if tag in published:
+            run("gh", "release", "edit", tag, "--notes-file", str(path))
 
 
 def publish(game, info, head, directory, recovery=False):
     tag = f"{game}-v{info['version']}"
+    notes = require_notes(notes_path(game, info["version"]))
     files = [directory / game / f"{game}-enhancer{suffix}" for suffix in (".addon64", "-notices.zip")]
     if not all(path.is_file() for path in files):
         raise FileNotFoundError(f"Incomplete release package for {tag}")
@@ -61,13 +103,10 @@ def publish(game, info, head, directory, recovery=False):
             print(f"{tag} is already published")
             return
     else:
-        body = (f"{info['description']}\n\nReplace the previous edition of this addon in your ReShade installation. "
-                "Keep one copy of the game addon installed.\n\n**Account risk:** ReShade loads this addon into the game process. "
-                "Features may read or change game state or intercept game functions. Anti-cheat software can detect this, "
-                "and using the addon can result in a warning or ban.")
-        run("gh", "release", "create", tag, "--draft", "--target", head, "--title", f"{info['name']} {info['version']}", "--notes", body)
+        run("gh", "release", "create", tag, "--draft", "--target", head, "--title", f"{info['name']} {info['version']}",
+            "--notes-file", str(notes))
     run("gh", "release", "upload", tag, *(str(p) for p in files), "--clobber")
-    run("gh", "release", "edit", tag, "--draft=false")
+    run("gh", "release", "edit", tag, "--draft=false", "--notes-file", str(notes))
 
 
 if __name__ == "__main__":
@@ -77,10 +116,17 @@ if __name__ == "__main__":
     parser.add_argument("--packages", type=Path, default=Path("build/packages"))
     parser.add_argument("--plan", action="store_true")
     args = parser.parse_args()
+    if run("git", "rev-parse", "HEAD") != run("git", "rev-parse", args.head):
+        parser.error("--head must be the checked-out release revision")
     releases = list(release_plan(args.before, args.head))
+    changes = list(changed_notes(args.before, args.head))
+    for game, info in releases:
+        require_notes(notes_path(game, info["version"]))
     for game, info in releases:
         print(f"{game}-v{info['version']}", flush=True)
         if not args.plan:
             publish(game, info, args.head, args.packages, recovery=not args.before)
+    if not args.plan:
+        sync_published_notes(changes)
     if not releases:
         print("No game version changed.")

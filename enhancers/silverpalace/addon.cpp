@@ -1,0 +1,160 @@
+// SPDX-License-Identifier: MIT
+#include <imgui.h>
+#include <reshade.hpp>
+#include <MinHook.h>
+#include <Xinput.h>
+#include <rats/page_menu.hpp>
+#include <rats/config.hpp>
+#include <rats/ui_visibility.hpp>
+#include <rats/widget_menu.hpp>
+#include <rats/inline_hook.hpp>
+#include <rats/cvars/hotkeys.hpp>
+#include <atomic>
+#include <bit>
+#include <cctype>
+#include <cfloat>
+#include <climits>
+#include <cmath>
+#include <cstdio>
+#include <future>
+#include <iomanip>
+#include <locale>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <sstream>
+#include <set>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+#include "console.hpp"
+#include "ownership.hpp"
+#include "ui_capture.hpp"
+#include "ui_native.hpp"
+#include "widget_catalog.hpp"
+#include "widget_input.hpp"
+#include "widget_focus.hpp"
+#include "widget_events.hpp"
+#include "widget_override.hpp"
+
+namespace silverpalace {
+namespace {
+namespace hotkeys = rats::cvars::hotkeys;
+namespace i18n {
+const char* Tr(const char* text) { return text; }
+const char* Label(const char* text) { return text; }
+const char* Items(const char* text) { return text; }
+}
+#include "runtime.inl"
+#include "menu/editor.inl"
+#include "menu/ui.inl"
+std::unordered_set<reshade::api::effect_runtime*> active_runtimes;
+void Init(reshade::api::effect_runtime* runtime);
+
+void DrawRuntime(reshade::api::effect_runtime*) {
+    rats::ui::CopyableRow("Live CVar editor", runtime_status.load());
+}
+void Draw(reshade::api::effect_runtime* runtime) {
+    {
+        const std::lock_guard lock(probe::callback_mutex);
+        // The preload's overlay is the same verified entry used by the live probe.
+        if (!active_runtimes.contains(runtime)) Init(runtime);
+        InitializeRuntime();
+    }
+    static rats::ui::PageMenu menu;
+    static constexpr std::array<rats::ui::GamePage, 2> pages{{
+        {{"UI", 0x27B5AE, true}, DrawUI},
+        {{"CVars", 0xF5A524, true}, DrawCVars},
+    }};
+    rats::ui::SystemExtensions extensions{};
+    extensions.runtime_rows = DrawRuntime;
+    extensions.runtime_search = "Live CVar editor";
+    menu.Draw(runtime, pages, extensions);
+}
+void Init(reshade::api::effect_runtime* runtime) {
+    const std::lock_guard lock(probe::callback_mutex);
+    active_runtimes.insert(runtime);
+    runtime_active.store(true);
+    static bool loaded = false;
+    if (!loaded) {
+        loaded = true;
+        bool enabled = true;
+        rats::config::Get(kConfigSection, "CVar.EditorEnabled", enabled);
+        editor_enabled.store(enabled);
+        LoadCVars();
+        LoadUISettings();
+        char key[128]{}; size_t length = sizeof(key);
+        if (rats::config::Get(kConfigSection, "Preset.Current", key, &length)) current_preset_key = key;
+    }
+    for (auto& entry : console_graphics_settings) entry.refresh = true;
+    if (!shortcut_runtime.load() && runtime->get_hwnd()) {
+        ConfigureShortcuts();
+        shortcut_runtime.store(runtime);
+        reshade::log::message(reshade::log::level::info, "Shortcuts: ReShade keyboard and mouse input");
+    }
+}
+void Destroy(reshade::api::effect_runtime* runtime) {
+    // The engine callback performs restoration; never call a game setter on the RHI thread.
+    const std::lock_guard lock(probe::callback_mutex);
+    active_runtimes.erase(runtime);
+    if (shortcut_runtime.load() == runtime) {
+        shortcut_runtime.store(nullptr);
+        FlushShortcutSettings();
+        overlay_open.store(false);
+        hotkey_capture.Cancel();
+        widget_controls::input_allowed.store(false);
+    }
+    runtime_active.store(!active_runtimes.empty());
+}
+void Present(reshade::api::effect_runtime*) {
+    std::vector<std::string> lines;
+    {
+        const std::unique_lock lock(probe::callback_mutex, std::try_to_lock);
+        if (!lock.owns_lock()) return;
+        InitializeRuntime();
+        FlushShortcutSettings();
+        for (size_t i = 0; i < 32 && widget_capture_log_index < widget_capture_log.size(); ++i)
+            lines.push_back(std::move(widget_capture_log[widget_capture_log_index++]));
+        if (widget_capture_log_index == widget_capture_log.size()) { widget_capture_log.clear(); widget_capture_log_index = 0; }
+    }
+    // File logging stays off the native engine callback and outside its mutex.
+    for (const auto& line : lines) reshade::log::message(reshade::log::level::info, line.c_str());
+}
+bool Overlay(reshade::api::effect_runtime* runtime, bool open, reshade::api::input_source) {
+    if (shortcut_runtime.load() != runtime) return false;
+    const std::lock_guard lock(probe::callback_mutex);
+    hotkey_capture.Cancel();
+    if (!open) ConfigureShortcuts();
+    overlay_open.store(open);
+    return false;
+}
+}
+}
+
+namespace rats::game {
+void attach(HMODULE) {
+    if (rats::inline_hook::Reserve(reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr))))
+        reshade::log::message(reshade::log::level::info, "Live CVars: startup hook buffer reserved");
+    else reshade::log::message(reshade::log::level::warning, "Live CVars: startup hook buffer unavailable");
+    rats::config::UseEnhancerIni(silverpalace::kProfileSections);
+    reshade::register_event<reshade::addon_event::init_effect_runtime>(silverpalace::Init);
+    reshade::register_event<reshade::addon_event::destroy_effect_runtime>(silverpalace::Destroy);
+    reshade::register_event<reshade::addon_event::reshade_present>(silverpalace::Present);
+    reshade::register_event<reshade::addon_event::reshade_overlay>(silverpalace::PollHotkeys);
+    reshade::register_event<reshade::addon_event::reshade_open_overlay>(silverpalace::Overlay);
+    reshade::register_overlay(addon::name, silverpalace::Draw);
+}
+void detach(HMODULE) {
+    silverpalace::runtime_active.store(false);
+    if (!silverpalace::hook_installed) rats::inline_hook::ReleaseUnusedReservation();
+    reshade::unregister_overlay(addon::name, silverpalace::Draw);
+    reshade::unregister_event<reshade::addon_event::init_effect_runtime>(silverpalace::Init);
+    reshade::unregister_event<reshade::addon_event::destroy_effect_runtime>(silverpalace::Destroy);
+    reshade::unregister_event<reshade::addon_event::reshade_present>(silverpalace::Present);
+    reshade::unregister_event<reshade::addon_event::reshade_overlay>(silverpalace::PollHotkeys);
+    reshade::unregister_event<reshade::addon_event::reshade_open_overlay>(silverpalace::Overlay);
+    rats::config::Shutdown();
+}
+}
+#include <rats/entry.hpp>

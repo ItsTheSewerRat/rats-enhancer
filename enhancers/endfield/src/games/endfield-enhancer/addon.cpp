@@ -8,7 +8,8 @@
 #include <rats/addon.hpp>
 #include <rats/overlay.hpp>
 #include "core/enhancer.hpp"
-#include "core/runtime_status.hpp"
+#include <rats/system_page.hpp>
+#include "core/renderer_addon.hpp"
 #include "graphics/ssr/ssr_resolve.hpp"
 #include "input/shortcuts.hpp"
 #include "ui/menu.hpp"
@@ -265,16 +266,6 @@ renodx::utils::settings::Settings settings = {
         .on_draw = [] { endfield::ui_visibility::DrawAutoHide(); return false; },
     },
     new renodx::utils::settings::Setting{
-        .key = "RuntimeInformation",
-        .value_type = renodx::utils::settings::SettingValueType::CUSTOM,
-        .label = "Runtime Information",
-        .section = "Runtime Information",
-        .on_draw = [] {
-          endfield::runtime_status::Draw(overlay_device);
-          return false;
-        },
-    },
-    new renodx::utils::settings::Setting{
         .key = "ForceHighestGeometryLOD",
         .binding = &endfield::lod::force_highest_geometry_lod,
         .value_type = renodx::utils::settings::SettingValueType::INTEGER,
@@ -295,61 +286,6 @@ renodx::utils::settings::Settings settings = {
         .tooltip = "Disables camera-driven character transparency. May also affect proximity fading.",
         .labels = {"Off", "On"},
         .tint = kSettingTint,
-    },
-    new renodx::utils::settings::Setting{
-        .value_type = renodx::utils::settings::SettingValueType::CUSTOM,
-        .label = "About Endfield Enhancer",
-        .section = "About",
-        .tooltip = "Credits, support and addon version.",
-        .on_draw = [] {
-          ImGui::PushID("enhancer_about");
-          rats::ui::About(endfield::localization::Translate("Account risk"), endfield::localization::Translate(rats::ui::risk_text));
-          ImGui::Spacing();
-          ImGui::TextWrapped("%s", endfield::localization::Translate("Endfield Enhancer by ItsTheSewerRat"));
-          ImGui::Spacing();
-          ImGui::SeparatorText(endfield::localization::Translate("Credits & thanks"));
-          if (ImGui::BeginTable("credits", 2, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg | ImGuiTableFlags_NoSavedSettings)) {
-            ImGui::TableSetupColumn("Contributor", ImGuiTableColumnFlags_WidthStretch, 0.55f);
-            ImGui::TableSetupColumn("Contribution", ImGuiTableColumnFlags_WidthStretch, 0.45f);
-            const char* credits[][2] = {
-                {"ShortFuse", endfield::localization::Translate("RenoDX")},
-                {"RankFTW", endfield::localization::Translate("ReLimiter")},
-                {"EightySixK", endfield::localization::Translate("Original FPS Unlocker and Graphical Enhancement Tool")},
-            };
-            for (const auto& credit : credits) {
-              ImGui::TableNextRow();
-              ImGui::TableNextColumn();
-              ImGui::TextWrapped("%s", credit[0]);
-              ImGui::TableNextColumn();
-              ImGui::TextWrapped("%s", credit[1]);
-            }
-            ImGui::EndTable();
-          }
-          ImGui::Spacing();
-          ImGui::Separator();
-          ImGui::TextWrapped("Built %s at %s", __DATE__, __TIME__);
-          ImGui::Spacing();
-          ImGui::PopID();
-          return false;
-        },
-    },
-    new Setting{
-        .value_type = SettingValueType::CUSTOM,
-        .label = "Community and support",
-        .section = "Links",
-        .tooltip = "Discord, GitHub, more mods and Ko-fi support.",
-        .on_draw = [] {
-          endfield::menu::DrawLink("Discord", "https://discord.com/invite/renodx", 0x5865F2, 3);
-          ImGui::SameLine();
-          endfield::menu::DrawLink("GitHub", "https://github.com/ItsTheSewerRat/RenoDX", 0x2B3137, 2);
-          ImGui::SameLine();
-          endfield::menu::DrawLink("More Mods", "https://github.com/clshortfuse/renodx/wiki/Mods", 0x2B3137, 1);
-          endfield::menu::DrawLink("Ko-fi Rat", "https://ko-fi.com/itsarat", 0xFF5A16, 2);
-          ImGui::SameLine();
-          endfield::menu::DrawLink("Ko-fi ShortFuse", "https://ko-fi.com/shortfuse", 0xFF5A16, 1);
-          ImGui::Spacing();
-          return false;
-        },
     },
     new Setting{
         .key = "SharedFacilityHideTravelPole",
@@ -418,7 +354,7 @@ void OnOverlay(reshade::api::effect_runtime* runtime) {
   overlay_device = runtime->get_device();
   const endfield::compatibility::RendererScope renderer(overlay_device->get_api() == reshade::api::device_api::vulkan ? 2 : 1);
   ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase);
-  endfield::menu::Draw(settings);
+  endfield::menu::Draw(runtime, settings);
   ImGui::PopFont();
   overlay_device = nullptr;
 }
@@ -468,7 +404,6 @@ void attach(HMODULE module) {
   renodx::utils::settings::settings = &settings;
   endfield::ui_visibility::InitializeShortcuts();
   endfield::shortcuts::InitializeFeatureBindings();
-  endfield::runtime_status::addon_module = module;
   renodx::utils::settings::Use(DLL_PROCESS_ATTACH, &settings);
   reshade::unregister_overlay(renodx::utils::settings::overlay_title.c_str(), renodx::utils::settings::OnRegisterOverlay);
   reshade::register_overlay(renodx::utils::settings::overlay_title.c_str(), OnOverlay);
