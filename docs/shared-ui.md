@@ -21,6 +21,16 @@ void DrawOverlay(reshade::api::effect_runtime* runtime) {
 
 `0x4EA8DE` sets the Controls tab's accent to a blue hue. Choose a color in `0xRRGGBB` format for each tab. The active theme supplies the saturation and brightness.
 
+## UI visibility controls
+
+Include `<rats/ui_visibility.hpp>` and call `rats::ui::DrawVisibilityMenu(controls)` from a game page. Populate `VisibilityMenu.enabled` and `.hidden` from your settings, and provide `set_enabled`, `set_hidden` and `reset` callbacks to save changes.
+
+`draw_hotkey` supplies the game's hotkey picker; `draw_widgets` can add individual widget controls. Optional `status`, `translate` and `label` fields supply status text and localization. The shared menu handles styling and narrow layouts. Each enhancer owns input polling, widget discovery, game-thread application and restoration.
+
+For individual controls, include `<rats/widget_menu.hpp>` and keep a `rats::ui::widgets::MenuState`. Pass group names and `MenuRow` snapshots to `DrawMenu`, followed by callbacks that publish a changed row and draw its shortcut picker. Each row has a stable ID, effective `Rule`, group, status and capability flags; only supported reveal options are displayed. The change callback's second argument identifies an inheritance toggle.
+
+`<rats/widget_visibility.hpp>` supplies `Rule`, `Signals` and `Timer`. Keep one timer per live widget instance, feed it the game's hover/focus and notification/update signals, and reset it when the instance changes. The shared policy decides when to hide; the game backend owns original visibility/opacity, setters and restoration.
+
 ## Extend System & About
 
 Use `SystemExtensions` to add runtime rows, components, credits, translations, search keywords or a section below the runtime tables. Use `rats::ui::CopyableRow(label, value)` for the shared wrapping, alternating row colors and click-to-copy behavior.

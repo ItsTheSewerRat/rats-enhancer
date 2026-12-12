@@ -5,6 +5,12 @@
 #include <cstddef>
 
 namespace rats::ui {
+inline void StatusText(const char* text) {
+    ImGui::PushTextWrapPos(0.f);
+    ImGui::TextDisabled("%s", text);
+    ImGui::PopTextWrapPos();
+}
+
 struct Page {
     const char* label;
     unsigned tint;

@@ -1,5 +1,7 @@
 #include <imgui.h>
 #include <rats/overlay.hpp>
+#include <rats/ui_visibility.hpp>
+#include <rats/widget_menu.hpp>
 #include <cassert>
 #include <cstring>
 
@@ -23,6 +25,18 @@ int main() {
             rats::ui::Frame frame;
             if (pass == 2) std::strcpy(search, "graphics");
             assert(!rats::ui::Navigation(page, search, pages));
+            rats::ui::VisibilityMenu controls;
+            controls.draw_hotkey = [] { ImGui::Button("Bind", ImVec2(-1, 0)); };
+            controls.reset = [] {};
+            controls.draw_widgets = [] {
+                namespace widgets = rats::ui::widgets;
+                static widgets::MenuState state;
+                widgets::Rule rule; rule.mode = 2;
+                std::vector<widgets::MenuRow> rows{{"button", "A button with a notification", 0, rule,
+                    widgets::Hover | widgets::Focus | widgets::Notification | widgets::Quest | widgets::AutoHide | widgets::Transparency, true, true, true}};
+                widgets::DrawMenu(&state, {"Buttons"}, &rows, [](int, bool) {}, [](int) {});
+            };
+            rats::ui::DrawVisibilityMenu(controls);
             rats::ui::About();
         }
         assert(page == 1 && ImGui::GetStyle().FramePadding.x == before.x &&
