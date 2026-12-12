@@ -1,7 +1,7 @@
 {
   "name": "Silver Palace Enhancer",
   "version": "0.1.0",
-  "description": "Live graphics CVar controls and runtime information for Silver Palace.",
+  "description": "UI visibility, live graphics CVar controls and runtime information for Silver Palace.",
   "dependencies": [
     "reshade/deps/imgui",
     "minhook"

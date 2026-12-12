@@ -13,6 +13,7 @@ ULONGLONG next_validation = 0;
 unsigned validation_attempts = 0;
 using EngineSinks = void (*)(uintptr_t);
 EngineSinks original_sinks = nullptr;
+#include "ui_runtime.inl"
 
 void ConsoleTick() {
     for (auto& entry : console_graphics_settings) {
@@ -94,7 +95,11 @@ __declspec(noinline) void EngineCallback(uintptr_t manager) {
         }
         if ((!known || known == thread) && std::strcmp(runtime_status.load(std::memory_order_acquire), "Ready on GameThread") == 0) {
             const std::unique_lock lock(probe::callback_mutex, std::try_to_lock);
-            if (lock.owns_lock()) ConsoleTick();
+            if (lock.owns_lock()) {
+                ConsoleTick();
+                UIHideTick();
+                if (runtime_active.load(std::memory_order_relaxed)) CaptureWidgetsTick();
+            }
         }
     }
     original_sinks(manager);

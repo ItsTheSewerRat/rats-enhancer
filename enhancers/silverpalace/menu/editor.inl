@@ -9,6 +9,7 @@ struct GraphicsControl { std::string key; double value = 0; bool enabled = false
 std::vector<GraphicsControl> graphics_controls;
 constexpr size_t kConsoleGraphicsControlBase = 0;
 constexpr int kGraphicsHotkeyBase = 10000;
+constexpr int kWholeUiHotkey = 1;
 std::atomic<bool> overlay_open{false};
 
 #include <rats/cvars/config.inl>
@@ -30,12 +31,18 @@ void ResetGraphicsControl(size_t index) {
     ApplyLinkedCVars(index, true);
     SaveCVars();
 }
+void SaveUISettings();
 void SetControlHotkey(int index, uint32_t chord) {
+    if (index == kWholeUiHotkey) { whole_ui_hotkey = chord; SaveUISettings(); return; }
     if (index < kGraphicsHotkeyBase || static_cast<size_t>(index - kGraphicsHotkeyBase) >= graphics_controls.size()) return;
     graphics_controls[index - kGraphicsHotkeyBase].hotkey = chord;
     SaveCVars();
 }
-hotkeys::Bindings GameHotkeys() { return {}; }
+hotkeys::Bindings GameHotkeys() {
+    hotkeys::Bindings bindings;
+    if (whole_ui_hotkey) bindings.push_back({kWholeUiHotkey, whole_ui_hotkey, "Hide UI"});
+    return bindings;
+}
 #include <rats/cvars/hotkey_widgets.inl>
 void DrawPresetDescription(size_t) {} // No game-specific preset collection.
 #include <rats/cvars/share.inl>
@@ -44,16 +51,21 @@ void DrawPresetDescription(size_t) {} // No game-specific preset collection.
 
 std::atomic<reshade::api::effect_runtime*> shortcut_runtime{};
 hotkeys::Shortcuts shortcut_bindings;
-bool dirty_cvars = false;
+bool dirty_whole_ui = false, dirty_cvars = false;
 
 void ConfigureShortcuts() {
     shortcut_bindings = {};
+    if (ui_enabled) for (const auto& binding : GameHotkeys()) shortcut_bindings.Add(binding.chord);
     for (const auto& control : graphics_controls) shortcut_bindings.Add(control.hotkey);
 }
 
 // Never write ReShade settings on the game thread. Only persist rows the
 // shortcut actually changed, even when several share one press.
 void FlushShortcutSettings() {
+    if (dirty_whole_ui) {
+        reshade::set_config_value(nullptr, kConfigSection, "UI.HideAll", whole_ui_hidden);
+        dirty_whole_ui = false;
+    }
     if (dirty_cvars) { SaveCVars(); dirty_cvars = false; }
 }
 
@@ -79,11 +91,17 @@ void PollHotkeys(reshade::api::effect_runtime* runtime) {
 
     const std::lock_guard lock(probe::callback_mutex);
     if (runtime != shortcut_runtime.load() || overlay_open.load()) return;
+    if (ui_enabled && pressed[whole_ui_hotkey]) {
+        whole_ui_hidden = !whole_ui_hidden;
+        ui_failed = false;
+        ui_next_bind = 0;
+        dirty_whole_ui = true;
+    }
     if (pressed.any()) dirty_cvars |= ApplyGraphicsHotkeys(pressed);
 }
 
 bool DrawCVars(reshade::api::effect_runtime*, const char* search) {
-    ImGui::TextWrapped("%s", runtime_status.load());
+    rats::ui::StatusText(runtime_status.load());
     bool can_retry = false;
     {
         const std::lock_guard lock(probe::callback_mutex);

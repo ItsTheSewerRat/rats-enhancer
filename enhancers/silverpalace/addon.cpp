@@ -3,6 +3,7 @@
 #include <reshade.hpp>
 #include <MinHook.h>
 #include <rats/page_menu.hpp>
+#include <rats/ui_visibility.hpp>
 #include <rats/inline_hook.hpp>
 #include <rats/cvars/hotkeys.hpp>
 #include <atomic>
@@ -25,6 +26,8 @@
 #include <vector>
 #include "console.hpp"
 #include "ownership.hpp"
+#include "ui_capture.hpp"
+#include "ui_native.hpp"
 
 namespace silverpalace {
 namespace {
@@ -36,13 +39,12 @@ const char* Items(const char* text) { return text; }
 }
 #include "runtime.inl"
 #include "menu/editor.inl"
+#include "menu/ui.inl"
 std::unordered_set<reshade::api::effect_runtime*> active_runtimes;
 void Init(reshade::api::effect_runtime* runtime);
 
 void DrawRuntime(reshade::api::effect_runtime*) {
     rats::ui::CopyableRow("Live CVar editor", runtime_status.load());
-    const auto thread = game_thread.load();
-    if (thread) rats::ui::CopyableRow("GameThread ID", std::to_string(thread).c_str());
 }
 void Draw(reshade::api::effect_runtime* runtime) {
     {
@@ -52,9 +54,10 @@ void Draw(reshade::api::effect_runtime* runtime) {
         InitializeRuntime();
     }
     static rats::ui::PageMenu menu;
-    static constexpr std::array<rats::ui::GamePage, 1> pages{{{{"CVars", 0x4EA8DE}, DrawCVars}}};
+    static constexpr std::array<rats::ui::GamePage, 2> pages{{{{"UI", 0x4EA8DE}, DrawUI}, {{"CVars", 0x4EA8DE}, DrawCVars}}};
     rats::ui::SystemExtensions extensions{};
     extensions.runtime_rows = DrawRuntime;
+    extensions.runtime_search = "Live CVar editor";
     menu.Draw(runtime, pages, extensions);
 }
 void Init(reshade::api::effect_runtime* runtime) {
@@ -68,6 +71,7 @@ void Init(reshade::api::effect_runtime* runtime) {
         reshade::get_config_value(nullptr, kConfigSection, "CVar.EditorEnabled", enabled);
         editor_enabled.store(enabled);
         LoadCVars();
+        LoadUISettings();
         char key[128]{}; size_t length = sizeof(key);
         if (reshade::get_config_value(nullptr, kConfigSection, "Preset.Current", key, &length)) current_preset_key = key;
     }
@@ -91,10 +95,18 @@ void Destroy(reshade::api::effect_runtime* runtime) {
     runtime_active.store(!active_runtimes.empty());
 }
 void Present(reshade::api::effect_runtime*) {
-    const std::unique_lock lock(probe::callback_mutex, std::try_to_lock);
-    if (!lock.owns_lock()) return;
-    InitializeRuntime();
-    FlushShortcutSettings();
+    std::vector<std::string> lines;
+    {
+        const std::unique_lock lock(probe::callback_mutex, std::try_to_lock);
+        if (!lock.owns_lock()) return;
+        InitializeRuntime();
+        FlushShortcutSettings();
+        for (size_t i = 0; i < 32 && widget_capture_log_index < widget_capture_log.size(); ++i)
+            lines.push_back(std::move(widget_capture_log[widget_capture_log_index++]));
+        if (widget_capture_log_index == widget_capture_log.size()) { widget_capture_log.clear(); widget_capture_log_index = 0; }
+    }
+    // File logging stays off the native engine callback and outside its mutex.
+    for (const auto& line : lines) reshade::log::message(reshade::log::level::info, line.c_str());
 }
 bool Overlay(reshade::api::effect_runtime* runtime, bool open, reshade::api::input_source) {
     if (shortcut_runtime.load() != runtime) return false;

@@ -2,6 +2,8 @@
 
 A standalone Windows x64 ReShade addon for the Silver Palace shipping client. Open **Silver Palace Enhancer → System & About** in the ReShade overlay to see the active graphics API, GPU, Windows GPU driver, backbuffer size and format, and the presentation color space reported by ReShade.
 
+The **UI** page lets you hide the game UI and inspect active widgets. Disabling Hide UI restores the original visibility and opacity. The **CVars** page provides live Unreal Engine console-variable editing.
+
 ## Installation
 
 1. Install ReShade with full add-on support for `SilverPalace/Binaries/Win64/SilverPalaceClient-Win64-Shipping.exe`. Select **DirectX 10/11/12**.
