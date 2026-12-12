@@ -1,11 +1,36 @@
 # Endfield Enhancer
 
-Graphics, entity visibility, HUD and input controls for Arknights: Endfield. [Feature details and compatibility](src/games/endfield-enhancer/README.md).
+Customize the HUD, adjust rendering quality and choose which shared facilities appear in Arknights: Endfield.
 
-Install ReShade with full add-on support. Place `endfield-enhancer.addon64` beside the game's ReShade DLL. Both editions use this filename. Install one edition at a time.
+## Features
 
-After configuring the root preset, run `cmake --build --preset clang-x64-release --target endfield`. DX11 shaders are generated from the supplied HLSL using the Windows SDK's FXC compiler. Endfield uses the pinned RenoDX headers for settings and screen-space reflections. Third-party notices are in [licenses](licenses/).
+**HUD and shortcuts**
 
-The overlay uses the shared Rat’s Enhancer frame, navigation, version display and
-account-risk notice. Game settings keys and the Endfield Enhancer overlay title
-remain compatible with existing configuration.
+- Hide the entire UI or adjust individual elements such as the UID, ping, latency bar, minimap and quest log.
+- Set transparency and auto-hide delays for groups or individual elements.
+- Reveal supported elements on hover, quest updates, notifications or combat. Hide them in AIC Mode or on Dijiang.
+- Bind shortcuts to HUD elements and feature toggles. HUD shortcuts temporarily override your saved visibility rules.
+
+**Graphics**
+
+- Render ambient occlusion (GTAO), screen-space reflections (SSR) and depth of field at full resolution.
+- Correct full-resolution reflection blur with **Improved SSR Override**. This requires **Improved SSR** in the RenoDX Endfield addon.
+- Force the highest geometry detail level or disable character fading when the camera gets close.
+
+**Shared facilities**
+
+- Hide other players’ travel poles, battle facilities, signs and stashes independently.
+
+## Installation
+
+1. Install [ReShade](https://reshade.me/#download) with full add-on support for `Endfield.exe`.
+2. Select **Vulkan** in the ReShade installer whether you play in **Vulkan** or **DX11**.
+3. Place `endfield-enhancer.addon64` beside `Endfield.exe` and start the game. Keep only one edition of the enhancer installed.
+
+The addon saves its settings in `ReShade.ini` and keeps existing Enhancer Mini settings and shortcuts.
+
+## Build
+
+Run `./scripts/build.ps1 -Game endfield -Test` from the repository root. The release binary is written to `build/Release/endfield-enhancer.addon64`.
+
+[Feature details and compatibility](src/games/endfield-enhancer/README.md) · [Third-party licenses](licenses/)

@@ -2,7 +2,7 @@
 // One-time import of pre-editor ReShade.ini keys. These are not built-in controls.
 void MigrateLegacyCVars() {
   int schema=0;
-  if(reshade::get_config_value(nullptr,kConfigSection,"CVar.Schema",schema))return;
+  if(rats::config::Get(kConfigSection,"CVar.Schema",schema))return;
   struct Legacy {const char* key;const char* name;const char* label;const char* group;double preset,minimum,maximum,units;bool inverse,toggle;};
   static constexpr Legacy legacy[]={
     {"Graphics.RTShadowSamples","r.RayTracing.Shadow.SamplesPerPixel","Shadow samples","Ray tracing",2.0f,-1.0f,64.0f,1.0f,false,false},
@@ -65,7 +65,7 @@ void MigrateLegacyCVars() {
   };
   for(const auto& old:legacy) {
     double value=old.preset;
-    if(!reshade::get_config_value(nullptr,kConfigSection,old.key,value))continue;
+    if(!rats::config::Get(kConfigSection,old.key,value))continue;
     if(!std::isfinite(value))continue;
     const auto index=AddCVar(old.name);if(index==SIZE_MAX)continue;
     auto& entry=console_graphics_settings[index];
@@ -76,28 +76,28 @@ void MigrateLegacyCVars() {
     entry.label=old.label;entry.category=old.group;
     entry.widget=old.toggle?GraphicsWidget::Toggle:GraphicsWidget::Slider;
     entry.saved=true;entry.value_valid=true;
-    reshade::get_config_value(nullptr,kConfigSection,(std::string(old.key)+".Enabled").c_str(),entry.enabled);
+    rats::config::Get(kConfigSection,(std::string(old.key)+".Enabled").c_str(),entry.enabled);
     auto& control=graphics_controls[kConsoleGraphicsControlBase+index];
     control.value=entry.value;control.enabled=entry.enabled;
-    reshade::get_config_value(nullptr,kConfigSection,(std::string(old.key)+".Hotkey").c_str(),control.hotkey);
+    rats::config::Get(kConfigSection,(std::string(old.key)+".Hotkey").c_str(),control.hotkey);
     if(!wuwa::hotkeys::Valid(control.hotkey))control.hotkey=0;
   }
   int resolution=0;bool enabled=true;
-  if(reshade::get_config_value(nullptr,kConfigSection,"Graphics.CSMResolution",resolution) && resolution>0) {
+  if(rats::config::Get(kConfigSection,"Graphics.CSMResolution",resolution) && resolution>0) {
     const auto index=AddCVar("r.Shadow.MaxCSMResolution");
     if(index!=SIZE_MAX) {
       auto& entry=console_graphics_settings[index];
-      reshade::get_config_value(nullptr,kConfigSection,"Graphics.CSMResolution.Enabled",enabled);
+      rats::config::Get(kConfigSection,"Graphics.CSMResolution.Enabled",enabled);
       entry.label="CSM resolution";entry.category="Shadows";entry.widget=GraphicsWidget::Slider;
       entry.minimum=512;entry.maximum=4096;entry.value=std::min(resolution,4096);
       entry.saved=true;entry.value_valid=true;entry.enabled=enabled;
       auto& control=graphics_controls[kConsoleGraphicsControlBase+index];control.value=entry.value;control.enabled=enabled;
-      reshade::get_config_value(nullptr,kConfigSection,"Graphics.CSMResolution.Hotkey",control.hotkey);
+      rats::config::Get(kConfigSection,"Graphics.CSMResolution.Hotkey",control.hotkey);
     }
   }
   double scale=1;enabled=true;
-  reshade::get_config_value(nullptr,kConfigSection,"Graphics.ShadowDistance",scale);
-  reshade::get_config_value(nullptr,kConfigSection,"Graphics.ShadowDistance.Enabled",enabled);
+  rats::config::Get(kConfigSection,"Graphics.ShadowDistance",scale);
+  rats::config::Get(kConfigSection,"Graphics.ShadowDistance.Enabled",enabled);
   if(std::isfinite(scale) && scale>1) {
     scale=std::min(scale,5.0);
     for(unsigned i=0;i<8;++i) {

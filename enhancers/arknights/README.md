@@ -1,51 +1,39 @@
-# Rat’s Enhancer for Arknights 1.2.1
+# Arknights Enhancer
 
-A 64-bit ReShade add-on with quality-of-life features for the official Arknights PC client.
+Control operator deployment, story playback, window size and audio in the Arknights PC client.
 
 ## Features
 
-- Set an operator's deployment direction with **W/A/S/D** after placing them.
-- Trigger story Skip, gacha Skip, and story confirmation Yes with **Tab** by default. Each action has its own configurable binding.
-- Control story playback with **Space** for hide/show, **P** for Auto on/off, **O** for Auto speed, **Enter** to continue, and **H** for history by default.
-- Toggle between windowed and fullscreen with **F12**.
-- Resize the window from any edge or corner while preserving its aspect ratio. The minimum client height is 480 px.
-- Control Arknights audio from the title bar with a mute button, volume slider, or mouse wheel.
-- Configure primary and alternate keys in the Rat’s Enhancer panel in ReShade. Search across Deployment, Story & Recruitment, and Window Controls. Left-click a key field and press a key to bind it, press Esc to cancel capture, or right-click the field to unbind it.
+**Deployment and shortcuts**
 
-The add-on uses Windows, ReShade, and the game's existing Unity UI handlers.
+- Press `W`, `A`, `S` or `D` after placing an operator to choose which way they face.
+- Assign primary and alternate keys to each action. Search by action name or bound key.
 
-## Requirements
+**Story and recruitment**
 
-- Windows x64
-- Official Arknights PC client
-- ReShade 6.7.3 or later with full add-on support
+- Press `Tab` to skip a story scene or gacha animation, or to confirm **Yes**.
+- Press `Space` to hide or show the story UI, `Enter` to continue and `H` to open the dialogue history.
+- Toggle Auto with `P` and change its speed with `O`.
+
+**Window and audio**
+
+- Toggle fullscreen with `F12`. Drag any edge or corner to resize the window while keeping its aspect ratio.
+- Mute the game from the title bar or adjust the volume with the slider or mouse wheel.
+
+## Installation
+
+1. Install [ReShade](https://reshade.me/#download) 6.7.3 or later with full add-on support for the official PC client, usually at `C:\YostarGames\Arknights_EN\Arknights.exe`.
+2. Select **DirectX 10/11/12** and keep the default ReShade filename, `dxgi.dll`.
+3. Place `arknights-enhancer.addon64` beside `Arknights.exe` and `dxgi.dll`, then start the game.
+
+The addon saves key bindings under `[ArknightsEnhancer.Shortcuts]` in `ReShade.ini`.
 
 ## Build
 
-After configuring the root preset, run `cmake --build --preset clang-x64-release --target arknights`. The addon is written to `build/Release/arknights-enhancer.addon64`.
+Run `./scripts/build.ps1 -Game arknights -Test` from the repository root. The release binary is written to `build/Release/arknights-enhancer.addon64`.
 
-## Install
+**Credits and licenses**
 
-1. Download ReShade 6.7.3 or later with full add-on support from [reshade.me](https://reshade.me/#download) and run the ReShade installer.
-2. Select the Arknights executable. For the default installation, it is usually:
-   ```text
-   C:\YostarGames\Arknights_EN\Arknights.exe
-   ```
-3. Select the rendering API used by the client: **DirectX 10/11/12**.
-4. Finish the installation. ReShade places its proxy DLL beside the selected game executable.
-5. If upgrading, remove the previous enhancer file from the game directory. Copy `arknights-enhancer.addon64` beside the game executable and the ReShade proxy DLL. Existing shortcut bindings are read from `[ArknightsEnhancer.Shortcuts]` in `ReShade.ini`.
+Created by **ItsTheSewerRat**. The deployment controls are based on [ACK72/THRM-EX](https://github.com/ACK72/THRM-EX).
 
-The default installation should contain the files:
-```text
-C:\YostarGames\Arknights_EN\Arknights.exe
-C:\YostarGames\Arknights_EN\dxgi.dll
-C:\YostarGames\Arknights_EN\arknights-enhancer.addon64
-```
-## Credits and license
-
-Created by **ItsTheSewerRat**. The WASD interaction is based on [ACK72/THRM-EX](https://github.com/ACK72/THRM-EX).
-
-Released under the [MIT License](LICENSE).
-
-See [ReShade's license](notices/ReShade-LICENSE.md) and
-[Dear ImGui's license](notices/Dear-ImGui-LICENSE.txt) for the shared SDK headers.
+[MIT License](LICENSE) · [ReShade](notices/ReShade-LICENSE.md) · [Dear ImGui](notices/Dear-ImGui-LICENSE.txt)

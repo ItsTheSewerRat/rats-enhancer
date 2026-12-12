@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: MIT
+struct PersonalCVarPreset {std::string name,setup;};
+void StorePersonalPreset(size_t index,const PersonalCVarPreset* preset){
+  const auto key="Preset."+std::to_string(index);
+  rats::config::Set(kPresetLibrarySection,(key+".Name").c_str(),preset?preset->name.c_str():nullptr);
+  rats::config::Set(kPresetLibrarySection,(key+".Data").c_str(),preset?preset->setup.c_str():nullptr);
+}
+void DrawCVarPresets(std::string* message){
+  static std::vector<PersonalCVarPreset> personal;
+  static bool loaded=false;
+  static int selected=0;
+  static std::string active;
+  static uint64_t checked=UINT64_MAX;
+  if(!loaded){
+    unsigned count=0;
+    rats::config::Get(kPresetLibrarySection,"Preset.Count",count);
+    for(unsigned i=0;i<std::min(count,128u);++i){
+      const auto key="Preset."+std::to_string(i);
+      char name[96]{};size_t length=sizeof(name),bytes=0;
+      if(!rats::config::Get(kPresetLibrarySection,(key+".Name").c_str(),name,&length) || !*name ||
+         !rats::config::Get(kPresetLibrarySection,(key+".Data").c_str(),nullptr,&bytes) || bytes<2 || bytes>(128u<<20))continue;
+      std::string data(bytes,'\0');
+      if(rats::config::Get(kPresetLibrarySection,(key+".Data").c_str(),data.data(),&bytes)){
+        data.resize(std::strlen(data.c_str()));personal.push_back({name,std::move(data)});
+      }
+    }
+    loaded=true;
+  }
+  if(checked!=cvar_setup_revision){
+    checked=cvar_setup_revision;active="Custom";
+    // Match by membership first so edits to values, switches and links retain the source name.
+    std::vector<SharedCVar> rows;
+    auto classify=[&](const std::string& name,bool selected_source){
+      const auto review=ReviewCVarImport(&rows,false,false);
+      const auto match=ClassifyPreset(review,rows.size(),selected_source);
+      if(match!=PresetMatch::Custom)active=name+(match==PresetMatch::Modified?" (modified)":"");
+    };
+    std::string error;
+    for(size_t i=0;i<personal.size();++i){
+      const bool source=current_preset_key=="user."+std::to_string(i);
+      if(!source && !current_preset_key.empty())continue;
+      if(ParseCVarSetup(personal[i].setup.c_str(),&rows,&error))classify("Custom / "+personal[i].name,source);
+      if(active!="Custom"){
+        if(current_preset_key.empty())SelectCurrentPreset("user."+std::to_string(i));
+        break;
+      }
+    }
+
+  }
+  std::string display=active;
+  const bool modified=display.ends_with(" (modified)");
+  if(modified)display.resize(display.size()-std::strlen(" (modified)"));
+  if(display=="Custom")display=i18n::Tr("Custom");
+  else for(const char* prefix:{"Custom / "})
+    if(display.starts_with(prefix)){display=i18n::Tr(prefix)+display.substr(std::strlen(prefix));break;}
+  if(modified)display+=i18n::Tr(" (modified)");
+  ImGui::Text(i18n::Tr("Current preset  %s"),display.c_str());
+  ImGui::SetItemTooltip(i18n::Tr("Value edits mark a preset modified. Adding or removing more than %d%% of its CVars (at least two allowed) makes it custom."),25);
+  static char name[96]{};
+  static bool rename=false;
+  if(!personal.empty()){
+    ImGui::SetNextItemWidth(std::min(200.f,ImGui::GetContentRegionAvail().x*.5f));
+    if(ImGui::BeginCombo("##personal",personal[selected].name.c_str())){
+      for(int i=0;i<int(personal.size());++i){
+        ImGui::PushID(i);
+        if(ImGui::Selectable(personal[i].name.c_str(),selected==i))selected=i;
+        ImGui::PopID();
+      }
+      ImGui::EndCombo();
+    }
+    ImGui::SameLine();
+    if(ImGui::SmallButton("Apply") && ParseCVarSetup(personal[selected].setup.c_str(),&cvar_dialog.pending,message,&cvar_dialog.layout))
+      cvar_dialog.Open(personal[selected].name,false,-1,"user."+std::to_string(selected));
+    ImGui::SetItemTooltip("%s",i18n::Tr("Apply preset"));
+    ImGui::SameLine();
+    if(ImGui::SmallButton("Rename")){
+      strcpy_s(name,personal[selected].name.c_str());rename=true;ImGui::OpenPopup("Name preset");
+    }
+    ImGui::SetItemTooltip("%s",i18n::Tr("Rename"));ImGui::SameLine();
+    if(ImGui::SmallButton("Delete"))ImGui::OpenPopup("Delete CVar preset");
+    ImGui::SetItemTooltip("%s",i18n::Tr("Delete"));
+    if(ImGui::BeginPopupModal(i18n::Label("Delete CVar preset"),nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
+      ImGui::Text(i18n::Tr("Delete %s?"),personal[selected].name.c_str());
+      if(ImGui::Button(i18n::Label("Delete"))){
+        for(int slot=1;slot<=1;++slot){
+          char key[128]{};size_t length=sizeof(key);
+          rats::config::Get(kProfileSections[slot],"Preset.Current",key,&length);
+          for(size_t i=selected;i<personal.size();++i)if(key=="user."+std::to_string(i)){
+            const auto next=i==size_t(selected)?std::string{}:"user."+std::to_string(i-1);
+            if(slot==enhancer_profile)SelectCurrentPreset(next);
+            else rats::config::Set(kProfileSections[slot],"Preset.Current",next.c_str());
+            break;
+          }
+        }
+        personal.erase(personal.begin()+selected);
+        for(size_t i=selected;i<personal.size();++i){
+          StorePersonalPreset(i,&personal[i]);
+        }
+        StorePersonalPreset(personal.size(),nullptr);
+        rats::config::Set(kPresetLibrarySection,"Preset.Count",unsigned(personal.size()));
+        selected=std::max(0,std::min(selected,int(personal.size())-1));
+        checked=UINT64_MAX;*message="Preset deleted.";
+        ImGui::CloseCurrentPopup();
+      }
+      ImGui::SameLine();if(ImGui::Button(i18n::Label("Cancel")))ImGui::CloseCurrentPopup();
+      ImGui::EndPopup();
+    }
+    ImGui::SameLine();
+  }
+  if(ImGui::SmallButton("Save preset")){name[0]=0;rename=false;ImGui::OpenPopup("Name preset");}
+  ImGui::SetItemTooltip("%s",i18n::Tr("Save preset"));
+  if(ImGui::BeginPopupModal(i18n::Label("Name preset"),nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
+    ImGui::InputText(i18n::Label("Name"),name,sizeof(name));
+    std::string label=name;
+    const auto start=label.find_first_not_of(" \t");
+    if(start==label.npos)label.clear();
+    else label=label.substr(start,label.find_last_not_of(" \t")-start+1);
+    auto it=std::find_if(personal.begin(),personal.end(),[&](const auto& p){return !_stricmp(p.name.c_str(),label.c_str());});
+    const bool existing=it!=personal.end();
+    ImGui::BeginDisabled(label.empty() || (rename?(existing && it!=personal.begin()+selected):(!existing && personal.size()>=128)));
+    if(ImGui::Button(i18n::Label(rename?"Rename":existing?"Overwrite":"Save"))){
+      if(rename){
+        personal[selected].name=label;
+        rats::config::Set(kPresetLibrarySection,("Preset."+std::to_string(selected)+".Name").c_str(),label.c_str());
+        checked=UINT64_MAX;message->clear();
+      }else{
+        auto data=ExportCVarSetup();
+        if(data.empty())*message="Add a CVar before saving a preset.";
+        else {
+          selected=existing?int(it-personal.begin()):int(personal.size());
+          if(existing)*it={label,std::move(data)};else personal.push_back({label,std::move(data)});
+          StorePersonalPreset(selected,&personal[selected]);
+          rats::config::Set(kPresetLibrarySection,"Preset.Count",unsigned(personal.size()));
+          SelectCurrentPreset("user."+std::to_string(selected));message->clear();
+        }
+      }
+      ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndDisabled();ImGui::SameLine();if(ImGui::Button(i18n::Label("Cancel")))ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
+  }
+  DrawCVarReview(message);
+}
