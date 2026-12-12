@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 #pragma once
-#include "ui_hide.hpp"
+#include "../hide.hpp"
 
 namespace silverpalace::ui_hide {
 // Hard hide owns visibility and opacity. Auto-hide only owns opacity, leaving

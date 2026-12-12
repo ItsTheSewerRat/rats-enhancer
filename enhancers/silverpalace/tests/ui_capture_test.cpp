@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
-#include "../ui_capture.hpp"
-#include "../ui_target.hpp"
-#include "../widget_focus.hpp"
-#include "../widget_events.hpp"
+#include "../ui/capture.hpp"
+#include "../ui/target.hpp"
+#include "../ui/widgets/focus.hpp"
+#include "../ui/widgets/events.hpp"
 #include <cassert>
 #include <iostream>
 

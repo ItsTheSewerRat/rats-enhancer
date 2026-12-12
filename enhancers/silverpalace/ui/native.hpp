@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
-#include "console.hpp"
-#include "ui_target.hpp"
+#include "../cvars/console.hpp"
+#include "target.hpp"
 
 namespace silverpalace::ui_hide {
 class NativeTarget : public Target {
