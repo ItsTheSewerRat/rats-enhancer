@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
-#include "ui_native.hpp"
-#include "widget_bool_call.hpp"
+#include "../native.hpp"
+#include "bool_call.hpp"
 
 namespace silverpalace::ui_widgets {
 // The named UWidget registration table supplies the zero-argument bool wrappers.

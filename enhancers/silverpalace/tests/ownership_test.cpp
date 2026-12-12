@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-#include "../ownership.hpp"
+#include "../cvars/ownership.hpp"
 #include <cassert>
 #include <map>
 #include <string>

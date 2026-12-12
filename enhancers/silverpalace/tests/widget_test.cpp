@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
-#include "../widget_override.hpp"
-#include "../widget_bool_call.hpp"
-#include "../widget_events.hpp"
+#include "../ui/widgets/override.hpp"
+#include "../ui/widgets/bool_call.hpp"
+#include "../ui/widgets/events.hpp"
 #include <rats/widget_visibility.hpp>
 #include <cassert>
 #include <iostream>

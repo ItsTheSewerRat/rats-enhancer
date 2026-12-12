@@ -13,8 +13,8 @@ ULONGLONG next_validation = 0;
 unsigned validation_attempts = 0;
 using EngineSinks = void (*)(uintptr_t);
 EngineSinks original_sinks = nullptr;
-#include "ui_runtime.inl"
-#include "widget_runtime.inl"
+#include "../ui/visibility.inl"
+#include "../ui/widgets/controls.inl"
 
 void ConsoleTick() {
     for (auto& entry : console_graphics_settings) {

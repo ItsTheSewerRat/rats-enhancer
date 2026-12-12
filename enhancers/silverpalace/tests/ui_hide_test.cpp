@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-#include "../ui_hide.hpp"
+#include "../ui/hide.hpp"
 #include <cassert>
 #include <iostream>
 #include <limits>
