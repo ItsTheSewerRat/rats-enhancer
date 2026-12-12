@@ -76,12 +76,12 @@ void Init(reshade::api::effect_runtime* runtime) {
     if (!loaded) {
         loaded = true;
         bool enabled = true;
-        reshade::get_config_value(nullptr, kConfigSection, "CVar.EditorEnabled", enabled);
+        rats::config::Get(kConfigSection, "CVar.EditorEnabled", enabled);
         editor_enabled.store(enabled);
         LoadCVars();
         LoadUISettings();
         char key[128]{}; size_t length = sizeof(key);
-        if (reshade::get_config_value(nullptr, kConfigSection, "Preset.Current", key, &length)) current_preset_key = key;
+        if (rats::config::Get(kConfigSection, "Preset.Current", key, &length)) current_preset_key = key;
     }
     for (auto& entry : console_graphics_settings) entry.refresh = true;
     if (!shortcut_runtime.load() && runtime->get_hwnd()) {
@@ -133,6 +133,7 @@ void attach(HMODULE) {
     if (rats::inline_hook::Reserve(reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr))))
         reshade::log::message(reshade::log::level::info, "Live CVars: startup hook buffer reserved");
     else reshade::log::message(reshade::log::level::warning, "Live CVars: startup hook buffer unavailable");
+    rats::config::UseEnhancerIni(silverpalace::kProfileSections);
     reshade::register_event<reshade::addon_event::init_effect_runtime>(silverpalace::Init);
     reshade::register_event<reshade::addon_event::destroy_effect_runtime>(silverpalace::Destroy);
     reshade::register_event<reshade::addon_event::reshade_present>(silverpalace::Present);
@@ -149,6 +150,7 @@ void detach(HMODULE) {
     reshade::unregister_event<reshade::addon_event::reshade_present>(silverpalace::Present);
     reshade::unregister_event<reshade::addon_event::reshade_overlay>(silverpalace::PollHotkeys);
     reshade::unregister_event<reshade::addon_event::reshade_open_overlay>(silverpalace::Overlay);
+    rats::config::Shutdown();
 }
 }
 #include <rats/entry.hpp>

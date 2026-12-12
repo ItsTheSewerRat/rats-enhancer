@@ -4,11 +4,11 @@ void WidgetConfig(bool load, bool changed_only) {
     // ones. Migrate that default once; subsequent explicit choices are kept.
     bool focus_opt_in = false;
     bool migrated = false;
-    if (load) reshade::get_config_value(nullptr, kConfigSection, "UI.Widget.FocusOptIn", focus_opt_in);
+    if (load) rats::config::Get(kConfigSection, "UI.Widget.FocusOptIn", focus_opt_in);
     const auto field = [&](const std::string& prefix, const char* name, auto* value) {
         const auto key = prefix + name;
-        if (load) reshade::get_config_value(nullptr, kConfigSection, key.c_str(), *value);
-        else reshade::set_config_value(nullptr, kConfigSection, key.c_str(), *value);
+        if (load) rats::config::Get(kConfigSection, key.c_str(), *value);
+        else rats::config::Set(kConfigSection, key.c_str(), *value);
     };
     for (size_t i = 0; i < widget_controls::group_config.size() + widget_controls::config.size(); ++i) {
         if (changed_only && !dirty_widgets[i]) continue;
@@ -17,7 +17,7 @@ void WidgetConfig(bool load, bool changed_only) {
         auto& control = group ? widget_controls::group_config[index] : widget_controls::config[index];
         auto prefix = std::string("UI.Widget.") + (group ? "Group" + std::to_string(index) : ui_widgets::definitions[index].id) + ".";
         if (load && !group && ui_widgets::definitions[index].legacy_settings
-            && !reshade::get_config_value(nullptr, kConfigSection, (prefix + "Independent").c_str(), control.independent)) {
+            && !rats::config::Get(kConfigSection, (prefix + "Independent").c_str(), control.independent)) {
             // Split old toolbar rules into their constituent entries. Existing
             // toolbar shortcuts continue toggling that same set of buttons;
             // each entry can subsequently be rebound independently.
@@ -33,7 +33,7 @@ void WidgetConfig(bool load, bool changed_only) {
         field(prefix, "Focus", &control.rule.reveal_focus);
         if (load && !focus_opt_in) {
             control.rule.reveal_focus = false;
-            reshade::set_config_value(nullptr, kConfigSection, (prefix + "Focus").c_str(), false);
+            rats::config::Set(kConfigSection, (prefix + "Focus").c_str(), false);
         }
         field(prefix, "Notification", &control.rule.reveal_notification);
         field(prefix, "Quest", &control.rule.reveal_quest);
@@ -50,7 +50,7 @@ void WidgetConfig(bool load, bool changed_only) {
         }
     }
     dirty_widgets.reset();
-    if (!changed_only) reshade::set_config_value(nullptr, kConfigSection, "UI.Widget.FocusOptIn", true);
+    if (!changed_only) rats::config::Set(kConfigSection, "UI.Widget.FocusOptIn", true);
     if (load && migrated) WidgetConfig(false);
 }
 void DrawWidgetControls() {
@@ -137,15 +137,15 @@ void DrawWidgetControls() {
     }
 }
 void SaveUISettings() {
-    reshade::set_config_value(nullptr, kConfigSection, "UI.Enabled", ui_enabled);
-    reshade::set_config_value(nullptr, kConfigSection, "UI.HideAll", whole_ui_hidden);
-    reshade::set_config_value(nullptr, kConfigSection, "UI.HideAllHotkey", whole_ui_hotkey);
+    rats::config::Set(kConfigSection, "UI.Enabled", ui_enabled);
+    rats::config::Set(kConfigSection, "UI.HideAll", whole_ui_hidden);
+    rats::config::Set(kConfigSection, "UI.HideAllHotkey", whole_ui_hotkey);
     WidgetConfig(false);
 }
 void LoadUISettings() {
-    reshade::get_config_value(nullptr, kConfigSection, "UI.Enabled", ui_enabled);
-    reshade::get_config_value(nullptr, kConfigSection, "UI.HideAll", whole_ui_hidden);
-    reshade::get_config_value(nullptr, kConfigSection, "UI.HideAllHotkey", whole_ui_hotkey);
+    rats::config::Get(kConfigSection, "UI.Enabled", ui_enabled);
+    rats::config::Get(kConfigSection, "UI.HideAll", whole_ui_hidden);
+    rats::config::Get(kConfigSection, "UI.HideAllHotkey", whole_ui_hotkey);
     if (!hotkeys::Valid(whole_ui_hotkey, true)) whole_ui_hotkey = 0;
     WidgetConfig(true);
 }

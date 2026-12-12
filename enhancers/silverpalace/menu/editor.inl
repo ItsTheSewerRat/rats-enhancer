@@ -82,7 +82,7 @@ void ConfigureShortcuts() {
 // shortcut actually changed, even when several share one press.
 void FlushShortcutSettings() {
     if (dirty_whole_ui) {
-        reshade::set_config_value(nullptr, kConfigSection, "UI.HideAll", whole_ui_hidden);
+        rats::config::Set(kConfigSection, "UI.HideAll", whole_ui_hidden);
         dirty_whole_ui = false;
     }
     if (dirty_widgets.any()) WidgetConfig(false, true);
@@ -187,7 +187,7 @@ bool DrawCVars(reshade::api::effect_runtime*, const char* search) {
     if (ImGui::Checkbox("Enable live CVar editing", &enabled)) {
         const std::lock_guard lock(probe::callback_mutex);
         editor_enabled.store(enabled);
-        reshade::set_config_value(nullptr, kConfigSection, "CVar.EditorEnabled", enabled);
+        rats::config::Set(kConfigSection, "CVar.EditorEnabled", enabled);
         for (auto& entry : console_graphics_settings) { entry.refresh = true; entry.failed = false; }
     }
     ImGui::SetItemTooltip("Off restores owned values and their SetBy priority. Saved controls are retained.");

@@ -2,8 +2,8 @@
 struct PersonalCVarPreset {std::string name,setup;};
 void StorePersonalPreset(size_t index,const PersonalCVarPreset* preset){
   const auto key="Preset."+std::to_string(index);
-  reshade::set_config_value(nullptr,kPresetLibrarySection,(key+".Name").c_str(),preset?preset->name.c_str():nullptr);
-  reshade::set_config_value(nullptr,kPresetLibrarySection,(key+".Data").c_str(),preset?preset->setup.c_str():nullptr);
+  rats::config::Set(kPresetLibrarySection,(key+".Name").c_str(),preset?preset->name.c_str():nullptr);
+  rats::config::Set(kPresetLibrarySection,(key+".Data").c_str(),preset?preset->setup.c_str():nullptr);
 }
 void DrawCVarPresets(std::string* message){
   static std::vector<PersonalCVarPreset> personal;
@@ -13,14 +13,14 @@ void DrawCVarPresets(std::string* message){
   static uint64_t checked=UINT64_MAX;
   if(!loaded){
     unsigned count=0;
-    reshade::get_config_value(nullptr,kPresetLibrarySection,"Preset.Count",count);
+    rats::config::Get(kPresetLibrarySection,"Preset.Count",count);
     for(unsigned i=0;i<std::min(count,128u);++i){
       const auto key="Preset."+std::to_string(i);
       char name[96]{};size_t length=sizeof(name),bytes=0;
-      if(!reshade::get_config_value(nullptr,kPresetLibrarySection,(key+".Name").c_str(),name,&length) || !*name ||
-         !reshade::get_config_value(nullptr,kPresetLibrarySection,(key+".Data").c_str(),nullptr,&bytes) || bytes<2 || bytes>(128u<<20))continue;
+      if(!rats::config::Get(kPresetLibrarySection,(key+".Name").c_str(),name,&length) || !*name ||
+         !rats::config::Get(kPresetLibrarySection,(key+".Data").c_str(),nullptr,&bytes) || bytes<2 || bytes>(128u<<20))continue;
       std::string data(bytes,'\0');
-      if(reshade::get_config_value(nullptr,kPresetLibrarySection,(key+".Data").c_str(),data.data(),&bytes)){
+      if(rats::config::Get(kPresetLibrarySection,(key+".Data").c_str(),data.data(),&bytes)){
         data.resize(std::strlen(data.c_str()));personal.push_back({name,std::move(data)});
       }
     }
@@ -84,11 +84,11 @@ void DrawCVarPresets(std::string* message){
       if(ImGui::Button(i18n::Label("Delete"))){
         for(int slot=1;slot<=1;++slot){
           char key[128]{};size_t length=sizeof(key);
-          reshade::get_config_value(nullptr,kProfileSections[slot],"Preset.Current",key,&length);
+          rats::config::Get(kProfileSections[slot],"Preset.Current",key,&length);
           for(size_t i=selected;i<personal.size();++i)if(key=="user."+std::to_string(i)){
             const auto next=i==size_t(selected)?std::string{}:"user."+std::to_string(i-1);
             if(slot==enhancer_profile)SelectCurrentPreset(next);
-            else reshade::set_config_value(nullptr,kProfileSections[slot],"Preset.Current",next.c_str());
+            else rats::config::Set(kProfileSections[slot],"Preset.Current",next.c_str());
             break;
           }
         }
@@ -97,7 +97,7 @@ void DrawCVarPresets(std::string* message){
           StorePersonalPreset(i,&personal[i]);
         }
         StorePersonalPreset(personal.size(),nullptr);
-        reshade::set_config_value(nullptr,kPresetLibrarySection,"Preset.Count",unsigned(personal.size()));
+        rats::config::Set(kPresetLibrarySection,"Preset.Count",unsigned(personal.size()));
         selected=std::max(0,std::min(selected,int(personal.size())-1));
         checked=UINT64_MAX;*message="Preset deleted.";
         ImGui::CloseCurrentPopup();
@@ -121,7 +121,7 @@ void DrawCVarPresets(std::string* message){
     if(ImGui::Button(i18n::Label(rename?"Rename":existing?"Overwrite":"Save"))){
       if(rename){
         personal[selected].name=label;
-        reshade::set_config_value(nullptr,kPresetLibrarySection,("Preset."+std::to_string(selected)+".Name").c_str(),label.c_str());
+        rats::config::Set(kPresetLibrarySection,("Preset."+std::to_string(selected)+".Name").c_str(),label.c_str());
         checked=UINT64_MAX;message->clear();
       }else{
         auto data=ExportCVarSetup();
@@ -130,7 +130,7 @@ void DrawCVarPresets(std::string* message){
           selected=existing?int(it-personal.begin()):int(personal.size());
           if(existing)*it={label,std::move(data)};else personal.push_back({label,std::move(data)});
           StorePersonalPreset(selected,&personal[selected]);
-          reshade::set_config_value(nullptr,kPresetLibrarySection,"Preset.Count",unsigned(personal.size()));
+          rats::config::Set(kPresetLibrarySection,"Preset.Count",unsigned(personal.size()));
           SelectCurrentPreset("user."+std::to_string(selected));message->clear();
         }
       }
