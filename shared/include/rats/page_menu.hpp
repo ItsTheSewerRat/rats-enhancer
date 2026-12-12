@@ -26,7 +26,9 @@ public:
         for (std::size_t i = 0; i < N; ++i) {
             if (active_ != static_cast<int>(i + 1) && !search_[0]) continue;
             ImGui::PushID(static_cast<int>(i + 1));
+            const int colors = PushPageTint(tabs[i + 1]);
             found |= additional[i].draw(runtime, search_);
+            ImGui::PopStyleColor(colors);
             ImGui::PopID();
         }
         if (!found) ImGui::TextDisabled("%s", tr("No matching information"));

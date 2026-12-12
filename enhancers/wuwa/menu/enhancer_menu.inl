@@ -696,6 +696,7 @@ void Draw(reshade::api::effect_runtime* runtime) {
   for(const auto& group:hud_controls)any|=matches("UI Visibility Auto-Hide "+group.label);
   if(section("UI Visibility",1,any)) {
     rats::ui::VisibilityMenu controls;
+    controls.control_tint=pages[1].tint;
     {const std::lock_guard lock(probe::callback_mutex);
       controls.enabled=ui_enabled;controls.hidden=whole_ui_hidden;
       if(whole_ui_hidden && camera_motion_binding.ui_roots_checked && !camera_motion_binding.ui_roots)

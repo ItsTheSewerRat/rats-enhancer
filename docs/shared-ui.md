@@ -19,7 +19,7 @@ void DrawOverlay(reshade::api::effect_runtime* runtime) {
 }
 ```
 
-`0x4EA8DE` sets the Controls tab's accent to a blue hue. Choose a color in `0xRRGGBB` format for each tab. The active theme supplies the saturation and brightness.
+`0x4EA8DE` sets the Controls tab and its controls to a blue hue. Choose a color in `0xRRGGBB` format for each game page. Set the optional third field (`balance_fills`) to `true` for bright hues that wash out light labels. Use `ImGui::SeparatorText` for headings in the theme’s normal text color.
 
 ## UI visibility controls
 
