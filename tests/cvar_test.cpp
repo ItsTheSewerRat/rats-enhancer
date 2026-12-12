@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include <imgui.h>
+#include <Windows.h>
 #include <rats/cvars/hotkeys.hpp>
 #include <algorithm>
 #include <cassert>
@@ -11,6 +12,7 @@
 #include <iomanip>
 #include <locale>
 #include <memory>
+#include <mutex>
 #include <set>
 #include <sstream>
 #include <string>
@@ -35,9 +37,18 @@ const char* kCVarShareName="WuWa";
 struct GraphicsControl { std::string key;double value=0;bool enabled=false;uint32_t hotkey=0; };
 constexpr size_t kConsoleGraphicsControlBase=0;
 std::vector<GraphicsControl> graphics_controls;
-int hotkey_capture=-2;
 #include <rats/cvars/config.inl>
-bool ConflictsWithGameHotkeys(const std::set<uint32_t>& keys){return keys.contains(0x141);}
+namespace probe { std::recursive_mutex callback_mutex; }
+constexpr int kGraphicsHotkeyBase=10000;
+hotkeys::Bindings GameHotkeys(){return {{-1,0x141,"Hide UI"},{20000,0x141,"FPS limit"}};}
+void SetControlHotkey(int id,uint32_t chord){graphics_controls.at(id-kGraphicsHotkeyBase).hotkey=chord;}
+void ApplyGraphicsControl(size_t index,bool save_cvars){
+    console_graphics_settings.at(index).enabled=graphics_controls.at(index).enabled;
+    ApplyLinkedCVars(index);
+    if(save_cvars)SaveCVars();
+}
+void ResetGraphicsControl(size_t){}
+#include <rats/cvars/hotkey_widgets.inl>
 void DrawPresetDescription(size_t){}
 #include <rats/cvars/share.inl>
 
@@ -76,9 +87,124 @@ int main() {
     assert(rows.size()==3 && rows[0].hotkey==0x142 && rows[1].linked_to==0 && rows[1].linked_scale==2);
     assert(rows[2].is_text && rows[2].text==" 1,2,3 " && layout.controls[0]=="s.Example");
     assert(layout.control_reverse && layout.category_sort==1);
-    assert(ReviewCVarImport(&rows,false,false).error.empty());
+    assert(ReviewCVarImport(&rows,false,false).CanApply(false));
     rows[0].hotkey=0x141;
-    assert(!ReviewCVarImport(&rows,false,false).error.empty());
+    auto review=ReviewCVarImport(&rows,false,false);
+    assert(review.error.empty() && !review.CanApply(false) && review.CanApply(true));
+    assert((review.shared_hotkeys.at(0x141)==std::vector<std::string>{"Hide UI","FPS limit",a.name}));
+    assert(ReviewCVarImport(&rows,true,false).shared_hotkeys.empty()); // Append keeps the current key.
+    rows[0].hotkey=0x142;
+    rows[2].hotkey=0x142;
+    review=ReviewCVarImport(&rows,false,false);
+    assert(!review.CanApply(false) && review.CanApply(true) && review.shared_hotkeys.at(0x142).size()==2);
+    // Replacing an old assignment with a different owner creates no sharing.
+    rows[0].hotkey=0;
+    assert(ReviewCVarImport(&rows,false,false).CanApply(false));
+    CVarReviewDialog dialog;
+    dialog.pending={rows[2]};dialog.pending.front().name="s.Other";
+    dialog.Refresh();
+    assert(!dialog.review.CanApply(false) && dialog.review.shared_hotkeys.at(0x142).size()==2);
+    dialog.allow_sharing=true;
+    dialog.pending.front().hotkey=0x141;
+    dialog.Refresh();
+    assert(!dialog.allow_sharing && !dialog.review.CanApply(false));
+    const int target=kGraphicsHotkeyBase+static_cast<int>(third);
+    hotkey_capture.Begin(target,1);
+    OfferHotkey(0x43);
+    assert(!hotkey_capture.Active() && graphics_controls[third].hotkey==0x43);
+    hotkey_capture.Begin(target,2);
+    OfferHotkey(0x141);
+    assert(hotkey_capture.pending==0x141 && hotkey_capture.owners.size()==2);
+    OfferHotkey(0x44); // Extra keys during confirmation cannot overwrite the proposal.
+    // Exercise the real popup with Escape and a click on Share hotkey.
+    ImGui::CreateContext();
+    auto& io=ImGui::GetIO();
+    io.IniFilename=nullptr;
+    io.DisplaySize={1024,600};
+    unsigned char* pixels;
+    int width,height;
+    io.Fonts->GetTexDataAsRGBA32(&pixels,&width,&height);
+    ImVec2 share_button;
+    const auto frame=[&](bool open=false){
+        ImGui::NewFrame();
+        ImGui::Begin("Hotkeys");
+        if(open)ImGui::OpenPopup("shortcut");
+        if(ImGui::BeginPopup("shortcut")){
+            DrawShareHotkey(&hotkey_capture,HotkeyLabel(hotkey_capture.pending).c_str(),SetControlHotkey);
+            const auto corner=ImGui::GetItemRectMin();
+            share_button={corner.x+5.f,corner.y+5.f};
+            ImGui::EndPopup();
+        }else hotkey_capture.Cancel();
+        ImGui::End();
+        ImGui::Render();
+    };
+    io.AddMousePosEvent(120,100);
+    frame(true);
+    frame();
+    assert(hotkey_capture.Active());
+    io.AddKeyEvent(ImGuiKey_Escape,true);
+    frame();
+    assert(!hotkey_capture.Active());
+    io.AddKeyEvent(ImGuiKey_Escape,false);
+    frame();
+    hotkey_capture.Confirm(SetControlHotkey);
+    assert(graphics_controls[third].hotkey==0x43);
+    hotkey_capture.Begin(target,3);
+    OfferHotkey(0x142);
+    assert(hotkey_capture.owners.size()==1 && hotkey_capture.owners[0].find(a.name)!=std::string::npos);
+    assert(graphics_controls[third].hotkey==0x43);
+    frame(true);
+    frame();
+    io.AddMousePosEvent(share_button.x,share_button.y);
+    frame();
+    io.AddMouseButtonEvent(0,true);
+    frame();
+    io.AddMouseButtonEvent(0,false);
+    frame();
+    assert(!hotkey_capture.Active());
+    ImGui::DestroyContext();
+    assert(graphics_controls[first].hotkey==0x142 && graphics_controls[third].hotkey==0x142);
+    hotkey_capture.Begin(target,4);
+    OfferHotkey(0x142);
+    assert(!hotkey_capture.Active()); // Re-selecting the same key is a no-op.
+    std::array<bool,256> before{},down{};
+    down[VK_CONTROL]=down['B']=true;
+    const auto revision=cvar_setup_revision;
+    ToggleGraphicsHotkeys(hotkeys::Pressed(down,before));
+    before=down;
+    ToggleGraphicsHotkeys(hotkeys::Pressed(down,before));
+    assert(cvar_setup_revision==revision+1);
+    assert(graphics_controls[first].enabled && graphics_controls[second].enabled && graphics_controls[third].enabled);
+    before.fill(false);
+    down[VK_CONTROL]=false;
+    ToggleGraphicsHotkeys(hotkeys::Pressed(down,before));
+    assert(cvar_setup_revision==revision+1);
+    down[VK_CONTROL]=true;
+    ToggleGraphicsHotkeys(hotkeys::Pressed(down,before));
+    assert(cvar_setup_revision==revision+2);
+    assert(!graphics_controls[first].enabled && !graphics_controls[second].enabled && !graphics_controls[third].enabled);
+    const auto shared=ExportCVarSetup();
+    assert(ParseCVarSetup(shared.c_str(),&rows,&error));
+    assert(rows[0].hotkey==0x142 && rows[2].hotkey==0x142);
+    assert(ReviewCVarImport(&rows,false,false).CanApply(false)); // Already approved and unchanged.
+    hotkey_capture.Begin(target,5);
+    OfferHotkey(0);
+    assert(!graphics_controls[third].hotkey && graphics_controls[first].hotkey==0x142);
+    hotkeys::Capture controller;
+    uint32_t mask=0x21;
+    const auto assign=[&](int id,uint32_t value){assert(id==102);mask=value;};
+    controller.Begin(102,6);
+    controller.Offer(0x8020,{{100,0x8020,"Settings"},{101,0x8020,"Bulletins"}},assign);
+    assert(controller.owners.size()==2 && mask==0x21);
+    controller.Confirm(assign);
+    assert(mask==0x8020);
+    hotkey_capture.Begin(-1,7); // WuWa's whole-UI action has a negative ID.
+    OfferHotkey(0x142);
+    assert(hotkey_capture.Active() && hotkey_capture.pending==0x142);
+    hotkey_capture.Begin(102,8);
+    hotkey_capture.Offer(VK_XBUTTON1,{{1,VK_XBUTTON1,"Map"}},[](int,uint32_t){assert(false);});
+    assert(hotkey_capture.Active() && hotkey_capture.pending==VK_XBUTTON1);
+    hotkey_capture.Cancel();
     a.custom_description="custom \"description\"";a.show_game_description=true;a.group_description="linked group";
     kCVarSharePrefix="SilverPalace-CVars";kCVarShareName="Silver Palace";
     const auto current=ExportCVarSetup();

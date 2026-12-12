@@ -277,7 +277,7 @@ void DrawCVarEditor(const char* search) {
           }
         }
         if(combined){console_graphics_settings[parent].group_description=group_description;ApplyLinkedCVars(parent);}
-        SaveCVars();hotkey_capture=-2;message="Queued "+std::to_string(drafts.size())+" CVars.";command[0]=0;ImGui::CloseCurrentPopup();
+        SaveCVars();hotkey_capture.Cancel();message="Queued "+std::to_string(drafts.size())+" CVars.";command[0]=0;ImGui::CloseCurrentPopup();
       }
     }
     ImGui::SameLine();if(ImGui::Button(i18n::Label("Cancel")))ImGui::CloseCurrentPopup();
@@ -509,7 +509,7 @@ void DrawCVarEditor(const char* search) {
                   for(auto& linked:console_graphics_settings)if(linked.linked_to==i)linked.linked_to=replacement;
                   break;
                 }
-                entry.combined=false;entry.group_description.clear();entry.label=entry.name;control.hotkey=0;hotkey_capture=-2;
+                entry.combined=false;entry.group_description.clear();entry.label=entry.name;control.hotkey=0;hotkey_capture.Cancel();
               }
               member.linked_to=SIZE_MAX;member.enabled=false;member.refresh=true;member.failed=false;
               auto& detached=graphics_controls[kConsoleGraphicsControlBase+member_index];
@@ -537,7 +537,7 @@ void DrawCVarEditor(const char* search) {
                 if(!entry.combined){entry.combined=true;entry.group_value=control.value;}
                 member.linked_to=i;member.linked_scale=1;member.linked_offset=0;
                 graphics_controls[kConsoleGraphicsControlBase+candidate].hotkey=0;
-                hotkey_capture=-2;ApplyLinkedCVars(i);save=true;
+                hotkey_capture.Cancel();ApplyLinkedCVars(i);save=true;
               }
             }
             if(!found)ImGui::TextDisabled("%s",i18n::Tr("No matching CVars"));
@@ -557,7 +557,7 @@ void DrawCVarEditor(const char* search) {
         control.enabled=false;control.hotkey=0;entry.enabled=false;entry.removed=true;entry.refresh=true;entry.failed=false;
         ApplyLinkedCVars(i);
         for(auto& member:console_graphics_settings)if(member.linked_to==i)member.linked_to=SIZE_MAX;
-        hotkey_capture=-2;save=true;
+        hotkey_capture.Cancel();save=true;
       }
       ImGui::PopID();
     }

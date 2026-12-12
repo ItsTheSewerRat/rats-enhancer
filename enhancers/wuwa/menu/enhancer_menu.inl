@@ -115,7 +115,7 @@ void DrawGameCredits() {
 
 #include "cvar_config.inl"
 #include "cvar_migration.inl"
-void ApplyGraphicsControl(size_t index) {
+void ApplyGraphicsControl(size_t index, bool save_cvars) {
   auto& control=graphics_controls[index];
   if(index==0) {
     disable_camera_fade.store(control.enabled);
@@ -134,7 +134,7 @@ void ApplyGraphicsControl(size_t index) {
     if(entry.combined)entry.group_value=control.value;else entry.value=control.value;
     entry.value_valid=true;
     entry.refresh=true;entry.failed=false;
-    if(entry.widget!=GraphicsWidget::Unlock){ApplyLinkedCVars(index-kConsoleGraphicsControlBase);SaveCVars();return;}
+    if(entry.widget!=GraphicsWidget::Unlock){ApplyLinkedCVars(index-kConsoleGraphicsControlBase);if(save_cvars)SaveCVars();return;}
   }
   reshade::set_config_value(nullptr,kConfigSection,control.key.c_str(),control.enabled);
   reshade::set_config_value(nullptr,kConfigSection,(control.key+".Enabled").c_str(),control.enabled);
@@ -164,7 +164,7 @@ void LoadEnhancerProfile(int profile){
     ConfigureCursorEarlyLoad(background_cursor_requested);
     camera_native_in_combat=camera_yield_scripted=false;
     if(!profile){
-      ui_enabled=whole_ui_hidden=false;whole_ui_hotkey=0;hotkey_capture=-2;
+      ui_enabled=whole_ui_hidden=false;whole_ui_hotkey=0;hotkey_capture.Cancel();
       disable_camera_fade.store(false);disable_toon_outlines.store(false);wuwa::outline_strength::requested.store(1.f);
       camera_orbit_enabled=camera_motion_enabled=camera_config_enabled=camera_prevent_automatic=camera_disable_skill=camera_fov_enabled=false;
       camera_config_dirty=camera_motion_dirty=true;
@@ -206,7 +206,7 @@ void LoadEnhancerProfile(int profile){
     camera_near_orbit=camera_far_orbit=camera_near_angle=camera_far_angle=camera_normal_fov=0;
     camera_near=.75f;camera_far=6;camera_near_height=camera_far_height=0;
     camera_config_dirty=camera_motion_dirty=true;camera_config_failed=camera_motion_failed=false;
-    hotkey_capture=-2;
+    hotkey_capture.Cancel();
 
     reshade::get_config_value(nullptr,kConfigSection,"UI.HideAll",whole_ui_hidden);
     reshade::get_config_value(nullptr,kConfigSection,"UI.HideAllHotkey",whole_ui_hotkey);
@@ -407,7 +407,7 @@ void Draw(reshade::api::effect_runtime* runtime) {
       DrawGraphicsHotkey(kConsoleGraphicsControlBase);
       if(failed)ImGui::TextUnformatted(i18n::Tr("Unavailable for this session."));
     }
-    constexpr const char* names[]={"FPS limit","Frame generation FPS limit","Background FPS limit"};
+    constexpr auto& names=kFpsLimitLabels;
     constexpr int defaults[]={120,240,60};
     for(size_t i=0;i<3;++i){
       ImGui::PushID(static_cast<int>(i));
@@ -712,7 +712,7 @@ void Draw(reshade::api::effect_runtime* runtime) {
     controls.draw_widgets=DrawHudEditor;
     controls.reset=[](){const std::lock_guard lock(probe::callback_mutex);
       for(auto& item:hud_controls){item.configured={};item.override_group=false;item.hotkey=0;item.hotkey_override=-1;SaveUiRule(item);}
-      whole_ui_hidden=false;whole_ui_hotkey=0;hotkey_capture=-2;SaveWholeUiSettings();QueueInheritance();};
+      whole_ui_hidden=false;whole_ui_hotkey=0;hotkey_capture.Cancel();SaveWholeUiSettings();QueueInheritance();};
     rats::ui::DrawVisibilityMenu(controls);
   }
   if(!found_section)ImGui::TextWrapped("%s",i18n::Tr("No matching settings. Try minimap, party or UI."));

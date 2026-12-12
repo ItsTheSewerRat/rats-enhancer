@@ -144,7 +144,7 @@ void CompactRemovedCVars(){
   if(count==mapping.size())return;
   console_graphics_settings.resize(count);graphics_controls.resize(kConsoleGraphicsControlBase+count);
   for(auto& e:console_graphics_settings)if(e.linked_to!=SIZE_MAX)e.linked_to=mapping[e.linked_to];
-  hotkey_capture=-2;
+  hotkey_capture.Cancel();
 }
 
 void RemoveImportedControl(size_t i){
@@ -202,14 +202,17 @@ enum class ImportAction {Add,Update,Value,Keep};
 struct ImportReview {
   std::vector<ImportAction> actions;
   std::vector<size_t> remove,keep;
+  std::map<uint32_t,std::vector<std::string>> shared_hotkeys;
   size_t added=0,updated=0;
   std::string error;
+  bool CanApply(bool allow_sharing) const {
+    return error.empty() && (shared_hotkeys.empty() || allow_sharing);
+  }
 };
 
 ImportReview ReviewCVarImport(std::vector<SharedCVar>* rows,bool append,bool overwrite){
   ImportReview review;
   std::set<size_t> matched;
-  std::set<uint32_t> keys;
   size_t next=console_graphics_settings.size();
   for(auto& row:*rows){
     const auto it=std::find_if(console_graphics_settings.begin(),console_graphics_settings.end(),
@@ -232,8 +235,9 @@ ImportReview ReviewCVarImport(std::vector<SharedCVar>* rows,bool append,bool ove
     else if(action==ImportAction::Add)++review.added;
     else ++review.updated;
     review.actions.push_back(action);
-    if((!append || action==ImportAction::Add) && row.hotkey && !keys.insert(row.hotkey).second)
-      review.error="Duplicate imported hotkey.";
+    if(row.hotkey && (action==ImportAction::Add || (action==ImportAction::Update
+        && graphics_controls[kConsoleGraphicsControlBase+row.destination].hotkey!=row.hotkey)))
+      review.shared_hotkeys.try_emplace(row.hotkey);
   }
   for(size_t i=0;i<console_graphics_settings.size();++i){
     const auto& e=console_graphics_settings[i];
@@ -241,12 +245,23 @@ ImportReview ReviewCVarImport(std::vector<SharedCVar>* rows,bool append,bool ove
       (append?review.keep:review.remove).push_back(i);
   }
   if(review.keep.size()+review.added+review.updated>=kMaxCustomCVars)review.error="Control limit reached.";
-  bool conflict=ConflictsWithGameHotkeys(keys);
-  for(size_t i=0;i<graphics_controls.size();++i){
-    if(i<kConsoleGraphicsControlBase || append || console_graphics_settings[i-kConsoleGraphicsControlBase].widget==GraphicsWidget::Unlock)
-      conflict|=keys.count(graphics_controls[i].hotkey)!=0;
+  // Compare only newly assigned keys, using the bindings that will survive
+  // this import. Append keeps existing shortcuts, including value-only edits.
+  if(!review.shared_hotkeys.empty()) {
+    const auto include=[&](uint32_t chord,const std::string& label){
+      const auto found=review.shared_hotkeys.find(chord);
+      if(found!=review.shared_hotkeys.end())found->second.push_back(label);
+    };
+    for(const auto& binding:GameHotkeys())include(binding.chord,binding.label);
+    if(append)for(size_t i=0;i<console_graphics_settings.size();++i) {
+      const auto& entry=console_graphics_settings[i];
+      if(!entry.removed && entry.widget!=GraphicsWidget::Unlock)
+        include(graphics_controls[kConsoleGraphicsControlBase+i].hotkey,entry.name);
+    }
+    for(size_t i=0;i<rows->size();++i)if(!append || review.actions[i]==ImportAction::Add)
+      include((*rows)[i].hotkey,(*rows)[i].name);
+    std::erase_if(review.shared_hotkeys,[](const auto& pair){return pair.second.size()<2;});
   }
-  if(conflict)review.error="An imported hotkey is already assigned.";
   if(append)for(size_t i=0;i<rows->size();++i){
     const auto& row=(*rows)[i];
     if(review.actions[i]!=ImportAction::Add || row.linked_to==SIZE_MAX || review.actions[row.linked_to]==ImportAction::Add)continue;
@@ -289,7 +304,7 @@ void ImportCVarSetup(std::vector<SharedCVar>* rows,const ImportReview& review) {
     control.value=entry.combined?entry.group_value:entry.value;
     control.enabled=entry.enabled;control.hotkey=row.hotkey;
   }
-  hotkey_capture=-2;
+  hotkey_capture.Cancel();
   CompactRemovedCVars();SaveCVars();
 }
 
@@ -315,12 +330,18 @@ struct CVarReviewDialog {
   int tier=-1;
   bool append=true,overwrite=false;
   SharedCVarLayout layout;
-  bool import_layout=true;
+  bool import_layout=true,allow_sharing=false;
+  void Refresh() {
+    auto updated=ReviewCVarImport(&pending,append,overwrite);
+    if(updated.shared_hotkeys!=review.shared_hotkeys)allow_sharing=false;
+    review=std::move(updated);
+  }
   void Open(std::string name,bool merge,int builtin=-1,std::string source={}){
     title=std::move(name);key=std::move(source);tier=builtin;append=merge;overwrite=false;
     if(builtin>=0)layout={};
     import_layout=layout.present;
-    review=ReviewCVarImport(&pending,append,overwrite);
+    allow_sharing=false;
+    Refresh();
     ImGui::OpenPopup("Review CVar setup");
   }
 };
@@ -342,19 +363,19 @@ void DrawCVarSharing(std::string* message) {
 }
 void DrawPresetDescription(size_t tier);
 void DrawCVarReview(std::string* message){
-  auto& [pending,review,title,key,tier,append,overwrite,layout,import_layout]=cvar_dialog;
+  auto& [pending,review,title,key,tier,append,overwrite,layout,import_layout,allow_sharing]=cvar_dialog;
   if(ImGui::BeginPopupModal(i18n::Label("Review CVar setup"),nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
     ImGui::TextUnformatted(key.empty()?i18n::Tr(title.c_str()):title.c_str());
     if(tier>=0)DrawPresetDescription(tier);
-    if(ImGui::Checkbox(i18n::Label("Append"),&append))review=ReviewCVarImport(&pending,append,overwrite);
-    if(append && ImGui::Checkbox(i18n::Label("Overwrite existing values"),&overwrite))review=ReviewCVarImport(&pending,append,overwrite);
+    if(ImGui::Checkbox(i18n::Label("Append"),&append))cvar_dialog.Refresh();
+    if(append && ImGui::Checkbox(i18n::Label("Overwrite existing values"),&overwrite))cvar_dialog.Refresh();
     if(layout.present) {
       ImGui::Checkbox(i18n::Label("Import sorting and order"),&import_layout);
       ImGui::SetItemTooltip("%s",i18n::Tr("Use the shared layout. Unlisted controls and categories follow it."));
     }
     ImGui::TextUnformatted(i18n::Tr(append?(overwrite?"Update matching values. Keep existing switches and hotkeys.":"Add missing controls. Keep existing controls unchanged."):
         "Replace resets matching controls and deletes entries missing from this setup."));
-    if(!review.error.empty())review=ReviewCVarImport(&pending,append,overwrite);
+    if(!review.error.empty())cvar_dialog.Refresh();
     ImGui::Text(i18n::Tr("%zu add   %zu update   %zu delete   %zu unchanged"),review.added,review.updated,review.remove.size(),review.keep.size());
     const auto screen=ImGui::GetIO().DisplaySize;
     if(ImGui::BeginTable("controls",2,ImGuiTableFlags_ScrollY|ImGuiTableFlags_RowBg,
@@ -365,6 +386,11 @@ void DrawCVarReview(std::string* message){
         ImGui::TableNextRow();ImGui::TableNextColumn();ImGui::TextUnformatted(i18n::Tr(action));
         ImGui::TableNextColumn();ImGui::TextWrapped(i18n::Tr("%s"),name.c_str());
       };
+      for(const auto& [chord,actions]:review.shared_hotkeys) {
+        std::string details=HotkeyLabel(chord)+"  ";
+        for(size_t i=0;i<actions.size();++i)details+=(i?", ":"")+actions[i];
+        show("Hotkey",details);
+      }
       for(size_t i=0;i<pending.size();++i){
         const auto action=review.actions[i];const auto& row=pending[i];
         if(action==ImportAction::Keep)continue;
@@ -392,10 +418,11 @@ void DrawCVarReview(std::string* message){
       ImGui::EndTable();
     }
     if(!review.error.empty())ImGui::TextWrapped(i18n::Tr("%s"),i18n::Tr(review.error.c_str()));
-    ImGui::BeginDisabled(!review.error.empty() || (key.empty() && !review.added && !review.updated && review.remove.empty() && !import_layout));
+    if(!review.shared_hotkeys.empty())ImGui::Checkbox(i18n::Label("Allow the listed actions to share hotkeys"),&allow_sharing);
+    ImGui::BeginDisabled(!review.CanApply(allow_sharing) || (key.empty() && !review.added && !review.updated && review.remove.empty() && !import_layout));
     if(ImGui::Button(i18n::Label(append?"Append controls":"Replace CVars"))){
-      review=ReviewCVarImport(&pending,append,overwrite);
-      if(review.error.empty()){
+      cvar_dialog.Refresh();
+      if(review.CanApply(allow_sharing)){
         // Capture names before importing moves configuration strings and compacts indices.
         std::vector<std::pair<std::string,uint32_t>> added;
         const auto next_added=NextCVarAddedOrder();
