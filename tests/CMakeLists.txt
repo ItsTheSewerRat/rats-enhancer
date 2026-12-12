@@ -18,6 +18,13 @@ target_compile_definitions(cvar-test PRIVATE NOMINMAX _CRT_SECURE_NO_WARNINGS)
 target_include_directories(cvar-test PRIVATE "${imgui}" "${RATS_ROOT}/shared/include")
 add_test(NAME shared-cvars COMMAND cvar-test)
 
+add_executable(config-test config_test.cpp)
+target_compile_features(config-test PRIVATE cxx_std_20)
+target_compile_options(config-test PRIVATE /UNDEBUG /W4 /WX /utf-8)
+target_compile_definitions(config-test PRIVATE NOMINMAX)
+target_include_directories(config-test PRIVATE "${RATS_ROOT}/shared/include")
+add_test(NAME shared-config COMMAND config-test)
+
 add_executable(shortcut-test shortcut_test.cpp)
 target_compile_features(shortcut-test PRIVATE cxx_std_20)
 target_compile_options(shortcut-test PRIVATE /UNDEBUG /W4 /WX)

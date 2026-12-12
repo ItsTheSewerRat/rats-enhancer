@@ -19,12 +19,12 @@
 #include <string_view>
 #include <vector>
 
-// Persistence is deliberately inactive: these fixtures exercise the real batch,
-// clipboard and import-review code without a running game or user configuration.
-namespace reshade {
-template<class T> void set_config_value(void*,const char*,const char*,const T&) {}
-template<class T> bool get_config_value(void*,const char*,const char*,T&) { return false; }
-bool get_config_value(void*,const char*,const char*,char*,size_t*) { return false; }
+// Exercise the real key/value store in memory without accessing user files.
+#include <rats/ini.hpp>
+namespace rats::config {
+Ini test_settings;
+template<class... Args> void Set(Args&&... args) { test_settings.Set(std::forward<Args>(args)...); }
+template<class... Args> bool Get(Args&&... args) { return test_settings.Get(std::forward<Args>(args)...); }
 }
 namespace console { enum class Kind {Integer,Float,String,Boolean}; }
 namespace hotkeys = rats::cvars::hotkeys;
@@ -219,5 +219,10 @@ int main() {
     assert(!ParseCVarSetup(legacy.c_str(),&rows,&error));
     assert(!ParseCVarSetup((current+" trailing").c_str(),&rows,&error));
     assert(!ParseCVarSetup(current.substr(0,current.size()-8).c_str(),&rows,&error));
-    std::puts("Shared CVar batch, clipboard, links and hotkey review: PASS");
+    SaveCVars();
+    console_graphics_settings.clear();
+    graphics_controls.clear();
+    LoadCVars();
+    assert(ExportCVarSetup()==current);
+    std::puts("Shared CVar batch, persistence, clipboard, links and hotkey review: PASS");
 }

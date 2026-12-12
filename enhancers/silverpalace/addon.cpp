@@ -4,6 +4,7 @@
 #include <MinHook.h>
 #include <Xinput.h>
 #include <rats/page_menu.hpp>
+#include <rats/config.hpp>
 #include <rats/ui_visibility.hpp>
 #include <rats/widget_menu.hpp>
 #include <rats/inline_hook.hpp>

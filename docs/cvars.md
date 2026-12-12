@@ -4,7 +4,7 @@ The [shared CVar code](../shared/include/rats/cvars/) provides the editor, confi
 
 ## Integration
 
-Use C++20. Include the Windows, ReShade, ImGui, standard library and `rats/cvars/hotkeys.hpp` headers outside the enhancer namespace. Include these fragments once in one translation unit, inside the enhancer namespace, with the required host declarations available before each include:
+Use C++20. Include the Windows, ReShade, ImGui, standard library, [`rats/config.hpp`](development.md#settings) and `rats/cvars/hotkeys.hpp` headers outside the enhancer namespace. Include these fragments once in one translation unit, inside the enhancer namespace, with the required host declarations available before each include:
 
 ```cpp
 #include <rats/cvars/settings.inl>

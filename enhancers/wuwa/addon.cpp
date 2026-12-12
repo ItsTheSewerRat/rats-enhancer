@@ -22,6 +22,7 @@
 #include <climits>
 #include "res/fonts/forkawesome.h"
 #include <include/reshade.hpp>
+#include <rats/config.hpp>
 
 #include <array>
 #include <cctype>

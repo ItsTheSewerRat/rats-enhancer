@@ -320,7 +320,7 @@ PresetMatch ClassifyPreset(const ImportReview& review,size_t preset_size,bool so
 std::string current_preset_key;
 void SelectCurrentPreset(std::string key){
   current_preset_key=std::move(key);
-  reshade::set_config_value(nullptr,kConfigSection,"Preset.Current",current_preset_key.c_str());
+  rats::config::Set(kConfigSection,"Preset.Current",current_preset_key.c_str());
   ++cvar_setup_revision;
 }
 struct CVarReviewDialog {

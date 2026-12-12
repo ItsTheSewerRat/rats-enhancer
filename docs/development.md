@@ -19,6 +19,12 @@ Develop on the game’s branch. Create `enhancers/<slug>/enhancer.json` with the
 
 Use `type(scope): summary` for commits. Choose the enhancer, folder or feature the change affects. See the [commit scope guide](../AGENTS.md) and [maintainer workflows](../.agents/skills/).
 
+## Settings
+
+Include `<rats/config.hpp>` in a C++20 addon and use `rats::config::Get(section, key, value)` and `rats::config::Set(section, key, value)` for enhancer settings. They use ReShade by default.
+
+To opt into `enhancer.ini` beside `ReShade.ini`, call `rats::config::UseEnhancerIni(sections)` in `attach` before reading settings and `rats::config::Shutdown()` in `detach`. Pass an array of owned section names and, if needed, a legacy section prefix as the second argument. Existing values in `enhancer.ini` take precedence. Migration removes imported keys through ReShade only after a successful save. Keep host and third-party settings on their own APIs.
+
 ## Publish a release
 
 1. Bump the game’s `major.minor.patch` version in `enhancers/<slug>/enhancer.json` when shipping addon changes. The overlay, Windows file properties and release tag use that version. Repository-only changes keep the existing version.
