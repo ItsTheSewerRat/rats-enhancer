@@ -1,0 +1,624 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <deque>
+#include <map>
+#include <optional>
+#include <set>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace silverpalace::ui_capture {
+using ReadMemory = bool (*)(uintptr_t, void*, size_t);
+struct Range { uintptr_t address; size_t size; };
+struct ObjectArray { uintptr_t chunks, preallocated; int32_t capacity, count, max_chunks, num_chunks; };
+struct Slot { uintptr_t object; uint32_t flags; int32_t cluster, serial; uint32_t padding; };
+struct Object {
+    uintptr_t table = 0, type = 0, outer = 0;
+    uint32_t flags = 0, name = 0, number = 0;
+    int32_t index = 0;
+};
+struct Identity { uintptr_t address; int32_t index, serial; uintptr_t type; };
+struct Property { std::string type; int32_t offset = 0, size = 0; uintptr_t owner = 0; };
+struct Array { uintptr_t data; int32_t count, capacity; };
+struct RootBinding {
+    uintptr_t object_array = 0;
+    Identity manager{}, widget{};
+    Object manager_header{}, widget_header{};
+    int32_t main_widget_offset = 0, visibility_offset = 0, opacity_offset = 0;
+    bool case_names = false;
+};
+struct Edge {
+    uintptr_t field = 0, target = 0;
+    uintptr_t count_field = 0;
+    int32_t minimum_count = 0;
+};
+struct WidgetBinding {
+    RootBinding root;
+    Identity widget{};
+    Object header{};
+    std::vector<Edge> edges; // Manager root -> WidgetTree / panel slots -> widget.
+};
+struct WidgetNode {
+    WidgetBinding binding;
+    std::string name, type, type_path;
+    uintptr_t parent = 0;
+    uintptr_t active_index_field = 0;
+    int32_t active_index = 0;
+};
+struct ImageResource { std::string path; std::vector<Edge> edges; };
+static_assert(sizeof(Slot) == 24 && sizeof(ObjectArray) == 32 && sizeof(Array) == 16);
+
+inline bool Pointer(uintptr_t value) { return value >= 0x10000 && value < 0x0000800000000000ull && value % 8 == 0; }
+template<class T> T At(const unsigned char* data, size_t offset) { T value{}; std::memcpy(&value, data + offset, sizeof(value)); return value; }
+inline std::string Hex(uintptr_t value) { char text[24]{}; std::snprintf(text, sizeof(text), "0x%llx", static_cast<unsigned long long>(value)); return text; }
+
+// Only reads supplied memory. No UObject calls, setters, ProcessEvent or extra hooks.
+// Layout candidates are admitted by live identities, names and reflected ownership.
+class Session {
+public:
+    Session(ReadMemory reader, const std::vector<Range>& ranges, uintptr_t image, size_t image_size, bool root_only = false)
+        : read_(reader), ranges_(ranges), image_(image), image_size_(image_size), root_only_(root_only) {}
+    bool Done() const { return stage_ == Stage::Done; }
+    const std::string& Status() const { return status_; }
+    std::vector<std::string> TakeLines() { return std::move(lines_); }
+    std::optional<RootBinding> MainWidget() const { return Done() && root_scan_complete_ && managers_ == 1 ? root_binding_ : std::nullopt; }
+
+    std::optional<RootBinding> RefreshMainWidget() {
+        if (!MainWidget()) return std::nullopt;
+        calls_ = bytes_ = 0; exhausted_ = false;
+        const auto saved = *root_binding_;
+        Slot slot{}; Object object{};
+        if (!CheckArray(array_address_) || !CheckPool(pool_address_) || !GetObject(saved.manager.index, &slot, &object)
+            || slot.object != saved.manager.address || slot.serial != saved.manager.serial || object.type != saved.manager.type
+            || object.table != saved.manager_header.table || object.name != saved.manager_header.name
+            || object.number != saved.manager_header.number || object.outer != saved.manager_header.outer) return std::nullopt;
+        const auto current = BindMainWidget(saved.manager, object);
+        if (current) root_binding_ = current;
+        return current;
+    }
+
+    // Reuse the validated reflection tables for bounded hierarchy refreshes.
+    // These functions never enumerate GUObjectArray again or invoke game code.
+    void BeginWidgetRead() { calls_ = bytes_ = 0; exhausted_ = false; CheckArray(array_address_); CheckPool(pool_address_); }
+    std::optional<WidgetNode> DescribeWidget(const RootBinding& root, uintptr_t address, uintptr_t parent, const std::vector<Edge>& edges) {
+        Object object{}; Slot slot{};
+        if (!Live(address, &object) || !IsA(object.type, native_["Widget"]) || (object.flags & (0x10 | 0x20))
+            || !GetObject(object.index, &slot, &object) || slot.object != address) return std::nullopt;
+        return WidgetNode{{root, {address, object.index, slot.serial, object.type}, object, edges}, Name(object.name),
+            ClassName(object.type), Path(object.type), parent};
+    }
+    std::vector<WidgetNode> Children(const WidgetNode& node) {
+        std::vector<WidgetNode> result;
+        Object object{};
+        if (!Live(node.binding.widget.address, &object) || object.type != node.binding.widget.type) return result;
+        const auto address = node.binding.widget.address;
+        const auto& props = Properties(object.type);
+        const auto tree = ObjectField(address, props, "WidgetTree"); Object tree_object{};
+        if (tree && Live(tree, &tree_object) && IsA(tree_object.type, native_["WidgetTree"])) {
+            const auto& tree_props = Properties(tree_object.type);
+            const auto child = ObjectField(tree, tree_props, "RootWidget");
+            if (child) {
+                auto edges = node.binding.edges;
+                edges.push_back({address + props.at("WidgetTree").offset, tree});
+                edges.push_back({tree + tree_props.at("RootWidget").offset, child});
+                if (auto described = DescribeWidget(node.binding.root, child, address, edges)) result.push_back(std::move(*described));
+            }
+        }
+        const auto slots = props.find("Slots");
+        if (IsA(object.type, native_["PanelWidget"]) && slots != props.end() && slots->second.type == "ArrayProperty" && slots->second.size == 16) {
+            Array children{};
+            if (Value(address + slots->second.offset, &children) && children.count >= 0 && children.count <= 1024
+                && children.capacity >= children.count && children.capacity <= 4096 && (children.count == 0 || Pointer(children.data)))
+                for (int32_t i = 0; i < children.count; ++i) {
+                    uintptr_t child_slot = 0; Object child_object{};
+                    if (!Value(children.data + i * sizeof(uintptr_t), &child_slot) || !Live(child_slot, &child_object) || !IsA(child_object.type, native_["PanelSlot"])) continue;
+                    const auto& child_props = Properties(child_object.type);
+                    if (ObjectField(child_slot, child_props, "Parent") != address) continue;
+                    const auto child = ObjectField(child_slot, child_props, "Content");
+                    if (!child) continue;
+                    auto edges = node.binding.edges;
+                    edges.push_back({address + slots->second.offset, children.data, address + slots->second.offset + 8, i + 1});
+                    edges.push_back({children.data + i * sizeof(uintptr_t), child_slot});
+                    edges.push_back({child_slot + child_props.at("Parent").offset, address});
+                    edges.push_back({child_slot + child_props.at("Content").offset, child});
+                    if (auto described = DescribeWidget(node.binding.root, child, address, edges)) {
+                        if (native_.contains("WidgetSwitcher") && IsA(object.type, native_.at("WidgetSwitcher"))) {
+                            const auto active = props.find("ActiveWidgetIndex");
+                            if (active == props.end() || active->second.type != "IntProperty" || active->second.size != 4) continue;
+                            described->active_index_field = address + active->second.offset;
+                            described->active_index = i;
+                        }
+                        result.push_back(std::move(*described));
+                    }
+                }
+        }
+        // UniFallView and ListView entries are pooled UUserWidgets, not panel
+        // Slots. Only ActiveWidgets belong to the displayed list; inactive
+        // pooled instances must never receive overrides or reveal signals.
+        const auto pool = props.find("EntryWidgetPool");
+        if (pool != props.end()) if (const auto active = StructMember(pool->second, "UserWidgetPool", "ActiveWidgets")) {
+            Array entries{};
+            const auto field = address + pool->second.offset + active->offset;
+            if (active->type == "ArrayProperty" && active->size == 16 && Value(field, &entries)
+                && entries.count >= 0 && entries.count <= 1024 && entries.capacity >= entries.count && entries.capacity <= 4096
+                && (entries.count == 0 || Pointer(entries.data))) for (int32_t i = 0; i < entries.count; ++i) {
+                uintptr_t child = 0; Object child_object{};
+                if (!Value(entries.data + i * sizeof(uintptr_t), &child) || !Live(child, &child_object)
+                    || !IsA(child_object.type, native_["UserWidget"])) continue;
+                auto edges = node.binding.edges;
+                edges.push_back({field, entries.data, field + 8, i + 1});
+                edges.push_back({entries.data + i * sizeof(uintptr_t), child});
+                if (auto described = DescribeWidget(node.binding.root, child, address, edges)) result.push_back(std::move(*described));
+            }
+        }
+        return result;
+    }
+    std::optional<ImageResource> WidgetImageResource(const WidgetNode& node, const char* field_name) {
+        const auto& props = Properties(node.binding.widget.type);
+        const auto image = ObjectField(node.binding.widget.address, props, field_name);
+        Object object{};
+        if (!image || !Live(image, &object) || !IsA(object.type, native_["Widget"])) return std::nullopt;
+        const auto& image_props = Properties(object.type);
+        const auto brush = image_props.find("Brush");
+        if (brush == image_props.end()) return std::nullopt;
+        const auto resource = StructMember(brush->second, "SlateBrush", "ResourceObject");
+        uintptr_t texture = 0;
+        if (!resource || resource->type != "ObjectProperty" || resource->size != 8
+            || !Value(image + brush->second.offset + resource->offset, &texture) || !Live(texture, &object)) return std::nullopt;
+        return ImageResource{Path(texture), {{node.binding.widget.address + props.at(field_name).offset, image},
+            {image + brush->second.offset + resource->offset, texture}}};
+    }
+    std::optional<Property> WidgetProperty(const WidgetNode& node, const char* name) {
+        const auto& props = Properties(node.binding.widget.type);
+        const auto field = props.find(name);
+        return field == props.end() ? std::nullopt : std::optional<Property>(field->second);
+    }
+
+    std::optional<Identity> NavigationManager() {
+        if (!MainWidget()) return std::nullopt;
+        const auto root = RefreshMainWidget();
+        if (!root) return std::nullopt;
+        const auto address = ObjectField(root->manager.address, Properties(root->manager.type), "NavigationManager");
+        Object object{}; Slot slot{};
+        if (!address || !Live(address, &object) || Path(object.type) != "/Script/SPGameUINavigation.UINavigationManager"
+            || !GetObject(object.index, &slot, &object) || slot.object != address) return std::nullopt;
+        return Identity{address, object.index, slot.serial, object.type};
+    }
+
+    void Step() {
+        if (Done()) return;
+        if (std::chrono::steady_clock::now() - started_ > std::chrono::seconds(45) || exhausted_) {
+            Finish("Capture incomplete: observation budget reached"); return;
+        }
+        const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(3);
+        do {
+            switch (stage_) {
+            case Stage::Discover: DiscoverPage(); break;
+            case Stage::Roots: ChooseRoots(); break;
+            case Stage::Objects: EnumerateBatch(); break;
+            case Stage::Metadata: ResolveMetadata(); break;
+            case Stage::Widgets: CaptureObject(); break;
+            case Stage::Hierarchy: CaptureWidget(); break;
+            case Stage::Done: return;
+            }
+        } while (!Done() && !exhausted_ && std::chrono::steady_clock::now() < until);
+    }
+
+private:
+    enum class Stage { Discover, Roots, Objects, Metadata, Widgets, Hierarchy, Done };
+    ReadMemory read_;
+    std::vector<Range> ranges_;
+    uintptr_t image_, array_address_ = 0, pool_address_ = 0;
+    size_t image_size_, range_index_ = 0, range_offset_ = 0, visited_ = 0, object_cursor_ = 0;
+    size_t calls_ = 0, bytes_ = 0;
+    bool exhausted_ = false, case_names_ = false;
+    bool root_only_ = false, root_scan_complete_ = false;
+    std::optional<RootBinding> root_binding_;
+    std::deque<Identity> hierarchy_;
+    std::set<uintptr_t> queued_widgets_;
+    uint32_t pool_block_ = 0, pool_cursor_ = 0, text_offset_ = 0, stride_ = 0, shift_ = 0;
+    uint32_t super_offset_ = 0;
+    ObjectArray array_{};
+    std::vector<uintptr_t> chunks_, arrays_, pools_;
+    std::vector<Identity> objects_;
+    std::unordered_map<uint32_t, std::string> names_;
+    std::unordered_map<uintptr_t, std::string> classes_;
+    std::map<std::string, uintptr_t> native_;
+    std::map<uintptr_t, std::map<std::string, Property>> properties_;
+    std::unordered_map<uintptr_t, uint8_t> ui_types_;
+    std::vector<std::string> lines_;
+    unsigned managers_ = 0, widgets_ = 0, changed_ = 0, tree_links_ = 0;
+    Stage stage_ = Stage::Discover;
+    std::string status_ = "Finding Unreal reflection tables";
+    std::chrono::steady_clock::time_point started_ = std::chrono::steady_clock::now();
+
+    bool Read(uintptr_t address, void* output, size_t size) {
+        if (address < 0x10000 || address >= 0x0000800000000000ull || size > 0x0000800000000000ull - address) return false;
+        if (++calls_ > 2000000 || (bytes_ += size) > 256 * 1024 * 1024) { exhausted_ = true; return false; }
+        return read_(address, output, size);
+    }
+    template<class T> bool Value(uintptr_t address, T* output) { return Read(address, output, sizeof(T)); }
+    bool InImage(uintptr_t address) const { return address >= image_ && address - image_ < image_size_; }
+    void Finish(const std::string& message) {
+        status_ = message;
+        lines_.push_back(message + "; managers=" + std::to_string(managers_) + " widgets=" + std::to_string(widgets_)
+            + " links=" + std::to_string(tree_links_) + " changed_or_retired=" + std::to_string(changed_)
+            + "; read-only, no native UI calls; snapshot spans multiple frames");
+        stage_ = Stage::Done;
+    }
+    bool RawObject(uintptr_t address, Object* object) {
+        std::array<unsigned char, 48> bytes{};
+        if (!Pointer(address) || !Read(address, bytes.data(), case_names_ ? 48 : 40)) return false;
+        object->table = At<uintptr_t>(bytes.data(), 0);
+        object->flags = At<uint32_t>(bytes.data(), 8);
+        object->index = At<int32_t>(bytes.data(), 12);
+        object->type = At<uintptr_t>(bytes.data(), 16);
+        object->name = At<uint32_t>(bytes.data(), case_names_ ? 28 : 24);
+        object->number = At<uint32_t>(bytes.data(), case_names_ ? 32 : 28);
+        object->outer = At<uintptr_t>(bytes.data(), case_names_ ? 40 : 32);
+        return InImage(object->table) && Pointer(object->type) && object->index >= 0 && object->index < array_.count
+            && !(object->flags & (0x8000 | 0x10000));
+    }
+    bool GetObject(int32_t index, Slot* slot, Object* object) {
+        return index >= 0 && index < array_.count && static_cast<size_t>(index / 65536) < chunks_.size()
+            && Value(chunks_[index / 65536] + (index % 65536) * sizeof(Slot), slot)
+            && !(slot->flags & ((1u << 28) | (1u << 29))) && RawObject(slot->object, object) && object->index == index;
+    }
+    bool Live(uintptr_t address, Object* object) {
+        Slot slot{}; Object confirmed{};
+        return RawObject(address, object) && GetObject(object->index, &slot, &confirmed) && slot.object == address
+            && confirmed.type == object->type && confirmed.name == object->name && confirmed.outer == object->outer;
+    }
+    std::string Name(uint32_t id, uint32_t number = 0) {
+        if (!names_.contains(id)) {
+            const uint32_t block = id >> 16, offset = (id & 65535) * stride_;
+            uintptr_t data = 0; uint16_t header = 0;
+            if (block > pool_block_ || !Value(pool_address_ + 16 + block * 8, &data) || !Pointer(data)) return {};
+            const uint32_t end = block == pool_block_ ? pool_cursor_ : 65536 * stride_;
+            if (offset > end || text_offset_ > end - offset || !Value(data + offset + text_offset_ - 2, &header)) return {};
+            const uint32_t length = header >> shift_, bytes = length * ((header & 1) ? 2 : 1);
+            if (!length || length > 1023 || bytes > end - offset - text_offset_) return {};
+            std::string name;
+            if (header & 1) {
+                std::vector<uint16_t> chars(length);
+                if (!Read(data + offset + text_offset_, chars.data(), bytes)) return {};
+                for (auto ch : chars) {
+                    if (ch >= 32 && ch < 127) name += static_cast<char>(ch);
+                    else { char escaped[8]{}; std::snprintf(escaped, sizeof(escaped), "\\u%04x", static_cast<unsigned>(ch)); name += escaped; }
+                }
+            } else {
+                name.resize(length);
+                if (!Read(data + offset + text_offset_, name.data(), bytes)) return {};
+                for (unsigned char ch : name) if (ch < 32 || ch >= 127) return {};
+            }
+            names_[id] = std::move(name);
+        }
+        auto result = names_.at(id);
+        if (number) result += "_" + std::to_string(number - 1);
+        return result;
+    }
+    std::string ObjectName(uintptr_t address) { Object object{}; return Live(address, &object) ? Name(object.name, object.number) : std::string{}; }
+    std::string ClassName(uintptr_t address) {
+        if (!classes_.contains(address)) classes_[address] = ObjectName(address);
+        return classes_.at(address);
+    }
+    std::string Path(uintptr_t address) {
+        std::string result; std::set<uintptr_t> seen;
+        for (unsigned depth = 0; address && depth < 24; ++depth) {
+            Object object{};
+            if (!seen.insert(address).second || !Live(address, &object)) return "<retired>";
+            const auto part = Name(object.name, object.number);
+            if (part.empty()) return "<unresolved>";
+            result = part + (result.empty() ? "" : "." + result);
+            address = object.outer;
+        }
+        return address ? "<depth limit>" : result;
+    }
+    bool CheckArray(uintptr_t address) {
+        ObjectArray candidate{};
+        if (!Value(address, &candidate) || !Pointer(candidate.chunks) || candidate.count < 128 || candidate.count > 2000000
+            || candidate.capacity < candidate.count || candidate.capacity > 8 * 1024 * 1024 || candidate.num_chunks < 1
+            || candidate.num_chunks > 128 || candidate.max_chunks < candidate.num_chunks || candidate.max_chunks > 128
+            || candidate.count > candidate.num_chunks * 65536 || candidate.capacity > candidate.max_chunks * 65536) return false;
+        std::vector<uintptr_t> chunks(candidate.num_chunks);
+        if (!Read(candidate.chunks, chunks.data(), chunks.size() * sizeof(uintptr_t))
+            || std::any_of(chunks.begin(), chunks.end(), [](auto p) { return !Pointer(p); })) return false;
+        unsigned valid = 0;
+        for (int i = 0; i < 32; ++i) {
+            Slot slot{}; std::array<unsigned char, 24> object{};
+            if (Value(chunks[0] + i * sizeof(Slot), &slot) && Pointer(slot.object) && Read(slot.object, object.data(), object.size())
+                && At<int32_t>(object.data(), 12) == i && InImage(At<uintptr_t>(object.data(), 0)) && Pointer(At<uintptr_t>(object.data(), 16))) ++valid;
+        }
+        if (valid < 16) return false;
+        array_ = candidate; chunks_ = std::move(chunks); array_address_ = address; return true;
+    }
+    bool CheckPool(uintptr_t address) {
+        std::array<unsigned char, 24> state{}; std::array<unsigned char, 128> bytes{};
+        if (!Read(address, state.data(), state.size())) return false;
+        const auto block = At<uint32_t>(state.data(), 8), cursor = At<uint32_t>(state.data(), 12);
+        const auto first = At<uintptr_t>(state.data(), 16);
+        if (block > 8191 || cursor < 32 || cursor > 262144 || !Pointer(first) || !Read(first, bytes.data(), bytes.size())) return false;
+        for (uint32_t text : {2u, 6u}) {
+            const uint32_t stride = text == 2 ? 2 : 4, next = (text + 4 + stride - 1) & ~(stride - 1);
+            if (std::memcmp(bytes.data() + text, "None", 4) || std::memcmp(bytes.data() + next + text, "ByteProperty", 12)) continue;
+            const auto none = At<uint16_t>(bytes.data(), text - 2), byte = At<uint16_t>(bytes.data(), next + text - 2);
+            for (uint32_t shift = 1; shift < 12; ++shift) if ((none >> shift) == 4 && (byte >> shift) == 12 && !(none & 1) && !(byte & 1)) {
+                pool_address_ = address; pool_block_ = block; pool_cursor_ = cursor;
+                text_offset_ = text; stride_ = stride; shift_ = shift; names_.clear(); classes_.clear(); return true;
+            }
+        }
+        return false;
+    }
+    bool CheckPair(uintptr_t array, uintptr_t pool, bool case_names) {
+        case_names_ = case_names;
+        if (!CheckArray(array) || !CheckPool(pool)) return false;
+        unsigned valid = 0, distant = 0;
+        for (int i = 0; i < 32; ++i) {
+            Slot slot{}; Object object{};
+            if (!GetObject(i, &slot, &object) || Name(object.name, object.number).empty()) continue;
+            const auto type = ClassName(object.type);
+            if (type == "Class" || type == "Package" || type == "ScriptStruct" || type == "Enum" || type == "Function") ++valid;
+        }
+        for (int i = 1; i <= 16; ++i) {
+            Slot slot{}; Object object{};
+            if (GetObject(static_cast<int32_t>(static_cast<int64_t>(array_.count - 1) * i / 16), &slot, &object)
+                && !Name(object.name, object.number).empty() && !ClassName(object.type).empty()) ++distant;
+        }
+        return valid >= 16 && distant >= 4;
+    }
+    void DiscoverPage() {
+        if (range_index_ == ranges_.size()) { stage_ = Stage::Roots; return; }
+        const auto& range = ranges_[range_index_];
+        if (range.size > 64 * 1024 * 1024) { Finish("Image data range exceeds capture bound"); return; }
+        std::array<unsigned char, 4096 + 32> bytes{};
+        const auto amount = std::min(bytes.size(), range.size - range_offset_);
+        if (Read(range.address + range_offset_, bytes.data(), amount)) for (size_t i = 0; i + 32 <= amount && i < 4096; i += 8) {
+            const auto array = At<ObjectArray>(bytes.data(), i);
+            const auto address = range.address + range_offset_ + i;
+            if (Pointer(array.chunks) && array.count >= 128 && array.count <= 2000000 && array.capacity >= array.count
+                && array.num_chunks > 0 && array.num_chunks <= 128 && array.max_chunks >= array.num_chunks && array.max_chunks <= 128
+                && array.count <= array.num_chunks * 65536 && CheckArray(address)) arrays_.push_back(address);
+            const auto block = At<uint32_t>(bytes.data(), i + 8), cursor = At<uint32_t>(bytes.data(), i + 12);
+            if (block <= 8191 && cursor >= 32 && cursor <= 262144 && Pointer(At<uintptr_t>(bytes.data(), i + 16)) && CheckPool(address)) pools_.push_back(address);
+            if (arrays_.size() > 8 || pools_.size() > 8) { Finish("Ambiguous reflection table candidates"); return; }
+        }
+        range_offset_ += std::min(size_t{4096}, range.size - range_offset_);
+        if (range_offset_ == range.size) { ++range_index_; range_offset_ = 0; }
+    }
+    void ChooseRoots() {
+        lines_.push_back("root_candidates arrays=" + std::to_string(arrays_.size()) + " pools=" + std::to_string(pools_.size()));
+        uintptr_t chosen_array = 0, chosen_pool = 0; bool chosen_case = false;
+        for (auto array : arrays_) for (auto pool : pools_) for (bool case_names : {false, true}) if (CheckPair(array, pool, case_names)) {
+            if (chosen_array) { Finish("Multiple validated reflection layouts; no UI interpretation"); return; }
+            chosen_array = array; chosen_pool = pool; chosen_case = case_names;
+        }
+        if (!chosen_array || !CheckPair(chosen_array, chosen_pool, chosen_case)) { Finish("Reflection roots unavailable; no UI interpretation"); return; }
+        lines_.push_back("roots array_rva=" + Hex(array_address_ - image_) + " pool_rva=" + Hex(pool_address_ - image_)
+            + " objects=" + std::to_string(array_.count) + " case_preserving_names=" + std::to_string(case_names_));
+        stage_ = Stage::Objects; status_ = "Enumerating live UI identities";
+    }
+    void EnumerateBatch() {
+        for (unsigned batch = 0; batch < 128 && visited_ < static_cast<size_t>(array_.count); ++batch, ++visited_) {
+            Slot slot{}; Object object{};
+            if (!GetObject(static_cast<int32_t>(visited_), &slot, &object)) continue;
+            const auto kind = ClassName(object.type);
+            if (kind == "ScriptStruct") {
+                const auto name = Name(object.name, object.number), package = ObjectName(object.outer);
+                if ((package == "/Script/UMG" && name == "UserWidgetPool") || (package == "/Script/SlateCore" && name == "SlateBrush"))
+                    native_[name] = slot.object;
+            }
+            if (kind == "Class") {
+                const auto name = Name(object.name, object.number), package = ObjectName(object.outer);
+                if ((package == "/Script/UMG" && (name == "Widget" || name == "UserWidget" || name == "PanelWidget" || name == "PanelSlot" || name == "WidgetTree" || name == "CanvasPanel" || name == "WidgetSwitcher"))
+                    || (package == "/Script/SPGameFramework" && name == "SPGameUIManager")) {
+                    if (native_.contains(name) && native_[name] != slot.object) { Finish("Duplicate native UI class identity"); return; }
+                    native_[name] = slot.object;
+                    lines_.push_back("native_class " + package + "." + name + " address=" + Hex(slot.object));
+                }
+            }
+            if (kind != "Class" && kind != "Function" && kind != "ScriptStruct" && kind != "Enum" && kind != "Package"
+                && !(object.flags & (0x10 | 0x20))) objects_.push_back({slot.object, object.index, slot.serial, object.type});
+        }
+        if (visited_ == static_cast<size_t>(array_.count)) stage_ = Stage::Metadata;
+    }
+    bool IsA(uintptr_t type, uintptr_t expected) {
+        std::set<uintptr_t> seen;
+        for (unsigned i = 0; type && i < 32; ++i) {
+            Object object{};
+            if (!seen.insert(type).second || !Live(type, &object)) return false;
+            if (type == expected) return true;
+            if (!Value(type + super_offset_, &type)) return false;
+        }
+        return false;
+    }
+    bool Fields(uintptr_t owner, std::map<std::string, Property>* result, bool compact) {
+        uintptr_t field = 0; int32_t size = 0;
+        if (!Value(owner + super_offset_ + 0x18, &size) || size <= 0 || size > 0x100000
+            || !Value(owner + super_offset_ + 0x10, &field)) return false;
+        std::set<uintptr_t> seen;
+        for (unsigned i = 0; field && i < 256; ++i) {
+            std::array<unsigned char, 96> bytes{};
+            if (!Pointer(field) || !seen.insert(field).second || !Read(field, bytes.data(), bytes.size())) return false;
+            const auto declared = At<uintptr_t>(bytes.data(), 0x10), kind = At<uintptr_t>(bytes.data(), 8);
+            const auto next = At<uintptr_t>(bytes.data(), compact ? 0x18 : 0x20);
+            const size_t name_offset = compact ? 0x20 : 0x28, dim_offset = compact ? 0x30 : 0x38;
+            const auto name = Name(At<uint32_t>(bytes.data(), name_offset + (case_names_ ? 4 : 0)));
+            const auto dim = At<int32_t>(bytes.data(), dim_offset), element = At<int32_t>(bytes.data(), dim_offset + 4);
+            const auto offset = At<int32_t>(bytes.data(), compact ? 0x44 : 0x4c);
+            std::array<uint32_t, 3> kind_name{};
+            if ((compact ? (declared & ~uintptr_t{1}) != owner : declared != owner || bytes[0x18] != 1)
+                || name.empty() || !Pointer(kind) || !Read(kind, kind_name.data(), case_names_ ? 12 : 8)
+                || dim < 1 || dim > 4096 || element <= 0 || offset < 0 || offset > size
+                || static_cast<int64_t>(element) * dim > size - offset) return false;
+            const auto type = Name(kind_name[case_names_ ? 1 : 0]);
+            if (!type.ends_with("Property")) return false;
+            if (dim == 1) result->emplace(name, Property{type, offset, element, owner});
+            field = next;
+        }
+        return field == 0;
+    }
+    const std::map<std::string, Property>& Properties(uintptr_t type) {
+        if (properties_.contains(type)) return properties_.at(type);
+        auto& result = properties_[type];
+        std::set<uintptr_t> seen;
+        for (unsigned i = 0; type && i < 32; ++i) {
+            Object object{};
+            if (!seen.insert(type).second || !Live(type, &object)) break;
+            std::map<std::string, Property> fields;
+            if (!Fields(type, &fields, false)) { fields.clear(); if (!Fields(type, &fields, true)) { fields.clear(); } }
+            result.insert(fields.begin(), fields.end());
+            if (!Value(type + super_offset_, &type)) break;
+        }
+        return result;
+    }
+    std::optional<Property> StructMember(const Property& container, const char* structure, const char* member) {
+        if (container.type != "StructProperty" || !native_.contains(structure)) return std::nullopt;
+        int32_t size = 0;
+        if (!Value(native_.at(structure) + super_offset_ + 0x18, &size) || size != container.size) return std::nullopt;
+        const auto& fields = Properties(native_.at(structure));
+        const auto found = fields.find(member);
+        if (found == fields.end() || found->second.offset < 0 || found->second.size > size - found->second.offset) return std::nullopt;
+        return found->second;
+    }
+    void ResolveMetadata() {
+        for (const char* name : {"Widget", "UserWidget", "PanelWidget", "PanelSlot", "WidgetTree", "SPGameUIManager"})
+            if (!native_.contains(name)) { Finish(std::string("Native class not found: ") + name); return; }
+        unsigned matches = 0;
+        for (uint32_t offset : {0x40u, 0x48u}) {
+            uintptr_t user_super = 0, panel_super = 0;
+            if (Value(native_["UserWidget"] + offset, &user_super) && Value(native_["PanelWidget"] + offset, &panel_super)
+                && user_super == native_["Widget"] && panel_super == native_["Widget"]) { ++matches; super_offset_ = offset; }
+        }
+        if (matches != 1) { Finish("UI inheritance metadata did not validate"); return; }
+        for (const auto& [name, type] : native_) {
+            for (const auto& [field, property] : Properties(type)) {
+                if (field == "RenderOpacity" || field == "Visibility" || field == "Slot" || field == "Slots" || field == "Parent"
+                    || field == "Content" || field == "WidgetTree" || field == "RootWidget" || name == "SPGameUIManager")
+                    lines_.push_back("property " + name + "." + field + " type=" + property.type + " offset=" + Hex(property.offset) + " size=" + std::to_string(property.size));
+            }
+        }
+        if (!Properties(native_["Widget"]).contains("RenderOpacity") || !Properties(native_["UserWidget"]).contains("WidgetTree")
+            || !Properties(native_["SPGameUIManager"]).contains("SPGameMainWidget")) {
+            Finish("UI field metadata incomplete; no widget value reads"); return;
+        }
+        stage_ = Stage::Widgets; status_ = "Capturing manager and widget hierarchy";
+    }
+    uintptr_t ObjectField(uintptr_t address, const std::map<std::string, Property>& props, const char* name) {
+        const auto it = props.find(name);
+        if (it == props.end() || it->second.size != 8 || (it->second.type != "ObjectProperty" && it->second.type != "ObjectPtrProperty")) return 0;
+        uintptr_t target = 0; Object object{};
+        return Value(address + it->second.offset, &target) && Live(target, &object) ? target : 0;
+    }
+    std::optional<RootBinding> BindMainWidget(const Identity& identity, const Object& object) {
+        const auto& props = Properties(object.type);
+        const auto root = ObjectField(identity.address, props, "SPGameMainWidget");
+        Object root_object{};
+        if (!root || !Live(root, &root_object) || !IsA(root_object.type, native_["UserWidget"])) return std::nullopt;
+        properties_.erase(root_object.type);
+        const auto& root_props = Properties(root_object.type);
+        const auto opacity = root_props.find("RenderOpacity"), visibility = root_props.find("Visibility");
+        Slot root_slot{}; Object confirmed{};
+        if (!Path(identity.address).starts_with("/Engine/Transient.") || (root_object.flags & (0x10 | 0x20))
+            || opacity == root_props.end() || opacity->second.type != "FloatProperty" || opacity->second.size != 4
+            || visibility == root_props.end() || visibility->second.type != "EnumProperty" || visibility->second.size != 1
+            || opacity->second.owner != native_["Widget"] || visibility->second.owner != native_["Widget"]
+            || !GetObject(root_object.index, &root_slot, &confirmed) || root_slot.object != root) return std::nullopt;
+        return RootBinding{array_address_, identity, {root, root_object.index, root_slot.serial, root_object.type},
+            object, root_object, props.at("SPGameMainWidget").offset, visibility->second.offset, opacity->second.offset, case_names_};
+    }
+    void Link(uintptr_t from, const char* field, uintptr_t to) {
+        if (!to) return;
+        ++tree_links_;
+        lines_.push_back("link from=" + Hex(from) + " field=" + field + " to=" + Hex(to) + " path=" + Path(to));
+        if (stage_ == Stage::Hierarchy && (std::strcmp(field, "child") == 0 || std::strcmp(field, "RootWidget") == 0)
+            && queued_widgets_.insert(to).second) {
+            Object object{}; Slot slot{};
+            if (Live(to, &object) && GetObject(object.index, &slot, &object) && slot.object == to && IsA(object.type, native_["Widget"]))
+                hierarchy_.push_back({to, object.index, slot.serial, object.type});
+        }
+    }
+    void CaptureObject() {
+        if (object_cursor_ == objects_.size()) {
+            root_scan_complete_ = true;
+            if (managers_ != 1 || !root_binding_) { Finish("A unique live UI manager and main widget were not resolved"); return; }
+            if (root_only_) { Finish("Live UI manager and main widget resolved"); return; }
+            stage_ = Stage::Hierarchy;
+            hierarchy_.push_back(root_binding_->widget);
+            queued_widgets_.insert(root_binding_->widget.address);
+            status_ = "Capturing the manager's widget hierarchy";
+            return;
+        }
+        const auto identity = objects_[object_cursor_++];
+        Slot slot{}; Object object{};
+        if (!GetObject(identity.index, &slot, &object) || slot.object != identity.address || slot.serial != identity.serial || object.type != identity.type) { ++changed_; return; }
+        if (!ui_types_.contains(object.type)) ui_types_[object.type] = IsA(object.type, native_["SPGameUIManager"]) ? 1 : 0;
+        if (!ui_types_.at(object.type)) return;
+        const auto path = Path(identity.address);
+        if (!path.starts_with("/Engine/Transient.") || path.find("Default__") != std::string::npos) return;
+        if (++managers_ > 16) { Finish("Capture incomplete: UI manager limit reached"); return; }
+        lines_.push_back("manager address=" + Hex(identity.address) + " index=" + std::to_string(identity.index)
+            + " serial=" + std::to_string(identity.serial) + " class=" + ClassName(object.type) + " path=" + path);
+        const auto binding = BindMainWidget(identity, object);
+        if (binding) { root_binding_ = binding; Link(identity.address, "SPGameMainWidget", binding->widget.address); }
+        else lines_.push_back("manager main widget is null, retired or unverified");
+    }
+    void CaptureWidget() {
+        if (hierarchy_.empty()) { Finish("Capture complete; live manager and widgets observed (hidden subtrees omitted)"); return; }
+        if (widgets_ >= 4096) { Finish("Capture incomplete: UI object limit reached"); return; }
+        const auto identity = hierarchy_.front(); hierarchy_.pop_front();
+        Slot slot{}; Object object{};
+        if (!GetObject(identity.index, &slot, &object) || slot.object != identity.address || slot.serial != identity.serial || object.type != identity.type) { ++changed_; return; }
+        const auto& props = Properties(object.type);
+        std::string line = "widget address=" + Hex(identity.address) + " index=" + std::to_string(identity.index)
+            + " serial=" + std::to_string(identity.serial) + " class=" + ClassName(object.type) + " path=" + Path(identity.address);
+        bool hidden = false;
+        ++widgets_;
+        if (const auto it = props.find("RenderOpacity"); it != props.end() && it->second.type == "FloatProperty" && it->second.size == 4) {
+            float opacity = 0;
+            if (Value(identity.address + it->second.offset, &opacity) && std::isfinite(opacity)) line += " opacity=" + std::to_string(opacity);
+        }
+        if (const auto it = props.find("Visibility"); it != props.end() && it->second.size == 1 && (it->second.type == "ByteProperty" || it->second.type == "EnumProperty")) {
+            uint8_t visibility = 0;
+            if (Value(identity.address + it->second.offset, &visibility) && visibility <= 4) {
+                line += " visibility=" + std::to_string(visibility);
+                hidden = visibility == 1 || visibility == 2;
+            }
+        }
+        lines_.push_back(std::move(line));
+        const auto slot_address = ObjectField(identity.address, props, "Slot");
+        Object panel_slot{};
+        if (slot_address && Live(slot_address, &panel_slot) && IsA(panel_slot.type, native_["PanelSlot"])) {
+            const auto& slot_props = Properties(panel_slot.type);
+            if (ObjectField(slot_address, slot_props, "Content") == identity.address) Link(identity.address, "parent", ObjectField(slot_address, slot_props, "Parent"));
+        }
+        if (hidden) {
+            lines_.push_back("pruned address=" + Hex(identity.address) + " reason=hidden_or_collapsed_subtree"); return;
+        }
+        const auto tree = ObjectField(identity.address, props, "WidgetTree"); Object tree_object{};
+        if (tree && Live(tree, &tree_object) && IsA(tree_object.type, native_["WidgetTree"])) {
+            Link(identity.address, "WidgetTree", tree);
+            Link(tree, "RootWidget", ObjectField(tree, Properties(tree_object.type), "RootWidget"));
+        }
+        const auto slots = props.find("Slots");
+        if (IsA(object.type, native_["PanelWidget"]) && slots != props.end() && slots->second.type == "ArrayProperty" && slots->second.size == 16) {
+            Array children{};
+            if (Value(identity.address + slots->second.offset, &children) && children.count >= 0 && children.count <= 512
+                && children.capacity >= children.count && children.capacity <= 4096 && (children.count == 0 || Pointer(children.data)))
+                for (int32_t i = 0; i < children.count; ++i) {
+                    uintptr_t child_slot = 0; Object child_object{};
+                    if (!Value(children.data + i * sizeof(uintptr_t), &child_slot) || !Live(child_slot, &child_object) || !IsA(child_object.type, native_["PanelSlot"])) continue;
+                    const auto& child_props = Properties(child_object.type);
+                    if (ObjectField(child_slot, child_props, "Parent") == identity.address) Link(identity.address, "child", ObjectField(child_slot, child_props, "Content"));
+                }
+        }
+    }
+};
+}

@@ -2,12 +2,9 @@
 #pragma once
 #include <cstdint>
 #include <cmath>
+#include <rats/widget_visibility.hpp>
 namespace wuwa::automation {
-struct Rule {
-  int transparency=0;
-  int mode=0; int delay_seconds=15; uint64_t reveal_until=0;
-  bool reveal_hover=false, reveal_notification=false, reveal_group_hover=false, reveal_quest=false, reveal_concerto=false, reveal_chat=false, reveal_combat=false;
-};
+using Rule = rats::ui::widgets::Rule;
 struct FullGauge {
   bool seen_not_full=false;
   unsigned full_samples=0;
