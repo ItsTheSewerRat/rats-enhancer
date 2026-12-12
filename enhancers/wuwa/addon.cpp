@@ -353,6 +353,7 @@ void OnPresent(reshade::api::command_queue*, reshade::api::swapchain* swapchain,
 
 namespace rats::game {
 void attach(HMODULE) {
+    rats::config::UseEnhancerIni(wuwa::inspector::kProfileSections, "WuWaEnhancer.UI.");
     wuwa::inspector::InitializeBackgroundCursor();
     wuwa::hzb_compat::Use(true);
     wuwa::inline_hook::Reserve(reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)));
@@ -382,6 +383,7 @@ void detach(HMODULE) {
     reshade::unregister_event<reshade::addon_event::present>(wuwa::inspector::OnPresent);
     reshade::unregister_overlay(rats::addon::name, wuwa::inspector::Draw);
     reshade::unregister_event<reshade::addon_event::reshade_overlay>(wuwa::inspector::PollUiHotkeys);
+    rats::config::Shutdown();
 }
 } // namespace rats::game
 

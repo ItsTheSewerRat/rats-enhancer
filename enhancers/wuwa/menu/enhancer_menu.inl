@@ -34,39 +34,39 @@ void ConfigureCursorEarlyLoad(bool requested){
 }
 void LoadBackgroundCursor(int profile){
   background_cursor_requested=false;
-  if(profile)reshade::get_config_value(nullptr,kProfileSections[profile],"System.BackgroundCursor",background_cursor_requested);
+  if(profile)rats::config::Get(kProfileSections[profile],"System.BackgroundCursor",background_cursor_requested);
   wuwa::background_cursor::Set(background_cursor_requested);
 }
 void InitializeBackgroundCursor(){
   int profile=1;
-  reshade::get_config_value(nullptr,kPresetLibrarySection,"Enhancer.Preset",profile);
+  rats::config::Get(kPresetLibrarySection,"Enhancer.Preset",profile);
   LoadBackgroundCursor(std::clamp(profile,0,3));
   ConfigureCursorEarlyLoad(background_cursor_requested);
 }
 template<class T> void LoadUiValue(const HudControl& group,const char* field,T* value) {
   const auto legacy=std::string("WuWaEnhancer.UI.")+(group.label=="WavesLine"?"Terminal / phone menu":group.label);
-  if(enhancer_profile==1)reshade::get_config_value(nullptr,legacy.c_str(),field,*value);
-  if(group.label=="Controller camera prompts")reshade::get_config_value(nullptr,kConfigSection,(std::string("UI.Camera prompts.")+field).c_str(),*value);
-  if(group.label=="Other controller prompts")reshade::get_config_value(nullptr,kConfigSection,(std::string("UI.Controller story buttons.")+field).c_str(),*value);
+  if(enhancer_profile==1)rats::config::Get(legacy.c_str(),field,*value);
+  if(group.label=="Controller camera prompts")rats::config::Get(kConfigSection,(std::string("UI.Camera prompts.")+field).c_str(),*value);
+  if(group.label=="Other controller prompts")rats::config::Get(kConfigSection,(std::string("UI.Controller story buttons.")+field).c_str(),*value);
   if(group.label=="Shortcut background") {
-    reshade::get_config_value(nullptr,kConfigSection,(std::string("UI.Menu notifications.")+field).c_str(),*value);
-    reshade::get_config_value(nullptr,kConfigSection,(std::string("UI.Controller shortcuts.")+field).c_str(),*value);
+    rats::config::Get(kConfigSection,(std::string("UI.Menu notifications.")+field).c_str(),*value);
+    rats::config::Get(kConfigSection,(std::string("UI.Controller shortcuts.")+field).c_str(),*value);
   }
-  reshade::get_config_value(nullptr,kConfigSection,("UI."+group.label+"."+field).c_str(),*value);
+  rats::config::Get(kConfigSection,("UI."+group.label+"."+field).c_str(),*value);
 }
 void SaveUiRule(const HudControl& group) {
-  reshade::set_config_value(nullptr,kConfigSection,("UI."+group.label+".Hotkey").c_str(),group.hotkey);
-  reshade::set_config_value(nullptr,kConfigSection,("UI."+group.label+".Transparency").c_str(),group.configured.transparency);
-  reshade::set_config_value(nullptr,kConfigSection,("UI."+group.label+".Mode").c_str(),group.configured.mode);
-  reshade::set_config_value(nullptr,kConfigSection,("UI."+group.label+".IdleSeconds").c_str(),group.configured.delay_seconds);
-  reshade::set_config_value(nullptr,kConfigSection,("UI."+group.label+".OverrideGroup").c_str(),group.override_group);
-  reshade::set_config_value(nullptr,kConfigSection,("UI."+group.label+".RevealHover").c_str(),group.configured.reveal_hover);
-  reshade::set_config_value(nullptr,kConfigSection,("UI."+group.label+".RevealNotification").c_str(),group.configured.reveal_notification);
-  reshade::set_config_value(nullptr,kConfigSection,("UI."+group.label+".RevealGroupHover").c_str(),group.configured.reveal_group_hover);
-  reshade::set_config_value(nullptr,kConfigSection,("UI."+group.label+".RevealQuestTextChange").c_str(),group.configured.reveal_quest);
-  reshade::set_config_value(nullptr,kConfigSection,("UI."+group.label+".RevealCombat").c_str(),group.configured.reveal_combat);
-  reshade::set_config_value(nullptr,kConfigSection,("UI."+group.label+".RevealChatUpdate").c_str(),group.configured.reveal_chat);
-  reshade::set_config_value(nullptr,kConfigSection,("UI."+group.label+".RevealConcertoFull").c_str(),group.configured.reveal_concerto);
+  rats::config::Set(kConfigSection,("UI."+group.label+".Hotkey").c_str(),group.hotkey);
+  rats::config::Set(kConfigSection,("UI."+group.label+".Transparency").c_str(),group.configured.transparency);
+  rats::config::Set(kConfigSection,("UI."+group.label+".Mode").c_str(),group.configured.mode);
+  rats::config::Set(kConfigSection,("UI."+group.label+".IdleSeconds").c_str(),group.configured.delay_seconds);
+  rats::config::Set(kConfigSection,("UI."+group.label+".OverrideGroup").c_str(),group.override_group);
+  rats::config::Set(kConfigSection,("UI."+group.label+".RevealHover").c_str(),group.configured.reveal_hover);
+  rats::config::Set(kConfigSection,("UI."+group.label+".RevealNotification").c_str(),group.configured.reveal_notification);
+  rats::config::Set(kConfigSection,("UI."+group.label+".RevealGroupHover").c_str(),group.configured.reveal_group_hover);
+  rats::config::Set(kConfigSection,("UI."+group.label+".RevealQuestTextChange").c_str(),group.configured.reveal_quest);
+  rats::config::Set(kConfigSection,("UI."+group.label+".RevealCombat").c_str(),group.configured.reveal_combat);
+  rats::config::Set(kConfigSection,("UI."+group.label+".RevealChatUpdate").c_str(),group.configured.reveal_chat);
+  rats::config::Set(kConfigSection,("UI."+group.label+".RevealConcertoFull").c_str(),group.configured.reveal_concerto);
  }
 void PrepareUiRule(HudControl* group,int mode) {
   group->hotkey_override=-1;
@@ -79,13 +79,13 @@ void PrepareUiRule(HudControl* group,int mode) {
   QueueInheritance();
 }
 void SaveWholeUiSettings() {
-  reshade::set_config_value(nullptr,kConfigSection,"UI.HideAll",whole_ui_hidden);
-  reshade::set_config_value(nullptr,kConfigSection,"UI.HideAllHotkey",whole_ui_hotkey);
+  rats::config::Set(kConfigSection,"UI.HideAll",whole_ui_hidden);
+  rats::config::Set(kConfigSection,"UI.HideAllHotkey",whole_ui_hotkey);
 }
 void SaveFpsControl(size_t index) {
-  reshade::set_config_value(nullptr,kConfigSection,kFpsLimitKeys[index],wuwa::fps::limits[index].load());
-  reshade::set_config_value(nullptr,kConfigSection,(std::string(kFpsLimitKeys[index])+".Enabled").c_str(),wuwa::fps::enabled[index].load());
-  reshade::set_config_value(nullptr,kConfigSection,(std::string(kFpsLimitKeys[index])+".Hotkey").c_str(),fps_hotkeys[index]);
+  rats::config::Set(kConfigSection,kFpsLimitKeys[index],wuwa::fps::limits[index].load());
+  rats::config::Set(kConfigSection,(std::string(kFpsLimitKeys[index])+".Enabled").c_str(),wuwa::fps::enabled[index].load());
+  rats::config::Set(kConfigSection,(std::string(kFpsLimitKeys[index])+".Hotkey").c_str(),fps_hotkeys[index]);
 }
 using rats::ui::TintColor;
 void DrawGameRuntime(reshade::api::effect_runtime*) {
@@ -127,7 +127,7 @@ void ApplyGraphicsControl(size_t index, bool save_cvars) {
   } else if(index==2) {
     control.value=std::isfinite(control.value)?std::clamp(control.value,0.,200.):100.;
     wuwa::outline_strength::requested.store(control.enabled?static_cast<float>(control.value*.01):1.f);
-    reshade::set_config_value(nullptr,kConfigSection,(control.key+".Value").c_str(),control.value);
+    rats::config::Set(kConfigSection,(control.key+".Value").c_str(),control.value);
   } else {
     auto& entry=console_graphics_settings[index-kConsoleGraphicsControlBase];
     entry.enabled=control.enabled;
@@ -136,9 +136,9 @@ void ApplyGraphicsControl(size_t index, bool save_cvars) {
     entry.refresh=true;entry.failed=false;
     if(entry.widget!=GraphicsWidget::Unlock){ApplyLinkedCVars(index-kConsoleGraphicsControlBase);if(save_cvars)SaveCVars();return;}
   }
-  reshade::set_config_value(nullptr,kConfigSection,control.key.c_str(),control.enabled);
-  reshade::set_config_value(nullptr,kConfigSection,(control.key+".Enabled").c_str(),control.enabled);
-  reshade::set_config_value(nullptr,kConfigSection,(control.key+".Hotkey").c_str(),control.hotkey);
+  rats::config::Set(kConfigSection,control.key.c_str(),control.enabled);
+  rats::config::Set(kConfigSection,(control.key+".Enabled").c_str(),control.enabled);
+  rats::config::Set(kConfigSection,(control.key+".Hotkey").c_str(),control.hotkey);
 }
 void ResetGraphicsControl(size_t index) {
   auto& control=graphics_controls[index];
@@ -209,44 +209,44 @@ void LoadEnhancerProfile(int profile){
     camera_config_dirty=camera_motion_dirty=true;camera_config_failed=camera_motion_failed=false;
     hotkey_capture.Cancel();
 
-    reshade::get_config_value(nullptr,kConfigSection,"UI.HideAll",whole_ui_hidden);
-    reshade::get_config_value(nullptr,kConfigSection,"UI.HideAllHotkey",whole_ui_hotkey);
+    rats::config::Get(kConfigSection,"UI.HideAll",whole_ui_hidden);
+    rats::config::Get(kConfigSection,"UI.HideAllHotkey",whole_ui_hotkey);
     if(!wuwa::hotkeys::Valid(whole_ui_hotkey))whole_ui_hotkey=0;
-    reshade::get_config_value(nullptr,kConfigSection,"UI.Enabled",ui_enabled);
-    reshade::get_config_value(nullptr,kConfigSection,"Camera.NativeDuringCombat",camera_native_in_combat);
-    reshade::get_config_value(nullptr,kConfigSection,"Camera.GameCameraInCombat",camera_yield_scripted);
-    reshade::get_config_value(nullptr,kConfigSection,"Camera.OrbitEnabled",camera_orbit_enabled);
-    reshade::get_config_value(nullptr,kConfigSection,"Camera.NearOrbit",camera_near_orbit);
-    reshade::get_config_value(nullptr,kConfigSection,"Camera.FarOrbit",camera_far_orbit);
+    rats::config::Get(kConfigSection,"UI.Enabled",ui_enabled);
+    rats::config::Get(kConfigSection,"Camera.NativeDuringCombat",camera_native_in_combat);
+    rats::config::Get(kConfigSection,"Camera.GameCameraInCombat",camera_yield_scripted);
+    rats::config::Get(kConfigSection,"Camera.OrbitEnabled",camera_orbit_enabled);
+    rats::config::Get(kConfigSection,"Camera.NearOrbit",camera_near_orbit);
+    rats::config::Get(kConfigSection,"Camera.FarOrbit",camera_far_orbit);
     camera_near_orbit=std::isfinite(camera_near_orbit)?std::clamp(camera_near_orbit,-45.f,45.f):0;
     camera_far_orbit=std::isfinite(camera_far_orbit)?std::clamp(camera_far_orbit,-45.f,45.f):0;
-    reshade::get_config_value(nullptr,kConfigSection,"Camera.MotionOverrides",camera_motion_enabled);
-    reshade::get_config_value(nullptr,kConfigSection,"Camera.NearAngle",camera_near_angle);
-    reshade::get_config_value(nullptr,kConfigSection,"Camera.FarAngle",camera_far_angle);
+    rats::config::Get(kConfigSection,"Camera.MotionOverrides",camera_motion_enabled);
+    rats::config::Get(kConfigSection,"Camera.NearAngle",camera_near_angle);
+    rats::config::Get(kConfigSection,"Camera.FarAngle",camera_far_angle);
     camera_near_angle=std::isfinite(camera_near_angle)?std::clamp(camera_near_angle,-45.f,45.f):0;
     camera_far_angle=std::isfinite(camera_far_angle)?std::clamp(camera_far_angle,-45.f,45.f):0;
-    reshade::get_config_value(nullptr,kConfigSection,"Camera.NativeOverrides",camera_config_enabled);
-    reshade::get_config_value(nullptr,kConfigSection,"Camera.NearDistance",camera_near);
-    reshade::get_config_value(nullptr,kConfigSection,"Camera.FarDistance",camera_far);
-    reshade::get_config_value(nullptr,kConfigSection,"Camera.NearHeight",camera_near_height);
-    reshade::get_config_value(nullptr,kConfigSection,"Camera.FarHeight",camera_far_height);
+    rats::config::Get(kConfigSection,"Camera.NativeOverrides",camera_config_enabled);
+    rats::config::Get(kConfigSection,"Camera.NearDistance",camera_near);
+    rats::config::Get(kConfigSection,"Camera.FarDistance",camera_far);
+    rats::config::Get(kConfigSection,"Camera.NearHeight",camera_near_height);
+    rats::config::Get(kConfigSection,"Camera.FarHeight",camera_far_height);
     camera_near=std::isfinite(camera_near)?std::clamp(camera_near,0.2f,6.f):0.75f;
     camera_far=std::isfinite(camera_far)?std::clamp(camera_far,camera_near+0.1f,30.f):6.f;
     camera_near_height=std::isfinite(camera_near_height)?std::clamp(camera_near_height,-1.f,1.f):0.f;
     camera_far_height=std::isfinite(camera_far_height)?std::clamp(camera_far_height,-1.f,1.f):0.f;
-    reshade::get_config_value(nullptr,kConfigSection,"Camera.PreventAutomaticZoom",camera_prevent_automatic);
-    reshade::get_config_value(nullptr,kConfigSection,"Camera.DisableSkillCamera",camera_disable_skill);
-    reshade::get_config_value(nullptr,kConfigSection,"Camera.FovOverrides",camera_fov_enabled);
-    reshade::get_config_value(nullptr,kConfigSection,"Camera.NormalFov",camera_normal_fov);
+    rats::config::Get(kConfigSection,"Camera.PreventAutomaticZoom",camera_prevent_automatic);
+    rats::config::Get(kConfigSection,"Camera.DisableSkillCamera",camera_disable_skill);
+    rats::config::Get(kConfigSection,"Camera.FovOverrides",camera_fov_enabled);
+    rats::config::Get(kConfigSection,"Camera.NormalFov",camera_normal_fov);
     camera_normal_fov=std::isfinite(camera_normal_fov)?std::clamp(camera_normal_fov,0.f,120.f):0;
-    reshade::set_config_value(nullptr,kConfigSection,"UI.Enabled",ui_enabled);
+    rats::config::Set(kConfigSection,"UI.Enabled",ui_enabled);
     for(size_t i=0;i<kConsoleGraphicsControlBase;++i) {
       auto& control=graphics_controls[i];
       control.enabled=false;control.hotkey=0;
-      if(i==2){control.value=100;reshade::get_config_value(nullptr,kConfigSection,(control.key+".Value").c_str(),control.value);}
-      reshade::get_config_value(nullptr,kConfigSection,control.key.c_str(),control.enabled);
-      reshade::get_config_value(nullptr,kConfigSection,(control.key+".Enabled").c_str(),control.enabled);
-      reshade::get_config_value(nullptr,kConfigSection,(control.key+".Hotkey").c_str(),control.hotkey);
+      if(i==2){control.value=100;rats::config::Get(kConfigSection,(control.key+".Value").c_str(),control.value);}
+      rats::config::Get(kConfigSection,control.key.c_str(),control.enabled);
+      rats::config::Get(kConfigSection,(control.key+".Enabled").c_str(),control.enabled);
+      rats::config::Get(kConfigSection,(control.key+".Hotkey").c_str(),control.hotkey);
       if(!wuwa::hotkeys::Valid(control.hotkey))control.hotkey=0;
       ApplyGraphicsControl(i);
     }
@@ -254,8 +254,8 @@ void LoadEnhancerProfile(int profile){
     console_graphics_settings[unlock].widget=GraphicsWidget::Unlock;
     auto& fps_control=graphics_controls[kConsoleGraphicsControlBase+unlock];
     fps_control.key="FPS.Unlock";fps_control.enabled=false;fps_control.hotkey=0;fps_control.value=0;
-    reshade::get_config_value(nullptr,kConfigSection,"FPS.Unlock.Enabled",fps_control.enabled);
-    reshade::get_config_value(nullptr,kConfigSection,"FPS.Unlock.Hotkey",fps_control.hotkey);
+    rats::config::Get(kConfigSection,"FPS.Unlock.Enabled",fps_control.enabled);
+    rats::config::Get(kConfigSection,"FPS.Unlock.Hotkey",fps_control.hotkey);
     if(!wuwa::hotkeys::Valid(fps_control.hotkey))fps_control.hotkey=0;
     ApplyGraphicsControl(kConsoleGraphicsControlBase+unlock);
     // Keep native ownership until the game thread has restored controls absent from the new slot.
@@ -265,15 +265,15 @@ void LoadEnhancerProfile(int profile){
     LoadCVars(true);
     if(enhancer_profile==1)MigrateLegacyCVars();
     char key[128]{};size_t length=sizeof(key);
-    reshade::get_config_value(nullptr,kConfigSection,"Preset.Current",key,&length);
+    rats::config::Get(kConfigSection,"Preset.Current",key,&length);
     current_preset_key=key;++cvar_setup_revision;
     if(camera_config_enabled && !camera_config_event)render_refresh_needed=true;
     for(size_t i=0;i<3;++i){
       constexpr int defaults[]={120,240,60};int value=defaults[i];bool enabled=false;
-      reshade::get_config_value(nullptr,kConfigSection,kFpsLimitKeys[i],value);
-      reshade::get_config_value(nullptr,kConfigSection,(std::string(kFpsLimitKeys[i])+".Enabled").c_str(),enabled);
+      rats::config::Get(kConfigSection,kFpsLimitKeys[i],value);
+      rats::config::Get(kConfigSection,(std::string(kFpsLimitKeys[i])+".Enabled").c_str(),enabled);
       fps_hotkeys[i]=0;
-      reshade::get_config_value(nullptr,kConfigSection,(std::string(kFpsLimitKeys[i])+".Hotkey").c_str(),fps_hotkeys[i]);
+      rats::config::Get(kConfigSection,(std::string(kFpsLimitKeys[i])+".Hotkey").c_str(),fps_hotkeys[i]);
       if(!wuwa::hotkeys::Valid(fps_hotkeys[i]))fps_hotkeys[i]=0;
       wuwa::fps::limits[i].store(value<=0?0:std::clamp(value,15,i==2?120:480));wuwa::fps::enabled[i].store(enabled);
     }
@@ -306,7 +306,7 @@ void InitializeSettings(){
       else existing->paths.push_back(std::string(kStoryHudRoot)+rule.path);
     }
   int profile=1;
-  reshade::get_config_value(nullptr,kPresetLibrarySection,"Enhancer.Preset",profile);
+  rats::config::Get(kPresetLibrarySection,"Enhancer.Preset",profile);
   LoadEnhancerProfile(std::clamp(profile,0,3));
   settings_initialized=true;
 }
@@ -348,7 +348,7 @@ void Draw(reshade::api::effect_runtime* runtime) {
     const std::lock_guard snapshot_lock(snapshot_mutex);
     const std::lock_guard command_lock(probe::callback_mutex);
     LoadEnhancerProfile(selected_profile);
-    reshade::set_config_value(nullptr,kPresetLibrarySection,"Enhancer.Preset",selected_profile);
+    rats::config::Set(kPresetLibrarySection,"Enhancer.Preset",selected_profile);
   }
   rats::ui::SystemExtensions extra;
   extra.translate = i18n::Tr;
@@ -391,7 +391,7 @@ void Draw(reshade::api::effect_runtime* runtime) {
     if(ImGui::Checkbox(i18n::Label("Keep cursor free when unfocused"),&background_cursor_requested)){
       wuwa::background_cursor::Set(background_cursor_requested);
       ConfigureCursorEarlyLoad(background_cursor_requested);
-      reshade::set_config_value(nullptr,kConfigSection,"System.BackgroundCursor",background_cursor_requested);
+      rats::config::Set(kConfigSection,"System.BackgroundCursor",background_cursor_requested);
     }
     ImGui::SetItemTooltip("%s",i18n::Tr("Prevent WuWa from forcing the cursor into its window while the game is out of focus."));
     if(background_cursor_requested && !wuwa::background_cursor::enabled.load())ImGui::TextDisabled("%s",i18n::Tr("Unavailable for this session."));
@@ -526,11 +526,11 @@ void Draw(reshade::api::effect_runtime* runtime) {
       const auto& camera_status=edited.camera_status;
   if(section("Camera handoff",5,matches("Use game camera in combat let scripted cameras take over boss fights ultimates"))) {
     if(ImGui::Checkbox(i18n::Label("Use game camera in combat"),&camera_native_in_combat))
-      reshade::set_config_value(nullptr,kConfigSection,"Camera.NativeDuringCombat",camera_native_in_combat);
+      rats::config::Set(kConfigSection,"Camera.NativeDuringCombat",camera_native_in_combat);
     ImGui::SetItemTooltip("%s",i18n::Tr("Resume your camera settings when combat ends."));
     if(ImGui::Checkbox(i18n::Label("Let scripted cameras take over"),&camera_yield_scripted)) {
       motion_dirty=true;
-      reshade::set_config_value(nullptr,kConfigSection,"Camera.GameCameraInCombat",camera_yield_scripted);
+      rats::config::Set(kConfigSection,"Camera.GameCameraInCombat",camera_yield_scripted);
     }
     ImGui::SetItemTooltip("%s",i18n::Tr("Pause camera overrides during scripted shots. Resume them when gameplay framing returns."));
   }
@@ -569,11 +569,11 @@ void Draw(reshade::api::effect_runtime* runtime) {
     }
     if(changed) {
       config_dirty=true;camera_config_failed=false;motion_dirty=true;
-      reshade::set_config_value(nullptr,kConfigSection,"Camera.NativeOverrides",camera_config_enabled);
-      reshade::set_config_value(nullptr,kConfigSection,"Camera.NearDistance",camera_near);
-      reshade::set_config_value(nullptr,kConfigSection,"Camera.FarDistance",camera_far);
-      reshade::set_config_value(nullptr,kConfigSection,"Camera.NearHeight",camera_near_height);
-      reshade::set_config_value(nullptr,kConfigSection,"Camera.FarHeight",camera_far_height);
+      rats::config::Set(kConfigSection,"Camera.NativeOverrides",camera_config_enabled);
+      rats::config::Set(kConfigSection,"Camera.NearDistance",camera_near);
+      rats::config::Set(kConfigSection,"Camera.FarDistance",camera_far);
+      rats::config::Set(kConfigSection,"Camera.NearHeight",camera_near_height);
+      rats::config::Set(kConfigSection,"Camera.FarHeight",camera_far_height);
       if(camera_config_enabled && !camera_config_event)refresh=true;
     }
     if(camera_config_enabled && (!camera_config_event || camera_config_failed))ImGui::TextDisabled("%s",i18n::Tr("Unavailable for this session."));
@@ -602,9 +602,9 @@ void Draw(reshade::api::effect_runtime* runtime) {
     }
     if(changed) {
       motion_dirty=true;
-      reshade::set_config_value(nullptr,kConfigSection,orbit?"Camera.OrbitEnabled":"Camera.MotionOverrides",*enabled);
-      reshade::set_config_value(nullptr,kConfigSection,orbit?"Camera.NearOrbit":"Camera.NearAngle",orbit?camera_near_orbit:camera_near_angle);
-      reshade::set_config_value(nullptr,kConfigSection,orbit?"Camera.FarOrbit":"Camera.FarAngle",orbit?camera_far_orbit:camera_far_angle);
+      rats::config::Set(kConfigSection,orbit?"Camera.OrbitEnabled":"Camera.MotionOverrides",*enabled);
+      rats::config::Set(kConfigSection,orbit?"Camera.NearOrbit":"Camera.NearAngle",orbit?camera_near_orbit:camera_near_angle);
+      rats::config::Set(kConfigSection,orbit?"Camera.FarOrbit":"Camera.FarAngle",orbit?camera_far_orbit:camera_far_angle);
     }
     ImGui::PopID();
     if((camera_config_enabled || camera_orbit_enabled || camera_motion_enabled || camera_prevent_automatic || camera_disable_skill || camera_fov_enabled) && camera_motion_failed)ImGui::TextWrapped(i18n::Tr("Unavailable: %s"),i18n::Tr(camera_status.c_str()));
@@ -612,13 +612,13 @@ void Draw(reshade::api::effect_runtime* runtime) {
   if(section("Automatic zoom",5,matches("camera prevent automatic zoom running sprint skills"))) {
     if(ImGui::Checkbox(i18n::Label("Prevent automatic zoom"),&camera_prevent_automatic)) {
       motion_dirty=true;
-      reshade::set_config_value(nullptr,kConfigSection,"Camera.PreventAutomaticZoom",camera_prevent_automatic);
+      rats::config::Set(kConfigSection,"Camera.PreventAutomaticZoom",camera_prevent_automatic);
     }
     ImGui::SetItemTooltip("%s",i18n::Tr("Keep your selected zoom."));
     ImGui::BeginDisabled(camera_yield_scripted);
     if(ImGui::Checkbox(i18n::Label("Disable skill camera animations"),&camera_disable_skill)) {
       motion_dirty=true;
-      reshade::set_config_value(nullptr,kConfigSection,"Camera.DisableSkillCamera",camera_disable_skill);
+      rats::config::Set(kConfigSection,"Camera.DisableSkillCamera",camera_disable_skill);
     }
     ImGui::EndDisabled();
     if(camera_yield_scripted) {
@@ -638,8 +638,8 @@ void Draw(reshade::api::effect_runtime* runtime) {
     ImGui::PopID();
     if(changed) {
       motion_dirty=true;
-      reshade::set_config_value(nullptr,kConfigSection,"Camera.FovOverrides",camera_fov_enabled);
-      reshade::set_config_value(nullptr,kConfigSection,"Camera.NormalFov",camera_normal_fov);
+      rats::config::Set(kConfigSection,"Camera.FovOverrides",camera_fov_enabled);
+      rats::config::Set(kConfigSection,"Camera.NormalFov",camera_normal_fov);
     }
   }
     }
@@ -703,7 +703,7 @@ void Draw(reshade::api::effect_runtime* runtime) {
     }
     controls.translate=i18n::Tr;controls.label=i18n::Label;
     controls.set_enabled=[](bool enabled){const std::lock_guard lock(probe::callback_mutex);ui_enabled=enabled;
-      reshade::set_config_value(nullptr,kConfigSection,"UI.Enabled",ui_enabled);QueueInheritance();};
+      rats::config::Set(kConfigSection,"UI.Enabled",ui_enabled);QueueInheritance();};
     controls.set_hidden=[](bool hidden){const std::lock_guard lock(probe::callback_mutex);whole_ui_hidden=hidden;SaveWholeUiSettings();};
     controls.draw_hotkey=[](){
       uint32_t chord;
