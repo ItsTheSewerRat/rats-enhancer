@@ -132,6 +132,7 @@ inline void Draw(reshade::api::effect_runtime* runtime, const renodx::utils::set
     const char* name;
     int page;
   } sections[] = {
+      {"Frame Rate", 2},
       {"Ambient Occlusion", 2},
       {"Screen Space Reflections", 2},
       {"Geometry", 2},

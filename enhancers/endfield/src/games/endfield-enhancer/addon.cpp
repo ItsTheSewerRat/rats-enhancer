@@ -8,6 +8,7 @@
 #include <rats/addon.hpp>
 #include <rats/overlay.hpp>
 #include "core/enhancer.hpp"
+#include "graphics/fps_unlock.hpp"
 #include <rats/system_page.hpp>
 #include "core/renderer_addon.hpp"
 #include "graphics/ssr/ssr_resolve.hpp"
@@ -24,6 +25,24 @@ using renodx::utils::settings::SettingValueType;
 constexpr uint32_t kSettingTint = 0x5C8FEA;
 reshade::api::device* overlay_device = nullptr;
 renodx::utils::settings::Settings settings = {
+    new Setting{
+        .key = "FPSUnlock",
+        .binding = &endfield::fps::enabled,
+        .value_type = SettingValueType::INTEGER,
+        .default_value = 0.f,
+        .label = "FPS Unlock",
+        .section = "Frame Rate",
+        .tooltip = "Removes the game frame cap and disables Unity VSync. Turn off to restore game settings.",
+        .labels = {"Off", "On"},
+        .tint = kSettingTint,
+        .is_enabled = [] { return !endfield::fps::blocked.load(); },
+    },
+    new Setting{
+        .value_type = SettingValueType::TEXT,
+        .label = "RenoDX Endfield is active. Use its FPS controls.",
+        .section = "Frame Rate",
+        .is_visible = [] { return endfield::fps::blocked.load(); },
+    },
     new Setting{
         .key = "DisableMouseSmoothing",
         .binding = &endfield::mouse_smoothing::disabled,
@@ -378,6 +397,7 @@ void OnPresent(reshade::api::command_queue* queue, reshade::api::swapchain*, con
     endfield::enhancer::ssr_resolution = 0;
   }
   endfield::enhancer::ssr_full_depth = endfield::enhancer::ssr_resolution;
+  endfield::fps::OnPresent();
   endfield::enhancer::OnPresent(queue->get_device());
   endfield::ssr_resolve::OnPresent(queue->get_device(), endfield::enhancer::ssr_resolution >= .5f, endfield::ssr_resolve::improved_override_setting >= .5f, queue, endfield::enhancer::detail::ssr_resolution_hook_installed);
   endfield::enhancer::ssr_resolution = ssr_requested ? 1.f : 0.f;
@@ -420,6 +440,7 @@ void detach(HMODULE) {
   reshade::unregister_event<reshade::addon_event::destroy_swapchain>(OnDestroySwapchain);
   endfield::ui_visibility::Shutdown();
   endfield::uncensor::Shutdown();
+  endfield::fps::Update(false);
   endfield::enhancer::Shutdown();
   endfield::ssr_resolve::Use(DLL_PROCESS_DETACH);
   renodx::utils::settings::Use(DLL_PROCESS_DETACH, &settings);
