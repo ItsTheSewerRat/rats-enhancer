@@ -13,6 +13,8 @@ Customize the HUD, adjust rendering quality and choose which shared facilities a
 
 **Graphics**
 
+- **FPS Unlock** lifts the frame cap and disables Unity VSync. When RenoDX Endfield is registered, use its FPS controls instead.
+
 - Render ambient occlusion (GTAO), screen-space reflections (SSR) and depth of field at full resolution.
 - Correct full-resolution reflection blur with **Improved SSR Override**. This requires **Improved SSR** in the RenoDX Endfield addon.
 - Force the highest geometry detail level or disable character fading when the camera gets close.

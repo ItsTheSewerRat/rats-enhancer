@@ -18,6 +18,7 @@ enum class Feature : size_t { Graphics,
                               FacilityCombat,
                               Uncensor,
                               LuaBridge,
+                              FrameRate,
                               Count };
 
 enum Requirement : uint32_t {
@@ -52,6 +53,7 @@ inline constexpr Contract contracts[] = {
     {"Shared battle facilities", Game, "SharedFacilityHideBattle", "SharedFacilityHideBattle", Feature::Facilities},
     {"Uncensor", Game, "Uncensor", "Uncensor"},
     {"Lua bridge", Game, "", ""},
+    {"FPS Unlock", Game | Unity, "FPSUnlock", "FPSUnlock"},
 };
 static_assert(std::size(contracts) == static_cast<size_t>(Feature::Count));
 static_assert([] {

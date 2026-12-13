@@ -132,13 +132,15 @@ inline void Draw(reshade::api::effect_runtime* runtime, const renodx::utils::set
     const char* name;
     int page;
   } sections[] = {
+      {"Frame Rate", 2},
       {"Ambient Occlusion", 2},
       {"Screen Space Reflections", 2},
       {"Geometry", 2},
       {"Depth of Field", 2},
       {"Shared Facilities", 3},
       {"UI Visibility", 1},
-      {"Uncensor", 4}};
+      {"Uncensor", 4},
+        {"Camera", 4}};
 
   rats::ui::Frame frame;
   rats::ui::Navigation(page, search, pages, localization::Translate("Search all settings..."), localization::Translate("Clear search"));
