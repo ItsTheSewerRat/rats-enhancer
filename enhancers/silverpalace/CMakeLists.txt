@@ -1,5 +1,5 @@
 rats_add_enhancer(silverpalace addon.cpp)
-target_link_libraries(silverpalace PRIVATE rats_minhook bcrypt)
+target_link_libraries(silverpalace PRIVATE rats_minhook)
 target_compile_features(silverpalace PRIVATE cxx_std_20)
 target_compile_definitions(silverpalace PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE ImTextureID=ImU64)
 target_compile_options(silverpalace PRIVATE /W4 /WX /utf-8)

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include <Windows.h>
-#include <bcrypt.h>
 #include <intrin.h>
 #include <algorithm>
 #include <array>
@@ -10,13 +9,12 @@
 #include <cstring>
 #include <initializer_list>
 #include <string>
-#include <vector>
 
 namespace silverpalace::console {
 enum class Kind {Integer, Float, String, Boolean};
 inline constexpr uint32_t priority_mask = 0xff000000;
 inline constexpr uint32_t code_priority = 0x0d000000;
-inline uintptr_t image = 0, manager = 0;
+inline uintptr_t image = 0, image_end = 0, manager = 0;
 inline const char* error = "Waiting for the engine";
 
 inline bool Read(uintptr_t address, void* output, size_t count) {
@@ -36,7 +34,7 @@ inline bool Matches(uintptr_t address, std::initializer_list<unsigned char> expe
 inline uintptr_t Slot(uintptr_t object, size_t offset) {
     uintptr_t table = 0, method = 0;
     MEMORY_BASIC_INFORMATION region{};
-    if (!Read(object, &table, sizeof(table)) || table < image + 0x9158000 || table >= image + 0xe5e2000
+    if (!Read(object, &table, sizeof(table)) || table < image + 0x9158000 || table >= image_end
         || !Read(table + offset, &method, sizeof(method)) || method < image + 0x1000 || method >= image + 0x915726c
         || !VirtualQuery(reinterpret_cast<void*>(method), &region, sizeof(region)) || region.State != MEM_COMMIT
         || (region.Protect & (PAGE_GUARD | PAGE_NOACCESS))
@@ -44,41 +42,14 @@ inline uintptr_t Slot(uintptr_t object, size_t offset) {
     return method;
 }
 
-// Only file identity work runs on the worker. Live validation uses the overlay
-// context that resolved these interfaces in the successful read/write/restore probe.
-inline bool Prepare() {
-    error = "Unsupported Silver Palace executable";
-    wchar_t path[32768]{};
-    if (!GetModuleFileNameW(nullptr, path, static_cast<DWORD>(std::size(path)))) return false;
-    HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
-    if (file == INVALID_HANDLE_VALUE) return false;
-    BCRYPT_ALG_HANDLE algorithm = nullptr;
-    BCRYPT_HASH_HANDLE hash = nullptr;
-    std::array<unsigned char, 32> digest{};
-    bool valid = BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA256_ALGORITHM, nullptr, 0) >= 0
-        && BCryptCreateHash(algorithm, &hash, nullptr, 0, nullptr, 0, 0) >= 0;
-    std::vector<unsigned char> buffer(1024 * 1024);
-    DWORD count = 0;
-    while (valid) {
-        valid = ReadFile(file, buffer.data(), static_cast<DWORD>(buffer.size()), &count, nullptr) != FALSE;
-        if (!valid || !count) break;
-        valid = BCryptHashData(hash, buffer.data(), count, 0) >= 0;
-    }
-    if (valid) valid = BCryptFinishHash(hash, digest.data(), static_cast<ULONG>(digest.size()), 0) >= 0;
-    if (hash) BCryptDestroyHash(hash);
-    if (algorithm) BCryptCloseAlgorithmProvider(algorithm, 0);
-    CloseHandle(file);
-    constexpr std::array<unsigned char,32> supported{0x3d,0x43,0x8d,0xcd,0xaa,0xa2,0x88,0xa3,0x65,0xf2,0x22,0x76,0x70,0x6a,0x60,0x41,0x7a,0x51,0xef,0x1d,0xa8,0xf0,0x4c,0x6a,0x75,0xf3,0xe3,0x6a,0xb4,0x47,0x4c,0xba};
-    return valid && digest == supported;
-}
 inline bool ValidateEngine() {
     error = "Live CVars: executable mapping unavailable";
     image = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
     IMAGE_DOS_HEADER dos{};
     IMAGE_NT_HEADERS64 nt{};
     if (!Read(image, &dos, sizeof(dos)) || dos.e_magic != IMAGE_DOS_SIGNATURE || dos.e_lfanew < 0 || dos.e_lfanew > 0x100000
-        || !Read(image + dos.e_lfanew, &nt, sizeof(nt)) || nt.Signature != IMAGE_NT_SIGNATURE
-        || nt.FileHeader.TimeDateStamp != 0x4d4fde3c || nt.OptionalHeader.SizeOfImage != 0xe5e2000) return false;
+        || !Read(image + dos.e_lfanew, &nt, sizeof(nt)) || nt.Signature != IMAGE_NT_SIGNATURE) return false;
+    image_end = image + nt.OptionalHeader.SizeOfImage;
     error = "Live CVars: console manager pointer unavailable";
     uintptr_t table = 0;
     if (!Read(image + 0xc4d6dd0, &manager, sizeof(manager)) || !Read(manager, &table, sizeof(table))) return false;

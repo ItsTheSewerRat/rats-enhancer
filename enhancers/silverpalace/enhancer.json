@@ -1,6 +1,6 @@
 {
   "name": "Silver Palace Enhancer",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "UI visibility, live graphics CVar controls and runtime information for Silver Palace.",
   "dependencies": [
     "reshade/deps/imgui",

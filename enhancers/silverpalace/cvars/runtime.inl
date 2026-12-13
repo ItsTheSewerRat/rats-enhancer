@@ -6,9 +6,7 @@ constexpr char kCVarWaitingStatus[] = "Waiting for engine callback";
 std::atomic<bool> editor_enabled{true}, runtime_active{false};
 std::atomic<const char*> runtime_status{"Waiting for ReShade"};
 std::atomic<DWORD> game_thread{0};
-std::future<bool> preparation;
-bool preparation_started = false, hook_installed = false, hook_attempted = false;
-bool file_verified = false;
+bool hook_installed = false, hook_attempted = false;
 ULONGLONG next_validation = 0;
 unsigned validation_attempts = 0;
 using EngineSinks = void (*)(uintptr_t);
@@ -108,24 +106,9 @@ __declspec(noinline) void EngineCallback(uintptr_t manager) {
 }
 
 void InitializeRuntime() {
-    if (!preparation_started) {
-        preparation_started = true;
-        runtime_status.store("Checking the game interface");
+    if (hook_attempted || GetTickCount64() < next_validation) return;
+    if (!validation_attempts)
         reshade::log::message(reshade::log::level::info, "Live CVars: checking the registered console interface");
-        preparation = std::async(std::launch::async, console::Prepare);
-    }
-    if (hook_attempted) return;
-    if (!file_verified) {
-        if (!preparation.valid() || preparation.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
-        file_verified = preparation.get();
-        if (!file_verified) {
-            hook_attempted = true;
-            runtime_status.store(console::error);
-            reshade::log::message(reshade::log::level::warning, console::error);
-            return;
-        }
-    }
-    if (GetTickCount64() < next_validation) return;
     next_validation = GetTickCount64() + 1000;
     if (!console::ValidateEngine()) {
         if (runtime_status.load() != console::error) reshade::log::message(reshade::log::level::warning, console::error);

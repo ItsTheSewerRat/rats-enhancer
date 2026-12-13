@@ -16,7 +16,6 @@
 #include <climits>
 #include <cmath>
 #include <cstdio>
-#include <future>
 #include <iomanip>
 #include <locale>
 #include <memory>

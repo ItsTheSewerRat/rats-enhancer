@@ -12,8 +12,6 @@ public:
     }
     const char* error = "UI setter bindings unavailable";
     bool Prepare() {
-        // These contracts were followed from named UWidget reflection and Lua
-        // wrappers in the same hash-verified executable as the CVar interface.
         // A zero serial means no weak reference has been assigned yet. Plain
         // panels/images still have a live object slot and an owned widget-tree
         // path, both revalidated by Target; do not reject those visual targets.
