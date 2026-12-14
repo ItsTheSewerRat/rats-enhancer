@@ -161,6 +161,15 @@ int main() {
         silverpalace::ui_hide::State state{};
         assert(target.OwnsRoot() && target.Read(&state) == silverpalace::ui_hide::Access::Live);
         assert(state.opacity == 1.f && state.visibility == 0);
+        // Reflected readback must track both properties without a Slate getter.
+        const auto root = *session.MainWidget();
+        const auto baseline = state;
+        fixture.Put(root.widget.address + root.opacity_offset, 0.f);
+        fixture.Put(root.widget.address + root.visibility_offset, uint8_t{2});
+        assert(target.Read(&state) == silverpalace::ui_hide::Access::Live && state.opacity == 0.f && state.visibility == 2);
+        fixture.Put(root.widget.address + root.opacity_offset, baseline.opacity);
+        fixture.Put(root.widget.address + root.visibility_offset, baseline.visibility);
+        assert(target.Read(&state) == silverpalace::ui_hide::Access::Live && state == baseline);
         const auto root_node = session.DescribeWidget(*session.MainWidget(), Fixture::Address(145), 0, {});
         assert(root_node);
         const auto canvas = session.Children(*root_node);

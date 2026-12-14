@@ -56,7 +56,9 @@ struct Bindings {
     Range code, data;
     uintptr_t tls_index = 0, sinks = 0, predicate = 0, release_string = 0;
     uintptr_t get_opacity = 0, set_opacity = 0, visibility = 0;
-    uintptr_t hover = 0, focus = 0, descendants = 0, navigation = 0;
+    uintptr_t hover = 0, focus = 0, descendants = 0;
+    uintptr_t paint_geometry = 0;
+    std::vector<uintptr_t> navigation, in_fight;
     uintptr_t lua_hover = 0, lua_keyboard = 0, lua_capture = 0;
 
     // Unwind entries delimit compiler-generated function fragments. Only use
@@ -81,12 +83,13 @@ struct Bindings {
     template<class Check>
     void Registrations(std::span<const uintptr_t> words, Check check, std::span<const RUNTIME_FUNCTION> functions = {}, uintptr_t base = 0) {
         const auto named = [&](size_t i, std::string_view name) {
-            return i + 1 < words.size() && data.Contains(words[i], name.size()+1)
+            return i < words.size() && words.size()-i >= 2 && data.Contains(words[i], name.size()+1)
                 && words[i]-data.begin + name.size()+1 <= words.size_bytes()
                 && std::memcmp(reinterpret_cast<const char*>(words.data()) + (words[i]-data.begin),
                                name.data(), name.size()+1) == 0;
         };
-        unsigned widgets = 0, lua = 0, managers = 0, tables = 0;
+        unsigned widgets = 0, lua = 0, tables = 0;
+        navigation.clear(); in_fight.clear();
         uintptr_t callback = 0;
         for (size_t i = 0; i + 3 < words.size(); ++i) {
             // The console manager shares one implementation across three
@@ -98,18 +101,28 @@ struct Bindings {
                 && check(words[i+10]))
                 callback = ++tables == 1 ? words[i+10] : 0;
             if (!data.Contains(words[i]) || (!code.Contains(words[i+1]) && words[i+1])) continue;
-            if (code.Contains(words[i+1]) && named(i, "GetCurrentFocusWidget") && named(i+2, "HandleVirtualCursorBeforeTravel")) {
-                // Reflection constructors have the same names. Only the 44-byte
-                // exec wrapper fits the FFrame and return sequence checked by NavigationInput.
+            const auto nearby = [&](std::string_view name) {
+                for (size_t distance = 2; distance <= 32; distance += 2) {
+                    if ((i >= distance && named(i-distance, name)) || named(i+distance, name)) return true;
+                }
+                return false;
+            };
+            const bool fight = named(i, "IsInFight") && nearby("IsRoleManagerFsmActivated") && nearby("IsRoleManagerReady");
+            const bool focus_widget = named(i, "GetCurrentFocusWidget") && nearby("HandleVirtualCursorBeforeTravel");
+            if (code.Contains(words[i+1]) && (fight || focus_widget)) {
+                // Constructors and exec methods can share names. Keep the
+                // candidates until their return contracts can be checked.
                 const auto rva = words[i+1] - base;
                 const auto it = std::lower_bound(functions.begin(), functions.end(), rva,
                     [](const auto& entry, uintptr_t key) { return entry.BeginAddress < key; });
-                if (it != functions.end() && it->BeginAddress == rva && it->EndAddress == rva + 44)
-                    navigation = ++managers == 1 ? words[i+1] : 0;
+                if (it != functions.end() && it->BeginAddress == rva && it->EndAddress > rva)
+                    (fight ? in_fight : navigation).push_back(words[i+1]);
             }
-            const bool native = named(i, "IsInViewport") && named(i+2, "IsRendered") && named(i+4, "IsVisible")
-                && named(i+6, "K2_AddFieldValueChangedDelegate") && named(i+12, "RemoveFromParent");
-            const bool script = named(i, "IsVisible") && named(i+2, "GetRenderOpacity") && named(i+6, "ForceVolatile");
+            const bool native = named(i, "IsInViewport") && nearby("IsRendered") && nearby("IsVisible")
+                && nearby("K2_AddFieldValueChangedDelegate") && nearby("RemoveFromParent")
+                && !nearby("OnPointerEvent__DelegateSignature") && !nearby("OnReply__DelegateSignature");
+            const bool script = named(i, "IsVisible") && nearby("GetRenderOpacity") && nearby("ForceVolatile")
+                && !nearby("K2_AddFieldValueChangedDelegate");
             if (!native && !script) continue;
             const bool unique = native ? ++widgets == 1 : ++lua == 1;
             const auto method = [&](std::string_view name) -> uintptr_t {
@@ -129,6 +142,7 @@ struct Bindings {
                 return result;
             };
             if (native) {
+                paint_geometry = method("GetPaintSpaceGeometry");
                 get_opacity = method("GetRenderOpacity"); set_opacity = method("SetRenderOpacity");
                 visibility = method("SetVisibility"); hover = method("IsHovered");
                 focus = method("HasAnyUserFocus"); descendants = method("HasFocusedDescendants");

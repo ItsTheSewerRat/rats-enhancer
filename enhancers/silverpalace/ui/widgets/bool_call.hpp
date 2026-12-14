@@ -25,28 +25,36 @@ inline std::optional<BoolCall> FindLuaBoolCall(std::span<const unsigned char> co
         const auto address = start + offset + 5 + displacement;
         return address >= begin && address < limit ? address : 0;
     };
-    // Two named UWidget wrappers must agree on Lua conversion and declaring class.
-    const auto shared = [&](size_t offset) {
-        const auto address = target(code, wrapper, offset);
-        return address && address == target(peer, peer_address, offset);
+    // The conversion block can move independently in each Lua wrapper.
+    // Match its argument setup and verify all three shared callees.
+    const auto conversion = [](std::span<const unsigned char> bytes) -> std::optional<size_t> {
+        constexpr std::array<unsigned char, 13> args{0x41,0xb0,0x01,0x48,0x89,0x7c,0x24,0x30,0xba,0x01,0,0,0};
+        const auto first = std::search(bytes.begin(), bytes.end(), args.begin(), args.end());
+        if (first == bytes.end() || std::search(first+1, bytes.end(), args.begin(), args.end()) != bytes.end()) return {};
+        return static_cast<size_t>(first - bytes.begin()) + args.size();
+    };
+    const auto self = conversion(code), other = conversion(peer);
+    if (!self || !other) return {};
+    const auto shared = [&](size_t left, size_t right) {
+        const auto address = target(code, wrapper, left);
+        return address && address == target(peer, peer_address, right);
     };
     if (!matches(0, {0x40,0x53,0x48,0x83,0xec,0x20,0x48,0x8b,0xd9})
-        || !shared(9)
-        || !matches(0x39, {0x41,0xb0,0x01,0x48,0x89,0x7c,0x24,0x30,0xba,0x01,0,0,0})
-        || !shared(0x46)
-        || !matches(0x4b, {0x48,0x8b,0xf8,0x48,0x85,0xc0,0x74})
-        || !shared(0x53)
-        || !matches(0x58, {0x48,0x8b,0x4f,0x10,0x48,0x83,0xc0,0x30,0x48,0x63,0x50,0x08,0x3b,0x51,0x38,0x7f})
-        || !matches(0x69, {0x48,0x8b,0x49,0x30,0x48,0x39,0x04,0xd1,0x75})
-        || !matches(0x73, {0x8b,0x4f,0x08,0xc1,0xe9,0x1e,0xf6,0xd1,0xf6,0xc1,0x01,0x74})) return std::nullopt;
+        || !shared(9, 9) || !shared(*self, *other)
+        || !matches(*self+5, {0x48,0x8b,0xf8,0x48,0x85,0xc0,0x74})
+        || !shared(*self+13, *other+13)
+        || !matches(*self+18, {0x48,0x8b,0x4f,0x10,0x48,0x83,0xc0,0x30,0x48,0x63,0x50,0x08,0x3b,0x51,0x38,0x7f})
+        || !matches(*self+35, {0x48,0x8b,0x49,0x30,0x48,0x39,0x04,0xd1,0x75})
+        || !matches(*self+45, {0x8b,0x4f,0x08,0xc1,0xe9,0x1e,0xf6,0xd1,0xf6,0xc1,0x01,0x74})) return std::nullopt;
+    const auto invoke = *self+58;
     BoolCall call; size_t end = 0;
-    if (matches(0x80, {0x48,0x8b,0x17,0x48,0x8b,0xcf,0xff,0x92}) && code.size() >= 0x8c) {
-        std::memcpy(&call.slot, code.data() + 0x88, 4); end = 0x8c;
+    if (matches(invoke, {0x48,0x8b,0x17,0x48,0x8b,0xcf,0xff,0x92}) && code.size() >= invoke+12) {
+        std::memcpy(&call.slot, code.data()+invoke+8, 4); end = invoke+12;
         if (call.slot < 0x100 || call.slot > 0x800 || call.slot % 8) return std::nullopt;
-    } else if (matches(0x80, {0x48,0x8b,0xcf,0xe8}) && code.size() >= 0x88) {
-        int32_t displacement = 0; std::memcpy(&displacement, code.data() + 0x84, 4);
-        end = 0x88; call.address = wrapper + end + displacement;
-        if (call.address < begin || call.address >= limit) return std::nullopt;
+    } else if (matches(invoke, {0x48,0x8b,0xcf,0xe8})) {
+        call.address = target(code, wrapper, invoke+3);
+        if (!call.address) return std::nullopt;
+        end = invoke+8;
     } else return std::nullopt;
     if (!matches(end, {0x0f,0xb6,0xd0,0x48,0x8b,0xcb}) || !target(code, wrapper, end + 6)) return std::nullopt;
     return call;

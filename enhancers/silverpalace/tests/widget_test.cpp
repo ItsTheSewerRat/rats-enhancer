@@ -119,6 +119,16 @@ int main() {
         };
         const auto hover = decode(code);
         assert(hover && hover->slot == 0x2d0 && !hover->address);
+        std::vector<unsigned char> shifted(code.begin(), code.end());
+        shifted.insert(shifted.begin()+20, 7, 0x90);
+        for (size_t i : {0x46, 0x53, 0x92}) {
+            int32_t delta = 0;
+            std::memcpy(&delta, shifted.data()+i+8, 4);
+            delta -= 7;
+            std::memcpy(shifted.data()+i+8, &delta, 4);
+        }
+        const auto moved = decode(shifted);
+        assert(moved && moved->slot == hover->slot);
         auto wrong = code; wrong[0x8e] = 0xc8; // Return register is not AL -> EDX.
         assert(!decode(wrong));
         wrong = code; wrong[0x54] ^= 0x10; // Wrong declaring UObject class.

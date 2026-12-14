@@ -149,7 +149,9 @@ void PublishSnapshot() {
                 if (!instance.target->Prepare()) { item_status[i] = instance.target->error; continue; }
                 old = instances.emplace(address, std::move(instance)).first;
                 widget_capture_log.push_back(std::string("UI binding ") + model::definitions[i].id + ": class=" + node.type_path
-                    + " child=" + node.name + " address=" + ui_capture::Hex(address));
+                    + " child=" + node.name + " address=" + ui_capture::Hex(address) + " " + old->second.target->BindingStatus());
+            } else if (old->second.target->RefreshMissing()) {
+                widget_capture_log.push_back(std::string("UI widget bindings recovered: ") + model::definitions[i].id);
             }
             break;
         }

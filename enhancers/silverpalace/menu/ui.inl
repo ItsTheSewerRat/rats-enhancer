@@ -169,7 +169,7 @@ bool DrawUI(reshade::api::effect_runtime*, const char* search) {
         rats::ui::VisibilityMenu controls;
         controls.enabled = ui_enabled; controls.hidden = whole_ui_hidden;
         controls.status = ui_restoring ? "Restoring UI..." : ui_enabled && whole_ui_hidden
-            ? (ui_target && ui_override.active ? "Hidden" : ui_hide_status.c_str()) : nullptr;
+            ? (ui_target && ui_override.active && ui_target->HasOpacity() && ui_target->VisibilitySetter() ? "Hidden" : ui_hide_status.c_str()) : nullptr;
         controls.set_enabled = [](bool enabled) { ui_enabled = enabled; SaveUISettings(); };
         controls.set_hidden = [](bool hidden) { whole_ui_hidden = hidden; ui_failed = false; ui_next_bind = 0; SaveUISettings(); };
         controls.draw_hotkey = [] { DrawHotkeyBinding(kWholeUiHotkey, whole_ui_hotkey); };

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
-#include "../bindings.hpp"
+#include "../ui/method.hpp"
 #include <cassert>
 #include <cstdio>
 
@@ -26,21 +26,19 @@ void CheckFile(const wchar_t* path) {
     };
     const auto result = Discover(base, read, [](uintptr_t) { return false; });
     unsigned tables = 0;
-    uintptr_t lookup = 0;
     for (auto i = result.data.begin + 80; i + 112 < result.data.end; i += 8) {
         const auto candidate = reinterpret_cast<const uintptr_t*>(bytes + (i-base));
         if (*candidate == result.sinks && candidate[5] == candidate[7] && candidate[7] == candidate[9]) {
             ++tables;
-            lookup = candidate[13];
         }
     }
-    std::printf("TLS=%llx sinks=%llx tables=%u lookup=%llx thread=%llx free=%llx opacity=%llx/%llx visibility=%llx hover=%llx focus=%llx/%llx navigation=%llx lua=%llx/%llx\n",
-        result.tls_index, result.sinks, tables, lookup, result.predicate, result.release_string, result.get_opacity,
-        result.set_opacity, result.visibility, result.hover, result.focus, result.descendants, result.navigation, result.lua_hover, result.lua_keyboard);
+    std::printf("TLS=%llx sinks=%llx tables=%u thread=%llx free=%llx opacity=%llx/%llx visibility=%llx hover=%llx focus=%llx/%llx navigation_candidates=%zu lua=%llx/%llx\n",
+        result.tls_index, result.sinks, tables, result.predicate, result.release_string, result.get_opacity,
+        result.set_opacity, result.visibility, result.hover, result.focus, result.descendants, result.navigation.size(), result.lua_hover, result.lua_keyboard);
     std::fflush(stdout);
-    assert(result.tls_index && result.sinks && tables == 1 && result.code.Contains(lookup) && result.predicate && result.release_string);
-    assert(result.get_opacity && result.set_opacity && result.visibility && result.hover && result.focus && result.descendants
-        && result.navigation && result.lua_hover && result.lua_keyboard);
+    assert(result.tls_index && result.sinks && tables == 1 && result.predicate && result.release_string);
+    assert(!result.in_fight.empty() && result.paint_geometry && result.get_opacity && result.set_opacity && result.visibility && result.hover && result.focus && result.descendants
+        && !result.navigation.empty() && result.lua_hover && result.lua_keyboard);
     UnmapViewOfFile(bytes);
     CloseHandle(section);
     CloseHandle(file);
@@ -59,6 +57,52 @@ int wmain(int argc, wchar_t** argv) {
         assert(!ConsoleLookupSlot(methods, base+20, lookup));
         methods[19] = base+80;
         assert(ConsoleLookupSlot(methods, base+20, lookup) == 22*8);
+        // Layout shifts must not change the result. A second valid
+        // dispatch is ambiguous, and a truncated instruction is invalid.
+        silverpalace::ui_hide::WidgetMethod wrapper;
+        wrapper.address = base;
+        bindings.code = {base, base+4096};
+        const unsigned char visibility[]{0x48,0x8b,0xcf,0x48,0x8b,0x07,0xff,0x90,0x30,0x02,0,0};
+        for (size_t lead : {0, 7, 56, 121}) {
+            wrapper.bytes.fill(0x90);
+            std::memcpy(wrapper.bytes.data()+lead, visibility, sizeof(visibility));
+            wrapper.size = lead+sizeof(visibility);
+            assert(wrapper.VisibilitySlot() == 0x230);
+            --wrapper.size; assert(!wrapper.VisibilitySlot());
+            ++wrapper.size;
+            std::memcpy(wrapper.bytes.data()+wrapper.size, visibility, sizeof(visibility));
+            wrapper.size += sizeof(visibility);
+            assert(!wrapper.VisibilitySlot());
+            const unsigned char getter[]{0x48,0x8b,0x42,0x20,0x45,0x33,0xc9,0x48,0x85,0xc0,0x49,0x8b,0xd8,
+                0x41,0x0f,0x95,0xc1,0x4c,0x03,0xc8,0x4c,0x89,0x4a,0x20,0xe8,4,0,0,0,0x88,0x03};
+            std::memcpy(wrapper.bytes.data()+lead, getter, sizeof(getter));
+            wrapper.size = lead+sizeof(getter);
+            assert(wrapper.Getter(true) == base+lead+33 && !wrapper.Getter(false));
+        }
+        // A setter may have no independent unwind entry and unrelated
+        // instructions after the reflected store. Only its prefix is needed.
+        silverpalace::ui_hide::WidgetMethod setter;
+        setter.address = base+512;
+        const unsigned char prefix[]{0x48,0x83,0xec,0x48,0x0f,0x29,0x74,0x24,0x30,0x48,0x8d,0x54,0x24,0x20,
+            0x0f,0x28,0xf1,0xf3,0x0f,0x11,0xb1,0xf0,0,0,0,0xe8,4,0,0,0,0x0f};
+        std::memcpy(setter.bytes.data(), prefix, sizeof(prefix));
+        setter.size = sizeof(prefix);
+        assert(setter.StoresOpacity(0xf0) && !setter.StoresOpacity(0xf4));
+        setter.size -= 2;
+        assert(!setter.StoresOpacity(0xf0));
+        setter.size = sizeof(prefix);
+        const auto verify = [&](uintptr_t address) { return address == setter.address && setter.StoresOpacity(0xf0); };
+        wrapper.bytes.fill(0x90);
+        for (size_t start : {24, 108}) {
+            const unsigned char forward[]{0x48,0x8b,0xcf,0xe8};
+            std::memcpy(wrapper.bytes.data()+start, forward, sizeof(forward));
+            const auto displacement = static_cast<int32_t>(setter.address-(wrapper.address+start+8));
+            std::memcpy(wrapper.bytes.data()+start+4, &displacement, sizeof(displacement));
+            wrapper.size = start+8;
+            assert(wrapper.OpacitySetter(verify) == (start == 24 ? setter.address : 0));
+        }
+        wrapper.bytes[24] = 0x90;
+        assert(wrapper.OpacitySetter(verify) == setter.address);
         Dispatch dispatch;
         unsigned checks = 0;
         const auto valid = [&] { ++checks; return true; };
@@ -89,6 +133,19 @@ int wmain(int argc, wchar_t** argv) {
         name(10, "GetRenderOpacity"); name(12, "RemoveFromParent"); name(14, "SetRenderOpacity");
         result.Registrations(words, [](uintptr_t) { return false; });
         assert(!result.hover && !result.sinks && result.visibility == words[9] && result.set_opacity == words[15]);
+        std::swap(words[2], words[12]);
+        std::swap(words[3], words[13]);
+        result.Registrations(words, [](uintptr_t) { return false; });
+        assert(result.visibility == words[9] && result.set_opacity == words[15]);
+        auto reflection = words;
+        reflection[16] = result.data.begin + 480;
+        reflection[17] = base + 300;
+        constexpr char delegate[] = "OnReply__DelegateSignature";
+        std::memcpy(reinterpret_cast<char*>(reflection.data())+480, delegate, sizeof(delegate));
+        Bindings metadata{};
+        metadata.code = result.code; metadata.data = result.data;
+        metadata.Registrations(reflection, [](uintptr_t) { return false; });
+        assert(!metadata.visibility && !metadata.set_opacity);
         words[9] = 0; // Visibility unavailable. Opacity must still resolve.
         result.Registrations(words, [](uintptr_t) { return false; });
         assert(!result.visibility && result.get_opacity && result.set_opacity);

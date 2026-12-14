@@ -64,7 +64,20 @@ void UIHideTick() {
     const bool requested = ui_enabled && whole_ui_hidden && runtime_active.load(std::memory_order_relaxed);
     if (!requested) ui_failed = false;
     if (ui_target) {
-        if (requested && !ui_restoring && ui_override.Maintain(ui_target.get())) return;
+        if (requested && !ui_restoring) {
+            bool upgraded = false;
+            if ((!ui_target->HasOpacity() || !ui_target->VisibilitySetter()) && GetTickCount64() >= ui_next_bind) {
+                ui_next_bind = GetTickCount64() + 2000;
+                const auto before = ui_target->BindingStatus();
+                upgraded = ui_target->RefreshMissing();
+                if (upgraded || before != ui_target->BindingStatus())
+                    widget_capture_log.push_back("UI visibility retry: " + ui_target->BindingStatus());
+            }
+            if (ui_override.Maintain(ui_target.get(), upgraded)) {
+                if (upgraded) LogUIHide(ui_override.status);
+                return;
+            }
+        }
         if (requested && !ui_restoring) LogUIHide(ui_override.status);
         ui_restoring = !ui_override.Restore(ui_target.get());
         if (ui_hide_status != ui_override.status) LogUIHide(ui_override.status);
@@ -101,13 +114,19 @@ void UIHideTick() {
     ui_target = std::make_unique<ui_hide::NativeTarget>(*binding);
     ui_override = {};
     ++ui_hide_generation;
-    if (!ui_target->Prepare()) { ui_failed = true; LogUIHide(ui_target->error); ui_target.reset(); return; }
-    if (!ui_target->HasOpacity() || !ui_target->VisibilitySetter()) {
-        ui_failed = true; LogUIHide("Hide UI requires both opacity and visibility"); ui_target.reset(); return;
+    if (!ui_target->Prepare()) {
+        LogUIHide(std::string(ui_target->error) + " " + ui_target->BindingStatus());
+        ui_target.reset();
+        ui_next_bind = GetTickCount64() + 5000;
+        return;
     }
+    const bool visibility = ui_target->VisibilitySetter() != 0;
+    const bool opacity = ui_target->HasOpacity();
     widget_capture_log.push_back("UI visibility " + std::to_string(ui_hide_generation) + ": manager=" + ui_capture::Hex(binding->manager.address)
-        + " root=" + ui_capture::Hex(binding->widget.address) + " visibility_setter_rva=" + ui_capture::Hex(ui_target->VisibilitySetter() - engine::image));
-    if (!ui_override.Begin(ui_target.get())) {
+        + " root=" + ui_capture::Hex(binding->widget.address)
+        + " " + ui_target->BindingStatus());
+    ui_next_bind = GetTickCount64() + 2000;
+    if (!ui_override.Begin(ui_target.get(), visibility, opacity)) {
         LogUIHide(ui_override.status);
         ui_failed = true;
         ui_restoring = ui_override.started;

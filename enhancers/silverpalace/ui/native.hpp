@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 #pragma once
-#include "../engine.hpp"
+#include "method.hpp"
 #include "target.hpp"
 
 namespace silverpalace::ui_hide {
@@ -11,26 +11,62 @@ public:
         binding_.widget = binding.widget; binding_.widget_header = binding.header;
     }
     const char* error = "UI setter bindings unavailable";
+    const char* opacity_status = "unavailable";
+    const char* visibility_status = "unavailable";
+    std::string BindingStatus() const {
+        return std::string("visibility=") + visibility_status + " opacity=" + opacity_status;
+    }
+    // Never discard a working setter or change its identity while restoring
+    // an override. Probe again only for partial targets.
+    bool RefreshMissing() {
+        if (visibility_setter_ && setter_) return false;
+        auto candidate = *this;
+        if (!candidate.Prepare() || !candidate.visibility_setter_ || !candidate.setter_
+            || (visibility_setter_ && candidate.visibility_setter_ != visibility_setter_)
+            || (setter_ && candidate.setter_ != setter_)) {
+            if (!visibility_setter_) visibility_status = candidate.visibility_status;
+            if (!setter_) opacity_status = candidate.opacity_status;
+            return false;
+        }
+        *this = std::move(candidate);
+        return true;
+    }
     bool Prepare() {
         // A zero serial means no weak reference has been assigned yet. Plain
         // panels/images still have a live object slot and an owned widget-tree
         // path, both revalidated by Target; do not reject those visual targets.
         if (!OwnsRoot()) { error = "Widget owner unavailable"; return false; }
         const auto& api = engine::bindings;
-        getter_ = engine::DirectCall(api.get_opacity + 0x1e);
-        setter_ = engine::DirectCall(api.set_opacity + 0x6f);
-        if (!getter_ || !setter_ || !engine::Matches(api.set_opacity + 0x6c, {0x48,0x8b,0xcf})
-            || !engine::Matches(getter_, {0x40,0x53,0x48,0x83,0xec,0x40,0x48,0x8d,0x54,0x24,0x20,0x0f,0x29,0x74,0x24,0x30})
-            || !OpacitySetterMatches()) getter_ = setter_ = 0;
-        // The named exec wrapper supplies the virtual dispatch slot.
-        if (engine::Matches(api.visibility + 0x68, {0x48,0x8b,0xcf,0x48,0x8b,0x07,0xff,0x90})
-            && engine::Read(api.visibility + 0x70, &visibility_slot_, sizeof(visibility_slot_))
-            && visibility_slot_ >= 0x100 && visibility_slot_ <= 0x800 && visibility_slot_ % sizeof(uintptr_t) == 0)
-            visibility_setter_ = engine::Slot(Address(), visibility_slot_);
+        // Target::Read already reads the reflected UWidget.RenderOpacity.
+        // A missing Slate getter must not invalidate an independent setter.
+        WidgetMethod method;
+        getter_ = method.Load(api.get_opacity) ? method.Unique([&](size_t i, const hde64s& op) -> uintptr_t {
+            const auto target = method.Direct(i, op);
+            return target && engine::Matches(target, {0x40,0x53,0x48,0x83,0xec,0x40,0x48,0x8d,0x54,0x24,0x20,0x0f,0x29,0x74,0x24,0x30})
+                ? target : 0;
+        }) : 0;
+        const bool wrapper = method.Load(api.set_opacity);
+        bool has_candidate = false;
+        setter_ = wrapper ? method.OpacitySetter([&](uintptr_t target) {
+            has_candidate = true;
+            return OpacitySetterMatches(target);
+        }) : 0;
+        if (!setter_) getter_ = 0;
+        opacity_status = !api.set_opacity ? "setter registration missing" : !wrapper ? "setter wrapper unreadable"
+            : !has_candidate ? "setter call unavailable" : !setter_ ? "setter field validation failed or ambiguous"
+            : getter_ ? "resolved (native and reflected readback)" : "resolved (reflected readback)";
+        visibility_slot_ = method.Load(api.visibility) ? method.VisibilitySlot() : 0;
+        visibility_setter_ = visibility_slot_ ? engine::Slot(Address(), visibility_slot_) : 0;
+        visibility_status = !api.visibility ? "registration missing" : !visibility_slot_ ? "wrapper validation failed"
+            : visibility_setter_ ? "resolved" : "virtual method unavailable";
         if (!visibility_setter_ && !setter_) return false;
         prepared_ = true;
         State state{};
-        if (Read(&state) != Access::Live) { prepared_ = false; return false; }
+        if (Read(&state) != Access::Live) {
+            prepared_ = false;
+            if (getter_) opacity_status = "live readback unavailable";
+            return false;
+        }
         return true;
     }
     bool HasOpacity() const { return setter_ != 0; }
@@ -39,6 +75,9 @@ public:
         const auto access = Target::Read(state);
         if (access != Access::Live) return access;
         if (!prepared_) return Access::Unreadable;
+        if (!std::isfinite(state->opacity) || state->opacity < 0.f || state->opacity > 1.f) {
+            error = "Reflected opacity outside supported range"; return Access::Unreadable;
+        }
         if (!getter_) return Access::Live;
         // The native getter reads Slate opacity when Slate exists, falling back
         // to the UObject field otherwise. Require agreement before taking ownership.
@@ -50,7 +89,7 @@ public:
     }
     bool SetOpacity(float value) {
         State state{};
-        if (!prepared_ || !setter_ || Target::Read(&state) != Access::Live || !OpacitySetterMatches()) return false;
+        if (!prepared_ || !setter_ || Target::Read(&state) != Access::Live || !OpacitySetterMatches(setter_)) return false;
         reinterpret_cast<void (*)(uintptr_t, float)>(setter_)(Address(), value);
         return true;
     }
@@ -67,16 +106,12 @@ private:
     uintptr_t visibility_setter_ = 0;
     bool prepared_ = false;
     uintptr_t getter_ = 0, setter_ = 0;
-    bool OpacityOffsetMatches() const {
-        int32_t offset = 0;
-        return engine::Read(setter_ + 21, &offset, sizeof(offset)) && offset == binding_.opacity_offset;
-    }
-    bool OpacitySetterMatches() const {
-        // UWidget::SetRenderOpacity(this, float in XMM1), including its UObject
-        // store and call that obtains the Slate widget. No property writes here.
-        return engine::Matches(setter_,
-            {0x48,0x83,0xec,0x48,0x0f,0x29,0x74,0x24,0x30,0x48,0x8d,0x54,0x24,0x20,0x0f,0x28,0xf1,
-             0xf3,0x0f,0x11,0xb1}) && engine::DirectCall(setter_ + 25) && OpacityOffsetMatches();
+    bool OpacitySetterMatches(uintptr_t setter) const {
+        WidgetMethod body;
+        body.address = setter;
+        body.size = 64;
+        return engine::bindings.code.Contains(setter, body.size) && engine::Read(setter, body.bytes.data(), body.size)
+            && body.StoresOpacity(binding_.opacity_offset);
     }
 };
 }
