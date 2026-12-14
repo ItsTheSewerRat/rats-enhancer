@@ -36,6 +36,10 @@ int main() {
         std::set<std::string_view> ids, icons;
         for (const auto& definition : model::definitions) {
             assert(ids.insert(definition.id).second);
+            if (std::string_view(definition.id) == "uid") {
+                assert(std::string_view(definition.child) == "Txt_UIDContent");
+                assert(definition.additional_child && std::string_view(definition.additional_child) == "Txt_UIDDesc");
+            }
             if (definition.icon_resource) assert(icons.insert(definition.icon_resource).second);
             assert(std::string_view(definition.child) != "Next_Button");
             assert(std::string_view(definition.child) != "SPRichTextBlock_Hypertext_SizeSupport");
@@ -43,6 +47,7 @@ int main() {
             if (definition.capabilities & (policy::Hover | policy::Focus | policy::Quest | policy::Notification))
                 assert(definition.capabilities & policy::AutoHide);
         }
+        assert(ids.contains("uid"));
         assert(icons.size() == 14);
         assert(model::QuestText(model::MainQuest, "Text_ActionName"));
         assert(model::QuestText(model::PointOfInterest, "RichText_Operation"));

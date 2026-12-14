@@ -23,7 +23,7 @@ inline constexpr unsigned basic = widgets::Hover | widgets::GroupHover | widgets
 // Asset classes and exact child names from the installed UI JSON, SMC widget
 // registrations and Lua controllers. Resolve only below the live manager root.
 inline constexpr Definition definitions[]{
-    {"uid", "UID", 0, "/Game/StartUpDev/UI/UIBP_P/CommonUI/UMG_Common_BottomPlayerInfo.UMG_Common_BottomPlayerInfo_C", "Txt_UIDContent", visual},
+    {"uid", "UID", 0, "/Game/StartUpDev/UI/UIBP_P/CommonUI/UMG_Common_BottomPlayerInfo.UMG_Common_BottomPlayerInfo_C", "Txt_UIDContent", visual, "Txt_UIDDesc"},
     {"ping", "Ping", 0, "/Game/StartUpDev/UI/UIBP_P/CommonUI/UMG_Common_BottomPlayerInfo.UMG_Common_BottomPlayerInfo_C", "WidgetSwitcher_Signal", visual},
     {"test-label", "Test build label", 0, "/Game/StartUpDev/UI/UIBP_P/CommonUI/UMG_Common_BottomPlayerInfo.UMG_Common_BottomPlayerInfo_C", "Txt_TestTips", visual},
     {"minimap", "Minimap", 1, "/Game/UI/Common/UIBP_P/MainModule_BigWorld/SM_BW_SmallMap/UMG_MiniMap.UMG_MiniMap_C", "UMG_MapView", automatic | widgets::Hover | widgets::GroupHover | widgets::Quest, nullptr, nullptr, nullptr, nullptr, "Button_MiniMap", MainQuest | PointOfInterest},
