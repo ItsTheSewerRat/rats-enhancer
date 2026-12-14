@@ -21,6 +21,9 @@ std::array<size_t, std::size(model::definitions)> counts{};
 std::array<bool, std::size(model::definitions)> hidden{};
 model::Input input;
 model::NavigationInput navigation;
+uintptr_t fight_getter = 0;
+std::optional<bool> combat_state;
+bool combat_requested = false;
 std::string navigation_status = "Not resolved";
 uintptr_t last_navigation_selection = 0;
 std::atomic<bool> input_allowed{false};
@@ -58,6 +61,7 @@ policy::Rule Effective(size_t index) {
     rule.reveal_group_hover &= (capabilities & policy::GroupHover) != 0;
     rule.reveal_focus &= (capabilities & policy::Focus) != 0;
     rule.reveal_notification &= (capabilities & policy::Notification) != 0;
+    rule.reveal_combat &= (capabilities & policy::Combat) != 0;
     rule.reveal_quest &= (capabilities & policy::Quest) != 0;
     if (!(capabilities & policy::AutoHide) && rule.mode == 2) rule.mode = 0;
     return rule;
@@ -305,14 +309,19 @@ void Tick() {
     // The UI's methods may not be readable at the first manager capture.
     // Resolve only after a live native widget has prepared, then retry missing
     // observations at a bounded interval without changing memory protection.
-    if (enabled && !instances.empty() && (!input.attempted || (now >= next_input && (!input.HoverReady() || !input.FocusReady() || !navigation.Ready())))) {
+    if (enabled && !instances.empty() && (!input.attempted || (now >= next_input && (!input.bounds.cached || !input.hovered.Ready() || !input.FocusReady() || !navigation.Ready() || !fight_getter)))) {
         const bool report = !input.attempted;
+        const bool bounds_before = input.bounds.cached != 0, fight_before = fight_getter != 0;
         const bool hover_before = input.HoverReady(), focus_before = input.FocusReady(), navigation_before = navigation.Ready();
         next_input = now + 2000;
         input.Resolve();
+        if (!fight_getter) fight_getter = model::NativeGetter(engine::bindings.in_fight, true);
         if (!navigation.Ready()) navigation.Resolve();
-        if (report || hover_before != input.HoverReady() || focus_before != input.FocusReady() || navigation_before != navigation.Ready()) {
+        if (report || bounds_before != (input.bounds.cached != 0) || fight_before != (fight_getter != 0)
+            || hover_before != input.HoverReady() || focus_before != input.FocusReady() || navigation_before != navigation.Ready()) {
             widget_capture_log.push_back(std::string("UI input bindings: hover=") + (input.HoverReady() ? "resolved" : "unavailable")
+                + " painted bounds=" + (input.bounds.cached ? "resolved" : "unavailable")
+                + " fight getter=" + (fight_getter ? "resolved" : "unavailable")
                 + " keyboard focus=" + (input.FocusReady() ? "resolved" : "unavailable")
                 + " controller navigation=" + (navigation.Ready() ? "resolved" : "unavailable"));
             navigation_status = navigation.Ready() ? "Getter resolved; waiting for menu selection" : "Getter unavailable";
@@ -321,15 +330,32 @@ void Tick() {
     std::array<policy::Rule, std::size(model::definitions)> rules;
     std::array<bool, model::groups.size()> observe_group_hover{};
     unsigned observe_quests = 0;
-    bool observe_focus = false;
+    bool observe_focus = false, observe_combat = false, want_cursor = false;
     for (size_t i = 0; i < rules.size(); ++i) {
         rules[i] = Effective(i);
         if (rules[i].mode != 2) continue;
         observe_group_hover[model::definitions[i].group] |= rules[i].reveal_group_hover;
+        observe_combat |= rules[i].reveal_combat;
+        want_cursor |= rules[i].reveal_hover || rules[i].reveal_group_hover;
         observe_focus |= rules[i].reveal_focus;
         if (rules[i].reveal_quest) observe_quests |= model::definitions[i].quest_sources;
     }
     const bool observe_input = enabled && input_allowed.load() && now - input_sample_time.load() < 250;
+    CURSORINFO cursor{};
+    cursor.cbSize = sizeof(cursor);
+    const bool pointer = observe_input && want_cursor && input.bounds.cached
+        && GetCursorInfo(&cursor) && (cursor.flags & CURSOR_SHOWING);
+    std::optional<bool> fighting;
+    if (enabled && observe_combat && fight_getter && ui_binding_capture) {
+        if (const auto role = ui_binding_capture->RoleManager())
+            fighting = reinterpret_cast<bool (*)(uintptr_t)>(fight_getter)(role->address);
+    }
+    if (enabled && observe_combat && (fighting != combat_state || !combat_requested)) {
+        widget_capture_log.push_back(std::string("UI combat reveal: ") + (!fighting ? "waiting for role manager or getter"
+            : *fighting ? "in combat" : "out of combat"));
+    }
+    combat_requested = enabled && observe_combat;
+    combat_state = fighting;
     std::vector<uintptr_t> navigation_path;
     if (observe_input && observe_focus && navigation.Ready() && ui_binding_capture) {
         if (const auto manager = ui_binding_capture->NavigationManager()) {
@@ -368,7 +394,8 @@ void Tick() {
 
         if (observe_input && state.visibility != 1 && state.visibility != 2) {
             if (observe_hover && input.HoverReady()) {
-                signal.hover = input.hovered.Read(address);
+                signal.hover = input.hovered.Read(address)
+                    || (pointer && input.bounds.Contains(address, cursor.ptScreenPos));
                 for (const auto& child : instance.hover_children) {
                     ui_hide::Target target(engine::Read, child);
                     if (!signal.hover && target.OwnsRoot() && target.Read(&state) == ui_hide::Access::Live
@@ -427,6 +454,9 @@ void Tick() {
         const bool needs_focus = rule.mode == 2 && rule.reveal_focus;
         auto signal = signals[address];
         signal.group_hover = group_hover[model::definitions[instance.control].group];
+        // Keep vital HUD elements visible when the requested state cannot
+        // be read. A missing combat binding must not affect other rules.
+        signal.combat = fighting.value_or(true);
         signal.quest = (quest_changes & model::definitions[instance.control].quest_sources) != 0;
         const bool hide = instance.timer.Hidden(rule, now, signal);
         const float opacity = hide ? 0.f : 1.f - static_cast<float>(std::clamp(rule.transparency, 0, 100)) / 100.f;
@@ -444,6 +474,8 @@ void Tick() {
         Report(&instance);
         if (!instance.failed && ((needs_hover && !input.HoverReady()) || (needs_focus && (!input.FocusReady() || !navigation.Ready()))))
             item_status[instance.control] = "Auto-hide active; some input reveal bindings unavailable";
+        if (!instance.failed && rule.mode == 2 && rule.reveal_combat && !fighting)
+            item_status[instance.control] = "Shown while combat state is unavailable";
     }
     if (enabled && interested) Discover();
 }

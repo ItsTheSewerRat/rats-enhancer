@@ -142,6 +142,9 @@ int main() {
         fixture.Put(Fixture::Address(17) + (preserved ? 0x48 : 0x40), Fixture::Address(14));
         fixture.Put(Fixture::Address(17) + (preserved ? 0x60 : 0x58), int32_t{0x380});
         fixture.AddFields(11, {{"SPGameMainWidget","ObjectProperty",0x68,8},{"NavigationManager","ObjectProperty",0x70,8}});
+        fixture.Object(18, "SPRoleManagerSystem", 1, 10);
+        fixture.Object(154, "RoleManager", 18, 140);
+        fixture.Object(155, "PreviewRole", 18, 145);
         fixture.Object(152, "NavigationManager", 17, 144);
         fixture.Put(Fixture::Address(144) + 0x70, Fixture::Address(152));
         fixture.Put(Fixture::base + 0x18c, fixture.cursor);
@@ -150,6 +153,9 @@ int main() {
         capture::Session session(Read, {{Fixture::base + 0x100, 0x100}}, Fixture::base, fixture.data.size(), true);
         for (unsigned i = 0; i < 1000 && !session.Done(); ++i) session.Step();
         assert(session.Done() && session.MainWidget() && before == fixture.data);
+        assert(session.RoleManager() && session.RoleManager()->address == Fixture::Address(154));
+        fixture.Put(Fixture::Address(154) + (preserved ? 40 : 32), Fixture::Address(145));
+        assert(!session.RoleManager());
         assert(session.NavigationManager() && session.NavigationManager()->address == Fixture::Address(152));
         fixture.Put(Fixture::Address(144) + 0x70, Fixture::Address(148));
         assert(!session.NavigationManager()); // Same-size UObject of the wrong class is not the manager.

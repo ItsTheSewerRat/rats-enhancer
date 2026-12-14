@@ -182,6 +182,26 @@ public:
         return field == props.end() ? std::nullopt : std::optional<Property>(field->second);
     }
 
+    // Like the HUD controller, select the role system belonging to this
+    // game-system manager. A preview world must never drive combat reveals.
+    std::optional<Identity> RoleManager() {
+        const auto root = MainWidget();
+        if (!root || !root->manager_header.outer) return std::nullopt;
+        Slot slot{}; Object object{};
+        if (!GetObject(root->manager.index, &slot, &object) || slot.object != root->manager.address
+            || slot.serial != root->manager.serial || object.type != root->manager.type
+            || object.outer != root->manager_header.outer) return std::nullopt;
+        std::optional<Identity> result;
+        for (const auto& candidate : roles_) {
+            if (!GetObject(candidate.index, &slot, &object) || slot.object != candidate.address
+                || slot.serial != candidate.serial || object.type != candidate.type
+                || object.outer != root->manager_header.outer || (object.flags & (0x10 | 0x20))) continue;
+            if (result) return std::nullopt;
+            result = candidate;
+        }
+        return result;
+    }
+
     std::optional<Identity> NavigationManager() {
         if (!MainWidget()) return std::nullopt;
         const auto root = RefreshMainWidget();
@@ -228,7 +248,7 @@ private:
     uint32_t super_offset_ = 0;
     ObjectArray array_{};
     std::vector<uintptr_t> chunks_, arrays_, pools_;
-    std::vector<Identity> objects_;
+    std::vector<Identity> objects_, roles_;
     std::unordered_map<uint32_t, std::string> names_;
     std::unordered_map<uintptr_t, std::string> classes_;
     std::map<std::string, uintptr_t> native_;
@@ -424,6 +444,9 @@ private:
                     lines_.push_back("native_class " + package + "." + name + " address=" + Hex(slot.object));
                 }
             }
+            if (kind == "SPRoleManagerSystem" && !(object.flags & (0x10 | 0x20))
+                && Path(object.type) == "/Script/SPGameFramework.SPRoleManagerSystem")
+                roles_.push_back({slot.object, object.index, slot.serial, object.type});
             if (kind != "Class" && kind != "Function" && kind != "ScriptStruct" && kind != "Enum" && kind != "Package"
                 && !(object.flags & (0x10 | 0x20))) objects_.push_back({slot.object, object.index, slot.serial, object.type});
         }

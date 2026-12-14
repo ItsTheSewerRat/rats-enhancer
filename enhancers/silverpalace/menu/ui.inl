@@ -37,6 +37,13 @@ void WidgetConfig(bool load, bool changed_only) {
         }
         field(prefix, "Notification", &control.rule.reveal_notification);
         field(prefix, "Quest", &control.rule.reveal_quest);
+        const bool supports_combat = group
+            ? std::any_of(std::begin(ui_widgets::definitions), std::end(ui_widgets::definitions), [index](const auto& entry) {
+                return entry.group == static_cast<int>(index) && (entry.capabilities & rats::ui::widgets::Combat);
+            })
+            : (ui_widgets::definitions[index].capabilities & rats::ui::widgets::Combat) != 0;
+        if (supports_combat)
+            field(prefix, "Combat", &control.rule.reveal_combat);
         field(prefix, "Hotkey", &control.hotkey);
         field(prefix, "Controller", &control.controller);
         field(prefix, "PreviousMode", &control.previous_mode);

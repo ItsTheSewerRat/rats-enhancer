@@ -2,6 +2,7 @@
 #include "../ui/widgets/override.hpp"
 #include "../ui/widgets/bool_call.hpp"
 #include "../ui/widgets/events.hpp"
+#include "../ui/widgets/geometry.hpp"
 #include <rats/widget_visibility.hpp>
 #include <cassert>
 #include <iostream>
@@ -36,6 +37,10 @@ int main() {
         std::set<std::string_view> ids, icons;
         for (const auto& definition : model::definitions) {
             assert(ids.insert(definition.id).second);
+            assert((definition.capabilities & model::visual) == model::visual);
+            const std::string_view id = definition.id;
+            assert(bool(definition.capabilities & policy::Combat) ==
+                   (definition.group == 4 || definition.group == 5 || id == "radar"));
             if (std::string_view(definition.id) == "uid") {
                 assert(std::string_view(definition.child) == "Txt_UIDContent");
                 assert(definition.additional_child && std::string_view(definition.additional_child) == "Txt_UIDDesc");
@@ -48,6 +53,23 @@ int main() {
                 assert(definition.capabilities & policy::AutoHide);
         }
         assert(ids.contains("uid"));
+        model::PaintGeometry rect{20,10,1,0,0,0,0,2,0,0,2,100,50};
+        assert(rect.Contains(100,50) && rect.Contains(139,69));
+        assert(!rect.Contains(140,50) && !rect.Contains(99,60));
+        rect.xx = rect.yy = 0;
+        assert(!rect.Contains(100,50));
+        rect.xy = 1; rect.yx = -1;
+        assert(rect.Contains(91,69) && !rect.Contains(90,69));
+
+        policy::Timer timer{};
+        policy::Rule rule{};
+        rule.mode = 2; rule.delay_seconds = 3; rule.reveal_combat = true;
+        assert(!timer.Hidden(rule, 0, {}) && timer.Hidden(rule, 3000, {}));
+        assert(!timer.Hidden(rule, 4000, {.combat = true}));
+        assert(!timer.Hidden(rule, 10000, {.combat = true}));
+        assert(!timer.Hidden(rule, 12999, {}) && timer.Hidden(rule, 13000, {}));
+        rule.mode = 1;
+        assert(timer.Hidden(rule, 14000, {.combat = true}));
         assert(icons.size() == 14);
         assert(model::QuestText(model::MainQuest, "Text_ActionName"));
         assert(model::QuestText(model::PointOfInterest, "RichText_Operation"));
