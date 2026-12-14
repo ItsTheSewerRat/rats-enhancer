@@ -26,7 +26,7 @@ struct Object {
     int32_t index = 0;
 };
 struct Identity { uintptr_t address; int32_t index, serial; uintptr_t type; };
-struct Property { std::string type; int32_t offset = 0, size = 0; uintptr_t owner = 0; };
+struct Property { std::string type; int32_t offset = 0, size = 0; uintptr_t owner = 0; uint64_t flags = 0; };
 struct Array { uintptr_t data; int32_t count, capacity; };
 struct RootBinding {
     uintptr_t object_array = 0;
@@ -66,6 +66,78 @@ class Session {
 public:
     Session(ReadMemory reader, const std::vector<Range>& ranges, uintptr_t image, size_t image_size, bool root_only = false)
         : read_(reader), ranges_(ranges), image_(image), image_size_(image_size), root_only_(root_only) {}
+    // Reuse identities from a completed UI scan, never the UI's session lifetime.
+    // If gameplay replaced the camera, keep only the validated reflection roots.
+    void BeginCameraBinding(const Session* source = nullptr) {
+        binding_only_ = true;
+        if (!source || !source->root_scan_complete_ || source->image_ != image_
+            || !CheckPair(source->array_address_, source->pool_address_, source->case_names_)) return;
+        stage_ = Stage::Objects;
+        if (source->camera_count_ != 1 || source->dither_count_ != 1) return;
+        camera_ = source->camera_;
+        dither_function_ = source->dither_function_;
+        super_offset_ = source->super_offset_;
+        camera_complete_ = true;
+        if (CameraFunctionCurrent() && Path(camera_.type) == "/Script/SPGameFramework.SPCameraGameSystem"
+            && ObjectName(dither_function_.address) == "SetIgnoreDither") {
+            Finish("Reused camera identities");
+            return;
+        }
+        camera_complete_ = false;
+        camera_ = dither_function_ = {};
+    }
+    const Identity& Camera() const { return camera_; }
+    bool CameraCurrent() {
+        return camera_.address && CurrentCameraObject(camera_);
+    }
+    const Identity& CameraFunction() const { return dither_function_; }
+    bool CameraFunctionCurrent() {
+        Object function{};
+        return CameraCurrent() && dither_function_.address && CurrentCameraObject(dither_function_)
+            && Live(dither_function_.address, &function) && function.outer == camera_.type;
+    }
+    bool CameraSignature() {
+        if (!CameraFunctionCurrent()) return false;
+        const auto& fields = Properties(dither_function_.address);
+        if (fields.size() != 2 || !fields.contains("In_IgnoreDither") || !fields.contains("Reason")) return false;
+        const auto& flag = fields.at("In_IgnoreDither");
+        const auto& reason = fields.at("Reason");
+        constexpr uint64_t parameter = 0x80, output = 0x100, result = 0x400, reference = 0x8000000, constant = 0x2;
+        return flag.owner == dither_function_.address && flag.type == "BoolProperty" && flag.offset == 0 && flag.size == 1
+            && (flag.flags & (parameter | output | result | reference)) == parameter
+            && reason.owner == flag.owner && reason.offset == 1 && reason.size == 1 && reason.type == "EnumProperty"
+            && (reason.flags & (parameter | result)) == parameter
+            && (!(reason.flags & (output | reference)) || (reason.flags & constant));
+    }
+    // Read the UFunction's own reflected extent. Its native entry must be one
+    // of the camera registrations, never the same-named metadata constructor.
+    std::optional<uint32_t> CameraFunctionFlagsOffset(const std::vector<uintptr_t>& entries) {
+        int32_t size = 0;
+        std::array<unsigned char, 512> bytes{};
+        if (!CameraSignature() || !Value(dither_function_.type + super_offset_ + 0x18, &size)
+            || size <= 0 || static_cast<size_t>(size) > bytes.size()
+            || !Read(dither_function_.address, bytes.data(), size)) return {};
+        std::optional<uint32_t> offset;
+        bool native = false;
+        for (uint32_t i = super_offset_ + 0x20; i + 8 <= static_cast<uint32_t>(size); i += 4) {
+            // FUNC_Native, FUNC_Public, FUNC_BlueprintCallable. Reject static,
+            // networked and event functions even if both parameters match.
+            constexpr uint32_t required = 0x400 | 0x20000 | 0x4000000;
+            const auto flags = At<uint32_t>(bytes.data(), i);
+            if ((flags & (required | 0x2000 | 0x40 | 0x800)) == required
+                && bytes[i+4] == 2 && At<uint16_t>(bytes.data(), i+6) == 2) {
+                if (offset) return {};
+                offset = i;
+            }
+            if (!offset || i % sizeof(uintptr_t) || i <= *offset) continue;
+            const auto entry = At<uintptr_t>(bytes.data(), i);
+            if (entry && std::find(entries.begin(), entries.end(), entry) != entries.end()) {
+                if (native) return {};
+                native = true;
+            }
+        }
+        return native ? offset : std::nullopt;
+    }
     bool Done() const { return stage_ == Stage::Done; }
     const std::string& Status() const { return status_; }
     std::vector<std::string> TakeLines() { return std::move(lines_); }
@@ -240,6 +312,18 @@ private:
     size_t image_size_, range_index_ = 0, range_offset_ = 0, visited_ = 0, object_cursor_ = 0;
     size_t calls_ = 0, bytes_ = 0;
     bool exhausted_ = false, case_names_ = false;
+    bool camera_complete_ = false;
+    Identity camera_{}, dither_function_{};
+    unsigned camera_count_ = 0, dither_count_ = 0;
+    bool binding_only_ = false;
+    uintptr_t camera_class_ = 0;
+    bool CurrentCameraObject(const Identity& id) {
+        if (!camera_complete_) return false;
+        calls_ = bytes_ = 0;
+        Slot slot{}; Object object{};
+        return GetObject(id.index, &slot, &object) && slot.object == id.address
+            && slot.serial == id.serial && object.type == id.type && !(object.flags & 0x30);
+    }
     bool root_only_ = false, root_scan_complete_ = false;
     std::optional<RootBinding> root_binding_;
     std::deque<Identity> hierarchy_;
@@ -287,10 +371,13 @@ private:
         return InImage(object->table) && Pointer(object->type) && object->index >= 0 && object->index < array_.count
             && !(object->flags & (0x8000 | 0x10000));
     }
+    bool ReadSlot(int32_t index, const Slot& slot, Object* object) {
+        return !(slot.flags & ((1u << 28) | (1u << 29))) && RawObject(slot.object, object) && object->index == index;
+    }
     bool GetObject(int32_t index, Slot* slot, Object* object) {
         return index >= 0 && index < array_.count && static_cast<size_t>(index / 65536) < chunks_.size()
             && Value(chunks_[index / 65536] + (index % 65536) * sizeof(Slot), slot)
-            && !(slot->flags & ((1u << 28) | (1u << 29))) && RawObject(slot->object, object) && object->index == index;
+            && ReadSlot(index, *slot, object);
     }
     bool Live(uintptr_t address, Object* object) {
         Slot slot{}; Object confirmed{};
@@ -426,10 +513,39 @@ private:
         stage_ = Stage::Objects; status_ = "Enumerating live UI identities";
     }
     void EnumerateBatch() {
-        for (unsigned batch = 0; batch < 128 && visited_ < static_cast<size_t>(array_.count); ++batch, ++visited_) {
+        constexpr size_t batch_size = 128;
+        const auto count = (std::min)(batch_size, static_cast<size_t>(array_.count) - visited_);
+        std::array<Slot, batch_size> slots;
+        // The aligned batch divides Unreal's 65536-slot chunks. Never retain
+        // a batch across frames. Recheck selected objects before using them.
+        const bool bulk = binding_only_ && count && Read(chunks_[visited_ / 65536] + (visited_ % 65536) * sizeof(Slot),
+            slots.data(), count * sizeof(Slot));
+        for (size_t batch = 0; batch < count; ++batch, ++visited_) {
             Slot slot{}; Object object{};
-            if (!GetObject(static_cast<int32_t>(visited_), &slot, &object)) continue;
+            if (bulk) {
+                slot = slots[batch];
+                if (!ReadSlot(static_cast<int32_t>(visited_), slot, &object)) continue;
+            } else if (!GetObject(static_cast<int32_t>(visited_), &slot, &object)) continue;
+            if (binding_only_ && (object.flags & 0x30)) continue;
             const auto kind = ClassName(object.type);
+            if (root_only_ || binding_only_) {
+                // Class objects normally precede their functions. Resolve the
+                // owner name lazily if the registration order is reversed.
+                if (kind == "Function") {
+                    if ((object.outer == camera_class_ || (!camera_class_ && ClassName(object.outer) == "SPCameraGameSystem"))
+                        && Name(object.name, object.number) == "SetIgnoreDither"
+                        && Path(object.outer) == "/Script/SPGameFramework.SPCameraGameSystem") {
+                        dither_function_ = ++dither_count_ == 1 ? Identity{slot.object, object.index, slot.serial, object.type} : Identity{};
+                    }
+                    continue;
+                }
+                if (kind == "Class" && Name(object.name, object.number) == "SPCameraGameSystem"
+                    && ObjectName(object.outer) == "/Script/SPGameFramework") camera_class_ = slot.object;
+                if (kind == "SPCameraGameSystem" && !(object.flags & 0x30)
+                    && Path(object.type) == "/Script/SPGameFramework.SPCameraGameSystem")
+                    camera_ = ++camera_count_ == 1 ? Identity{slot.object, object.index, slot.serial, object.type} : Identity{};
+                if (binding_only_) continue;
+            }
             if (kind == "ScriptStruct") {
                 const auto name = Name(object.name, object.number), package = ObjectName(object.outer);
                 if ((package == "/Script/UMG" && name == "UserWidgetPool") || (package == "/Script/SlateCore" && name == "SlateBrush"))
@@ -450,7 +566,21 @@ private:
             if (kind != "Class" && kind != "Function" && kind != "ScriptStruct" && kind != "Enum" && kind != "Package"
                 && !(object.flags & (0x10 | 0x20))) objects_.push_back({slot.object, object.index, slot.serial, object.type});
         }
-        if (visited_ == static_cast<size_t>(array_.count)) stage_ = Stage::Metadata;
+        if (visited_ != static_cast<size_t>(array_.count)) return;
+        if (binding_only_) {
+            camera_complete_ = true;
+            if (CameraFunctionCurrent()) {
+                // Derive the field layout from this function alone, independent of UMG.
+                for (uint32_t offset : {0x40u, 0x48u}) {
+                    super_offset_ = offset;
+                    properties_.clear();
+                    if (CameraSignature()) break;
+                }
+            }
+            Finish("Camera lookup complete");
+            return;
+        }
+        stage_ = Stage::Metadata;
     }
     bool IsA(uintptr_t type, uintptr_t expected) {
         std::set<uintptr_t> seen;
@@ -483,7 +613,7 @@ private:
                 || static_cast<int64_t>(element) * dim > size - offset) return false;
             const auto type = Name(kind_name[case_names_ ? 1 : 0]);
             if (!type.ends_with("Property")) return false;
-            if (dim == 1) result->emplace(name, Property{type, offset, element, owner});
+            if (dim == 1) result->emplace(name, Property{type, offset, element, owner, At<uint64_t>(bytes.data(), dim_offset + 8)});
             field = next;
         }
         return field == 0;

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "../ui/capture.hpp"
+#include "../camera/fade.hpp"
 #include "../ui/target.hpp"
 #include "../ui/widgets/focus.hpp"
 #include "../ui/widgets/events.hpp"
@@ -72,7 +73,7 @@ struct Fixture {
         if (case_names) Put(address + 28, Name(name));
         Put(address + (case_names ? 40 : 32), outer < 0 ? uintptr_t{0} : Address(outer));
     }
-    struct Field { std::string name, type; int32_t offset, size; };
+    struct Field { std::string name, type; int32_t offset, size; uint64_t flags = 0; };
     void AddFields(int owner, const std::vector<Field>& list) {
         Put(Address(owner) + (case_names ? 0x58 : 0x50), fields);
         for (size_t i = 0; i < list.size(); ++i, fields += 0x80, kinds += 0x20) {
@@ -86,12 +87,15 @@ struct Fixture {
             if (case_names) Put(fields + (compact ? 0x24 : 0x2c), name);
             Put(fields + (compact ? 0x30 : 0x38), int32_t{1});
             Put(fields + (compact ? 0x34 : 0x3c), field.size);
+            Put(fields + (compact ? 0x38 : 0x40), field.flags);
             Put(fields + (compact ? 0x44 : 0x4c), field.offset);
         }
     }
 };
 Fixture* active = nullptr;
+size_t read_count = 0;
 bool Read(uintptr_t address, void* output, size_t count) {
+    ++read_count;
     if (address < Fixture::base || address - Fixture::base > active->data.size() || count > active->data.size() - (address - Fixture::base)) return false;
     std::memcpy(output, active->data.data() + address - Fixture::base, count); return true;
 }
@@ -130,6 +134,84 @@ int main() {
     Fixture bad_fields;
     bad_fields.Put(Fixture::Address(4) + 0x50, Fixture::base + 0xdead0);
     assert(Run(&bad_fields).first.starts_with("UI field metadata incomplete"));
+    {
+        Fixture f;
+        active = &f;
+        f.Object(20,"SPCameraGameSystem",1,10);
+        f.Object(22,"Function",1,0);
+        f.Object(23,"SetIgnoreDither",22,20);
+        f.Object(154,"Camera",20,140);
+        f.Put(Fixture::Address(22)+0x58, int32_t{0x100});
+        f.Put(Fixture::Address(23)+0x58, int32_t{2});
+        f.Put(Fixture::Address(23)+0xc0, uint32_t{0x4420401});
+        f.Put(Fixture::Address(23)+0xc4, uint8_t{2});
+        f.Put(Fixture::Address(23)+0xc6, uint16_t{2});
+        f.Put(Fixture::Address(23)+0xf8, Fixture::base+0xb000);
+        const uintptr_t reason_flags = f.fields + 0x80 + (f.compact ? 0x38 : 0x40);
+        f.AddFields(23, {{"In_IgnoreDither","BoolProperty",0,1,0x10000000000082ULL},{"Reason","EnumProperty",1,1,0x10000008000182ULL}});
+        f.Put(Fixture::base + 0x18c, f.cursor);
+        const auto before = f.data;
+        const std::vector<capture::Range> ranges{{Fixture::base + 0x100, 0x100}};
+        capture::Session ui(Read,ranges,Fixture::base,f.data.size(),true);
+        for (unsigned i = 0; i < 1000 && !ui.Done(); ++i) ui.Step();
+        assert(ui.MainWidget());
+        capture::Session warm(Read,{},Fixture::base,f.data.size());
+        read_count = 0;
+        warm.BeginCameraBinding(&ui);
+        assert(warm.Done() && warm.CameraSignature());
+        const auto warm_reads = read_count;
+        read_count = 0;
+        assert(warm.CameraFunctionCurrent() && warm.CameraSignature());
+        const auto repeat_reads = read_count;
+        capture::Session cold(Read,ranges,Fixture::base,f.data.size());
+        read_count = 0;
+        cold.BeginCameraBinding();
+        for (unsigned i = 0; i < 1000 && !cold.Done(); ++i) cold.Step();
+        assert(cold.CameraSignature());
+        assert(repeat_reads < warm_reads && warm_reads < read_count);
+        const auto camera_serial = Fixture::base + 0x20000 + 154*sizeof(capture::Slot) + offsetof(capture::Slot, serial);
+        f.Put(camera_serial,int32_t{2});
+        capture::Session replaced(Read,{},Fixture::base,f.data.size());
+        replaced.BeginCameraBinding(&ui);
+        assert(!warm.CameraCurrent() && !replaced.Done());
+        for (unsigned i = 0; i < 1000 && !replaced.Done(); ++i) replaced.Step();
+        assert(replaced.CameraSignature() && replaced.Camera().serial == 2);
+        f.Put(camera_serial,int32_t{1});
+        assert(warm.CameraSignature());
+        assert(warm.CameraFunctionFlagsOffset({Fixture::base+0xb000}) == 0xc0);
+        assert(!warm.CameraFunctionFlagsOffset({Fixture::base+0xc000}));
+        f.Put(Fixture::Address(23)+0xc0, uint32_t{0x4420001}); // Missing FUNC_Native.
+        assert(!warm.CameraFunctionFlagsOffset({Fixture::base+0xb000}));
+        f.Put(Fixture::Address(23)+0xc0, uint32_t{0x4420401});
+        f.Put(Fixture::Address(23)+0xc6, uint16_t{3});
+        assert(!warm.CameraFunctionFlagsOffset({Fixture::base+0xb000}));
+        f.Put(Fixture::Address(23)+0xc6, uint16_t{2});
+        silverpalace::camera::FadeOverride fade;
+        std::vector<bool> requests;
+        const auto method = [&](uintptr_t address, uintptr_t function, bool ignore) {
+            assert(address == Fixture::Address(154) && function == Fixture::Address(23));
+            requests.push_back(ignore);
+        };
+        assert(fade.Update(warm,true,method) && fade.active);
+        assert(fade.Update(warm,true,method));
+        // Never dispatch through a recycled function, even during release.
+        const auto method_serial = Fixture::base + 0x20000 + 23*sizeof(capture::Slot) + offsetof(capture::Slot, serial);
+        f.Put(method_serial, int32_t{2});
+        assert(!warm.CameraSignature());
+        assert(!fade.Update(warm,false,method) && fade.active && requests.size() == 1);
+        f.Put(method_serial, int32_t{1});
+        assert(fade.Update(warm,false,method) && !fade.active);
+        assert(requests == std::vector<bool>({true,false}) && before == f.data);
+        f.Put(reason_flags, uint64_t{0x180}); // A mutable output does not match the request.
+        capture::Session mismatch(Read, {{Fixture::base + 0x100, 0x100}}, Fixture::base, f.data.size());
+        mismatch.BeginCameraBinding();
+        for (unsigned i = 0; i < 1000 && !mismatch.Done(); ++i) mismatch.Step();
+        assert(mismatch.CameraCurrent() && !fade.Update(mismatch,true,method) && !fade.active && requests.size() == 2);
+        f.Put(reason_flags, uint64_t{0x10000008000182ULL});
+        assert(fade.Update(warm,true,method));
+        f.Put(Fixture::base + 0x20000 + 154*sizeof(capture::Slot) + offsetof(capture::Slot, serial), int32_t{2});
+        assert(!fade.Update(warm,false,method) && !fade.active && requests.size() == 3);
+    }
     Fixture bad_link;
     bad_link.Put(Fixture::Address(149) + 0x40, Fixture::Address(145));
     const auto broken = Run(&bad_link);

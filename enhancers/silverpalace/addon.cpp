@@ -30,6 +30,8 @@
 #include "cvars/console.hpp"
 #include "cvars/ownership.hpp"
 #include "ui/capture.hpp"
+#include "camera/fade.hpp"
+#include "camera/method.hpp"
 #include "ui/native.hpp"
 #include "ui/widgets/catalog.hpp"
 #include "ui/widgets/input.hpp"
@@ -46,7 +48,9 @@ const char* Label(const char* text) { return text; }
 const char* Items(const char* text) { return text; }
 }
 #include "cvars/runtime.inl"
+#include "camera/runtime.inl"
 #include "dispatch.inl"
+#include "menu/camera.inl"
 #include "menu/editor.inl"
 #include "menu/ui.inl"
 std::unordered_set<reshade::api::effect_runtime*> active_runtimes;
@@ -63,8 +67,9 @@ void Draw(reshade::api::effect_runtime* runtime) {
         InitializeRuntime();
     }
     static rats::ui::PageMenu menu;
-    static constexpr std::array<rats::ui::GamePage, 2> pages{{
+    static constexpr std::array<rats::ui::GamePage, 3> pages{{
         {{"UI", 0x27B5AE, true}, DrawUI},
+        {{"Camera", 0xA58CEB, true}, DrawCamera},
         {{"CVars", 0xF5A524, true}, DrawCVars},
     }};
     rats::ui::SystemExtensions extensions{};

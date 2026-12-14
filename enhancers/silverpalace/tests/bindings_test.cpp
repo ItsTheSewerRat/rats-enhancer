@@ -2,6 +2,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include "../ui/method.hpp"
+#include "../camera/method.hpp"
 #include <cassert>
 #include <cstdio>
 
@@ -35,7 +36,9 @@ void CheckFile(const wchar_t* path) {
     std::printf("TLS=%llx sinks=%llx tables=%u thread=%llx free=%llx opacity=%llx/%llx visibility=%llx hover=%llx focus=%llx/%llx navigation_candidates=%zu lua=%llx/%llx\n",
         result.tls_index, result.sinks, tables, result.predicate, result.release_string, result.get_opacity,
         result.set_opacity, result.visibility, result.hover, result.focus, result.descendants, result.navigation.size(), result.lua_hover, result.lua_keyboard);
+    std::printf("Camera dither registrations=%zu reason=%u\n", result.ignore_dither.size(), result.dither_reason);
     std::fflush(stdout);
+    assert(result.ignore_dither.size() >= 1 && result.dither_reason);
     assert(result.tls_index && result.sinks && tables == 1 && result.predicate && result.release_string);
     assert(!result.in_fight.empty() && result.paint_geometry && result.get_opacity && result.set_opacity && result.visibility && result.hover && result.focus && result.descendants
         && !result.navigation.empty() && result.lua_hover && result.lua_keyboard);
@@ -45,6 +48,51 @@ void CheckFile(const wchar_t* path) {
 }
 int wmain(int argc, wchar_t** argv) {
     for (int i = 1; i < argc; ++i) CheckFile(argv[i]);
+    // Two common encodings for Unreal's UFunction checks. Changing the
+    // observed flags offset, missing parameters or a single flag is insufficient.
+    using silverpalace::camera::EventContract;
+    std::array<unsigned char, 64> event{
+        0x4d,0x8b,0xf8, 0x48,0x8b,0xf2, 0x4c,0x8b,0xe1,
+        0xf7,0x86,0xc0,0,0,0,0,4,0,0,
+        0xf7,0x86,0xc0,0,0,0,0,0x80,0,0,
+        0xf7,0x86,0xc0,0,0,0,0,0,0x40,0,0xc3};
+    assert(EventContract(event.data(),40,0xc0).Matches());
+    assert(!EventContract(event.data(),40,0xc8).Matches());
+    assert(!EventContract(event.data(),37,0xc0).Matches());
+    for (size_t index : {2,5,8,11,21,31}) {
+        event[index] ^= 1;
+        assert(!EventContract(event.data(),40,0xc0).Matches());
+        event[index] ^= 1;
+    }
+    const std::array<unsigned char,64> bytes{
+        0x49,0x8b,0xf0, 0x48,0x8b,0xfa, 0x48,0x8b,0xd9,
+        0xf6,0x87,0xb9,0,0,0,4, 0xf6,0x87,0xba,0,0,0,0x40,
+        0x0f,0xb7,0x87,0xbe,0,0,0, 0x0f,0xb7,0x87,0xc0,0,0,0,0xc3};
+    assert(EventContract(bytes.data(),38,0xb8).Matches());
+    assert(!EventContract(bytes.data(),30,0xb8).Matches());
+    // Observed Global signature: only 0x408000 was tested directly,
+    // with both ParmsSize and ReturnValueOffset reads on the same UFunction.
+    auto shipping = bytes;
+    shipping[15] = 0x80;
+    const auto observed = EventContract(shipping.data(),38,0xb8);
+    assert(observed.tests == 0x408000 && observed.Matches());
+    for (size_t index : {2,5,8,11,18,26,33}) {
+        shipping[index] ^= 1;
+        assert(!EventContract(shipping.data(),38,0xb8).Matches());
+        shipping[index] ^= 1;
+    }
+    // Exercise the same two-byte reflected parameter block on enable and release.
+    static std::vector<uint8_t> states;
+    silverpalace::camera::DitherMethod setter;
+    setter.reason = 4;
+    setter.dispatch = reinterpret_cast<uintptr_t>(+[](uintptr_t camera, uintptr_t function, void* parameters) {
+        const auto* values = static_cast<const unsigned char*>(parameters);
+        assert(camera == 12 && function == 34 && values[1] == 4);
+        states.push_back(values[0]);
+    });
+    setter(12, 34, true);
+    setter(12, 34, false);
+    assert(states == std::vector<uint8_t>({1,0}));
     for (uintptr_t base : {0x140000000ull, 0x7ff100000000ull}) {
         std::array<uintptr_t, 40> methods;
         methods.fill(base+80);

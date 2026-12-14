@@ -15,6 +15,7 @@ __declspec(noinline) void EngineCallback(uintptr_t manager) {
                     + (calls == 1 ? "verified" : "recurring")
                     + (caller == first_site ? "" : " at a different call site"));
             }
+            camera_controls::Tick();
             widget_controls::Tick();
             UIHideTick();
             if (runtime_active.load(std::memory_order_relaxed)) CaptureWidgetsTick();

@@ -58,7 +58,8 @@ struct Bindings {
     uintptr_t get_opacity = 0, set_opacity = 0, visibility = 0;
     uintptr_t hover = 0, focus = 0, descendants = 0;
     uintptr_t paint_geometry = 0;
-    std::vector<uintptr_t> navigation, in_fight;
+    std::vector<uintptr_t> navigation, in_fight, ignore_dither;
+    uint8_t dither_reason = 0;
     uintptr_t lua_hover = 0, lua_keyboard = 0, lua_capture = 0;
 
     // Unwind entries delimit compiler-generated function fragments. Only use
@@ -89,7 +90,8 @@ struct Bindings {
                                name.data(), name.size()+1) == 0;
         };
         unsigned widgets = 0, lua = 0, tables = 0;
-        navigation.clear(); in_fight.clear();
+        navigation.clear(); in_fight.clear(); ignore_dither.clear();
+        dither_reason = 0;
         uintptr_t callback = 0;
         for (size_t i = 0; i + 3 < words.size(); ++i) {
             // The console manager shares one implementation across three
@@ -100,7 +102,12 @@ struct Bindings {
                 && code.Contains(words[i+14]) && code.Contains(words[i+16]) && code.Contains(words[i+18])
                 && check(words[i+10]))
                 callback = ++tables == 1 ? words[i+10] : 0;
-            if (!data.Contains(words[i]) || (!code.Contains(words[i+1]) && words[i+1])) continue;
+            if (!data.Contains(words[i])) continue;
+            // Keep the camera override independent of dialogue and homestead.
+            if (words[i+1] && words[i+1] <= 255 && !(words[i+1] & (words[i+1]-1))
+                && named(i, "ECameraIgnoreDitherReason::CameraDebugger"))
+                dither_reason = static_cast<uint8_t>(words[i+1]);
+            if (!code.Contains(words[i+1]) && words[i+1]) continue;
             const auto nearby = [&](std::string_view name) {
                 for (size_t distance = 2; distance <= 32; distance += 2) {
                     if ((i >= distance && named(i-distance, name)) || named(i+distance, name)) return true;
@@ -109,14 +116,16 @@ struct Bindings {
             };
             const bool fight = named(i, "IsInFight") && nearby("IsRoleManagerFsmActivated") && nearby("IsRoleManagerReady");
             const bool focus_widget = named(i, "GetCurrentFocusWidget") && nearby("HandleVirtualCursorBeforeTravel");
-            if (code.Contains(words[i+1]) && (fight || focus_widget)) {
+            const bool dither = named(i, "SetIgnoreDither") && nearby("ResetStrafeCameraOnVehicle")
+                && nearby("StopStateEntryPointModify");
+            if (code.Contains(words[i+1]) && (fight || focus_widget || dither)) {
                 // Constructors and exec methods can share names. Keep the
                 // candidates until their return contracts can be checked.
                 const auto rva = words[i+1] - base;
                 const auto it = std::lower_bound(functions.begin(), functions.end(), rva,
                     [](const auto& entry, uintptr_t key) { return entry.BeginAddress < key; });
                 if (it != functions.end() && it->BeginAddress == rva && it->EndAddress > rva)
-                    (fight ? in_fight : navigation).push_back(words[i+1]);
+                    (dither ? ignore_dither : fight ? in_fight : navigation).push_back(words[i+1]);
             }
             const bool native = named(i, "IsInViewport") && nearby("IsRendered") && nearby("IsVisible")
                 && nearby("K2_AddFieldValueChangedDelegate") && nearby("RemoveFromParent")
