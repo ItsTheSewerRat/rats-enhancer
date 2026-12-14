@@ -41,6 +41,12 @@ int main() {
             const std::string_view id = definition.id;
             assert(bool(definition.capabilities & policy::Combat) ==
                    (definition.group == 4 || definition.group == 5 || id == "radar"));
+            if (id == "activity-left-1") {
+                assert(definition.group == 3 && !*definition.child && !definition.icon_resource);
+                assert(std::string_view(definition.owner).ends_with("/UMG_ActivityButtonList_Left.UMG_ActivityButtonList_Left_C"));
+                assert(std::string_view(definition.legacy_settings) == "activity-left");
+                assert(definition.capabilities & policy::Notification);
+            }
             if (id == "quest-button") {
                 assert(std::string_view(definition.child) == "TaskIcon");
                 assert(std::string_view(definition.input_peer) == "Task_Button");
@@ -94,7 +100,7 @@ int main() {
         assert(!timer.Hidden(rule, 12999, {}) && timer.Hidden(rule, 13000, {}));
         rule.mode = 1;
         assert(timer.Hidden(rule, 14000, {.combat = true}));
-        assert(icons.size() == 14);
+        assert(ids.contains("activity-left-1") && icons.size() == 13);
         assert(model::QuestText(model::MainQuest, "Text_ActionName"));
         assert(model::QuestText(model::PointOfInterest, "RichText_Operation"));
         assert(model::QuestText(model::Dungeon, "SPRichTextBlock_Tip"));
