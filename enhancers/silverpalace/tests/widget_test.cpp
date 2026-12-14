@@ -63,6 +63,20 @@ int main() {
         }
         assert(ids.contains("uid") && ids.contains("uid-ping-separator") && ids.contains("ping"));
         assert(ids.contains("quest-button"));
+        const auto& map = model::definitions[model::minimap_index];
+        assert(!*map.child && std::string_view(map.owner).ends_with("/UMG_MiniMap.UMG_MiniMap_C"));
+        assert(std::string_view(map.input_peer) == "Button_MiniMap");
+        assert(ids.contains("minimap-image") && ids.contains("minimap-icons") && ids.contains("minimap-tracked"));
+        for (const auto& entry : model::definitions) {
+            const std::string_view id = entry.id;
+            const bool layer = id.starts_with("minimap-") || id == "weather";
+            assert(model::InheritsMinimap(entry, false, false, true) == layer);
+            assert(!model::InheritsMinimap(entry, true, false, true));
+            assert(!model::InheritsMinimap(entry, false, true, true));
+            assert(!model::InheritsMinimap(entry, false, false, false));
+            if (id == "minimap-icons") assert(std::string_view(entry.child) == "CanvasPanel_TagPool");
+            if (id == "minimap-tracked") assert(std::string_view(entry.child) == "CanvasPanel_TrackTagPool");
+        }
         model::PaintGeometry rect{20,10,1,0,0,0,0,2,0,0,2,100,50};
         assert(rect.Contains(100,50) && rect.Contains(139,69));
         assert(!rect.Contains(140,50) && !rect.Contains(99,60));

@@ -20,6 +20,8 @@ enum QuestSource : unsigned { MainQuest = 1, PointOfInterest = 2, Dungeon = 4 };
 inline constexpr unsigned visual = widgets::Transparency | widgets::AutoHide | widgets::Hover | widgets::GroupHover;
 inline constexpr unsigned combat = visual | widgets::Combat;
 inline constexpr unsigned basic = visual | widgets::Focus;
+inline constexpr char minimap_owner[] = "/Game/UI/Common/UIBP_P/MainModule_BigWorld/SM_BW_SmallMap/UMG_MiniMap.UMG_MiniMap_C";
+inline constexpr unsigned map_visual = visual | widgets::Quest;
 // Asset classes and exact child names from the installed UI JSON, SMC widget
 // registrations and Lua controllers. Resolve only below the live manager root.
 inline constexpr Definition definitions[]{
@@ -27,9 +29,14 @@ inline constexpr Definition definitions[]{
     {"uid-ping-separator", "UID / Ping separator", 0, "/Game/StartUpDev/UI/UIBP_P/CommonUI/UMG_Common_BottomPlayerInfo.UMG_Common_BottomPlayerInfo_C", "Img_Line", visual},
     {"ping", "Ping", 0, "/Game/StartUpDev/UI/UIBP_P/CommonUI/UMG_Common_BottomPlayerInfo.UMG_Common_BottomPlayerInfo_C", "WidgetSwitcher_Signal", visual},
     {"test-label", "Test build label", 0, "/Game/StartUpDev/UI/UIBP_P/CommonUI/UMG_Common_BottomPlayerInfo.UMG_Common_BottomPlayerInfo_C", "Txt_TestTips", visual},
-    {"minimap", "Minimap", 1, "/Game/UI/Common/UIBP_P/MainModule_BigWorld/SM_BW_SmallMap/UMG_MiniMap.UMG_MiniMap_C", "UMG_MapView", visual | widgets::Quest, nullptr, nullptr, nullptr, nullptr, "Button_MiniMap", MainQuest | PointOfInterest},
-    {"minimap-player", "Minimap player marker", 1, "/Game/UI/Common/UIBP_P/MainModule_BigWorld/SM_BW_SmallMap/UMG_MiniMap.UMG_MiniMap_C", "Hero", visual | widgets::Quest, nullptr, nullptr, nullptr, nullptr, "Button_MiniMap", MainQuest | PointOfInterest},
-    {"weather", "Weather button", 1, "/Game/UI/Common/UIBP_P/MainModule_BigWorld/SM_BW_SmallMap/UMG_MiniMap.UMG_MiniMap_C", "Btn_Weather", basic | 0},
+    // The map view, tag pools, frame, weather and radar effects are siblings.
+    // The existing minimap key controls their common owner, including late spawns.
+    {"minimap", "Minimap", 1, minimap_owner, "", basic | widgets::Quest, nullptr, nullptr, nullptr, nullptr, "Button_MiniMap", MainQuest | PointOfInterest},
+    {"minimap-image", "Map image", 1, minimap_owner, "UMG_MapView", map_visual, nullptr, nullptr, nullptr, nullptr, "Button_MiniMap", MainQuest | PointOfInterest},
+    {"minimap-icons", "Map icons", 1, minimap_owner, "CanvasPanel_TagPool", map_visual, nullptr, nullptr, nullptr, nullptr, "Button_MiniMap", MainQuest | PointOfInterest},
+    {"minimap-tracked", "Tracked markers", 1, minimap_owner, "CanvasPanel_TrackTagPool", map_visual, nullptr, nullptr, nullptr, nullptr, "Button_MiniMap", MainQuest | PointOfInterest},
+    {"minimap-player", "Minimap player marker", 1, minimap_owner, "Hero", map_visual, nullptr, nullptr, nullptr, nullptr, "Button_MiniMap", MainQuest | PointOfInterest},
+    {"weather", "Weather button", 1, minimap_owner, "Btn_Weather", basic},
     {"radar", "Battle radar", 1, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_BattleRadarUI/UMG_BattleRadarUI_MiniMap.UMG_BattleRadarUI_MiniMap_C", "", combat},
     {"quest-button", "Quest button", 2, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_TaskSystem/UMG_TaskDisplay_area_New.UMG_TaskDisplay_area_New_C", "TaskIcon", basic | widgets::Quest | widgets::Notification, nullptr, nullptr, nullptr, nullptr, "Task_Button", MainQuest | PointOfInterest},
     {"quest", "Quest log", 2, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_TaskSystem/UMG_TaskDisplay_area_New.UMG_TaskDisplay_area_New_C", "Task_QuestMain", basic | widgets::Quest, nullptr, nullptr, nullptr, nullptr, nullptr, MainQuest, MainQuest},
@@ -96,4 +103,17 @@ inline constexpr Definition definitions[]{
     {"welcome-start-prompt", "Start prompt", 9, "/Game/UI/Common/UIBP_P/MainModule_LoginV1/SM_LV1_UserLogin/UMG_UserLogin_login.UMG_UserLogin_login_C", "TextBlock_Start", visual, "InputPrompt_GameStart"},
     {"controller-action-bar", "Controller action bar", 7, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UINavigationActionBar/UMG_ActionBar_Gamepad.UMG_ActionBar_Gamepad_C", "", visual},
 };
+
+// Inherited opacity and timers belong on the parent once. A second 50%
+// opacity on each child would leave its effective opacity at 25%.
+inline constexpr size_t minimap_index = [] {
+    for (size_t i = 0; i < std::size(definitions); ++i)
+        if (std::string_view(definitions[i].id) == "minimap") return i;
+    return std::size(definitions);
+}();
+static_assert(minimap_index < std::size(definitions));
+inline constexpr bool InheritsMinimap(const Definition& entry, bool independent, bool owner_independent, bool owner_bound) {
+    return owner_bound && !independent && !owner_independent && *entry.child
+        && std::string_view(entry.owner) == minimap_owner;
+}
 }

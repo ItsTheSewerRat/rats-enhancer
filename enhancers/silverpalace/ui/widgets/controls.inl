@@ -332,7 +332,8 @@ void Tick() {
     unsigned observe_quests = 0;
     bool observe_focus = false, observe_combat = false, want_cursor = false;
     for (size_t i = 0; i < rules.size(); ++i) {
-        rules[i] = Effective(i);
+        rules[i] = model::InheritsMinimap(model::definitions[i], config[i].independent,
+            config[model::minimap_index].independent, counts[model::minimap_index] != 0) ? policy::Rule{} : Effective(i);
         if (rules[i].mode != 2) continue;
         observe_group_hover[model::definitions[i].group] |= rules[i].reveal_group_hover;
         observe_combat |= rules[i].reveal_combat;
@@ -476,6 +477,12 @@ void Tick() {
             item_status[instance.control] = "Auto-hide active; some input reveal bindings unavailable";
         if (!instance.failed && rule.mode == 2 && rule.reveal_combat && !fighting)
             item_status[instance.control] = "Shown while combat state is unavailable";
+    }
+    for (size_t i = 0; i < rules.size(); ++i) {
+        if (!counts[i] || !model::InheritsMinimap(model::definitions[i], config[i].independent,
+                config[model::minimap_index].independent, counts[model::minimap_index] != 0)) continue;
+        hidden[i] = hidden[model::minimap_index];
+        item_status[i] = item_status[model::minimap_index];
     }
     if (enabled && interested) Discover();
 }
