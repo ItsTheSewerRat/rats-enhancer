@@ -178,7 +178,7 @@ bool DrawCVars(reshade::api::effect_runtime*, const char* search) {
     bool can_retry = false;
     {
         const std::lock_guard lock(probe::callback_mutex);
-        can_retry = hook_attempted && (!hook_installed || (game_thread && !lookup_ready));
+        can_retry = hook_attempted && (!hook_installed || (dispatch.thread && !lookup_ready));
     }
     if (can_retry && ImGui::Button("Retry interface")) {
         const std::lock_guard lock(probe::callback_mutex);

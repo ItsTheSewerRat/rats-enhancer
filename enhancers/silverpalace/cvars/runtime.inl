@@ -5,8 +5,7 @@ constexpr char kCVarWaitingStatus[] = "Waiting for engine callback";
 
 std::atomic<bool> editor_enabled{true}, runtime_active{false};
 std::atomic<const char*> runtime_status{"Waiting for ReShade"};
-DWORD game_thread = 0;
-uintptr_t tick_caller = 0;
+engine::Dispatch dispatch;
 bool lookup_ready = false;
 ULONGLONG next_lookup = 0;
 bool hook_installed = false, hook_attempted = false;

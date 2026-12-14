@@ -160,7 +160,7 @@ bool DrawUI(reshade::api::effect_runtime*, const char* search) {
     const std::lock_guard lock(probe::callback_mutex);
     if (visibility || widgets) {
         ImGui::SeparatorText("UI Visibility");
-        if (!game_thread) {
+        if (!dispatch.thread) {
             rats::ui::StatusText(runtime_status.load());
             if (hook_attempted && !hook_installed && ImGui::Button("Retry game thread")) {
                 hook_attempted = false; validation_attempts = 0; next_validation = 0;
@@ -184,7 +184,7 @@ bool DrawUI(reshade::api::effect_runtime*, const char* search) {
     }
     if (inspection && (*search || ImGui::CollapsingHeader("Widget inspection"))) {
         ImGui::BeginDisabled(widget_capture_requested || widget_capture || (ui_enabled && whole_ui_hidden)
-            || !game_thread);
+            || !dispatch.thread);
         if (ImGui::Button("Capture active UI widgets (read-only)")) {
             widget_capture_requested = true; widget_capture_status = "Queued on GameThread";
         }

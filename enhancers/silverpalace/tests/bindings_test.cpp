@@ -48,6 +48,22 @@ void CheckFile(const wchar_t* path) {
 int wmain(int argc, wchar_t** argv) {
     for (int i = 1; i < argc; ++i) CheckFile(argv[i]);
     for (uintptr_t base : {0x140000000ull, 0x7ff100000000ull}) {
+        Dispatch dispatch;
+        unsigned checks = 0;
+        const auto valid = [&] { ++checks; return true; };
+        assert(dispatch.Accept(1, base+10, base+80, valid)); // Startup.
+        assert(!dispatch.Accept(2, base+20, base+80, valid));
+        assert(!dispatch.Accept(1, base+20, base+80, [] { return false; }));
+        assert(dispatch.Accept(1, base+30, base+80, valid)); // Recurring tick.
+        assert(dispatch.Accept(1, base+30, base+80, valid));
+        assert(checks == 2);
+        dispatch.updating = true;
+        assert(!dispatch.Accept(1, base+30, base+80, valid));
+        dispatch.updating = false;
+        assert(!dispatch.Accept(1, base+30, base+90, [] { return false; }));
+        assert(dispatch.Accept(1, base+30, base+90, valid));
+        assert(checks == 3);
+
         Bindings result{};
         result.code = {base, base+4096};
         std::array<uintptr_t, 128> words{};

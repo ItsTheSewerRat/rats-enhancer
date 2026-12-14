@@ -34,6 +34,15 @@ inline uintptr_t Slot(uintptr_t object, size_t offset) {
     return method;
 }
 
+inline bool ConsoleManager(uintptr_t manager) {
+    if (!bindings.sinks) return false;
+    for (size_t index = 0; index < 64; ++index) {
+        const auto method = Slot(manager, index*sizeof(uintptr_t));
+        if (!method) return false;
+        if (method == bindings.sinks) return true;
+    }
+    return false;
+}
 inline uintptr_t DirectCall(uintptr_t instruction) {
     int32_t displacement = 0;
     if (!bindings.code.Contains(instruction, 5) || !Matches(instruction, {0xe8})

@@ -16,6 +16,24 @@ struct Range {
         return p >= begin && p < end && size <= end - p;
     }
 };
+// Startup and the recurring engine tick dispatch the same sink from
+// different call sites. Cache validation, never require the first caller.
+struct Dispatch {
+    DWORD thread = 0;
+    uintptr_t caller = 0, manager = 0;
+    bool updating = false;
+
+    template<class Verify>
+    bool Accept(DWORD current, uintptr_t site, uintptr_t instance, Verify verify) {
+        if (updating || !site || !instance || (thread && current != thread)) return false;
+        if (site == caller && instance == manager) return true;
+        if (!verify()) return false;
+        thread = current;
+        caller = site;
+        manager = instance;
+        return true;
+    }
+};
 struct Bindings {
     Range code, data;
     uintptr_t tls_index = 0, sinks = 0, predicate = 0, release_string = 0;

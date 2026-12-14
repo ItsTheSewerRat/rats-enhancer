@@ -4,20 +4,22 @@ __declspec(noinline) void EngineCallback(uintptr_t manager) {
     const auto thread = GetCurrentThreadId();
     if (engine::bindings.code.Contains(caller) && engine::IsGameThread()) {
         const std::unique_lock lock(probe::callback_mutex, std::try_to_lock);
-        if (lock.owns_lock()) {
-            if (!game_thread && engine::Matches(caller-6, {0x48,0x8b,0x01,0xff,0x50,0x50})
-                && engine::Slot(manager, 0x50) == engine::bindings.sinks) {
-                game_thread = thread;
-                tick_caller = caller;
-                reshade::log::message(reshade::log::level::info, "Engine: GameThread dispatch verified");
+        if (lock.owns_lock() && dispatch.Accept(thread, caller, manager, [&] {
+                return engine::ConsoleManager(manager);
+            })) {
+            dispatch.updating = true;
+            static unsigned calls = 0;
+            static uintptr_t first_site = caller;
+            if (calls < 60 && (++calls == 1 || calls == 60)) {
+                widget_capture_log.push_back(std::string("Engine: GameThread dispatch ")
+                    + (calls == 1 ? "verified" : "recurring")
+                    + (caller == first_site ? "" : " at a different call site"));
             }
-            if (thread == game_thread && caller == tick_caller) {
-                widget_controls::Tick();
-                UIHideTick();
-                if (runtime_active.load(std::memory_order_relaxed)) CaptureWidgetsTick();
-
-                UpdateCVars(manager);
-            }
+            widget_controls::Tick();
+            UIHideTick();
+            if (runtime_active.load(std::memory_order_relaxed)) CaptureWidgetsTick();
+            UpdateCVars(manager);
+            dispatch.updating = false;
         }
     }
     original_sinks(manager);
