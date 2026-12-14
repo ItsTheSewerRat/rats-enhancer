@@ -46,6 +46,7 @@ const char* Label(const char* text) { return text; }
 const char* Items(const char* text) { return text; }
 }
 #include "cvars/runtime.inl"
+#include "dispatch.inl"
 #include "menu/editor.inl"
 #include "menu/ui.inl"
 std::unordered_set<reshade::api::effect_runtime*> active_runtimes;
@@ -134,8 +135,8 @@ bool Overlay(reshade::api::effect_runtime* runtime, bool open, reshade::api::inp
 namespace rats::game {
 void attach(HMODULE) {
     if (rats::inline_hook::Reserve(reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr))))
-        reshade::log::message(reshade::log::level::info, "Live CVars: startup hook buffer reserved");
-    else reshade::log::message(reshade::log::level::warning, "Live CVars: startup hook buffer unavailable");
+        reshade::log::message(reshade::log::level::info, "Engine: startup hook buffer reserved");
+    else reshade::log::message(reshade::log::level::warning, "Engine: startup hook buffer unavailable");
     rats::config::UseEnhancerIni(silverpalace::kProfileSections);
     reshade::register_event<reshade::addon_event::init_effect_runtime>(silverpalace::Init);
     reshade::register_event<reshade::addon_event::destroy_effect_runtime>(silverpalace::Destroy);

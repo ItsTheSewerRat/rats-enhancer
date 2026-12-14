@@ -178,11 +178,12 @@ bool DrawCVars(reshade::api::effect_runtime*, const char* search) {
     bool can_retry = false;
     {
         const std::lock_guard lock(probe::callback_mutex);
-        can_retry = hook_attempted && !hook_installed;
+        can_retry = hook_attempted && (!hook_installed || (game_thread && !lookup_ready));
     }
     if (can_retry && ImGui::Button("Retry interface")) {
         const std::lock_guard lock(probe::callback_mutex);
-        hook_attempted = false; validation_attempts = 0; next_validation = 0;
+        if (hook_installed) next_lookup = 0;
+        else { hook_attempted = false; validation_attempts = 0; next_validation = 0; }
     }
     bool enabled = editor_enabled.load();
     if (ImGui::Checkbox("Enable live CVar editing", &enabled)) {

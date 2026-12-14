@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+#include <Windows.h>
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <cstring>
+#include <span>
+#include <string_view>
+#include <vector>
+
+namespace silverpalace::engine {
+struct Range {
+    uintptr_t begin = 0, end = 0;
+    bool Contains(uintptr_t p, size_t size = 1) const {
+        return p >= begin && p < end && size <= end - p;
+    }
+};
+struct Bindings {
+    Range code, data;
+    uintptr_t tls_index = 0, sinks = 0, predicate = 0, release_string = 0;
+    uintptr_t get_opacity = 0, set_opacity = 0, visibility = 0;
+    uintptr_t hover = 0, focus = 0, descendants = 0, navigation = 0;
+    uintptr_t lua_hover = 0, lua_keyboard = 0, lua_capture = 0;
+
+    // Unwind entries delimit compiler-generated function fragments. Only use
+    // unique candidates, then check their actual instructions before use.
+    void Functions(uintptr_t base, std::span<const RUNTIME_FUNCTION> entries) {
+        const auto length = [&](size_t i) { return entries[i].EndAddress - entries[i].BeginAddress; };
+        unsigned predicates = 0, releases = 0, callbacks = 0;
+        for (size_t i = 3; i + 1 < entries.size(); ++i) {
+            const auto address = base + entries[i].BeginAddress;
+            if (!code.Contains(address, length(i))) continue;
+            if (length(i) == 0x40 && length(i-1) == 0x68 && length(i+1) == 0x53)
+                predicate = ++predicates == 1 ? address : 0;
+            if (length(i) == 0x34 && length(i-3) == 0x12 && length(i-2) == 0x3f && length(i-1) == 1 && length(i+1) == 0x55)
+                release_string = ++releases == 1 ? address : 0;
+            if (length(i) == 0x12 && length(i-2) == 0x1d && length(i-1) == 0x1d && length(i+1) == 0x47)
+                sinks = ++callbacks == 1 ? address : 0;
+        }
+    }
+
+    // UWidget and UINavigationManager registrations are pairs of name and
+    // function pointers. Identify the owner by neighboring registrations.
+    template<class Check>
+    void Registrations(std::span<const uintptr_t> words, Check check, std::span<const RUNTIME_FUNCTION> functions = {}, uintptr_t base = 0) {
+        const auto named = [&](size_t i, std::string_view name) {
+            return i + 1 < words.size() && data.Contains(words[i], name.size()+1)
+                && words[i]-data.begin + name.size()+1 <= words.size_bytes()
+                && std::memcmp(reinterpret_cast<const char*>(words.data()) + (words[i]-data.begin),
+                               name.data(), name.size()+1) == 0;
+        };
+        unsigned widgets = 0, lua = 0, managers = 0, tables = 0;
+        uintptr_t callback = 0;
+        for (size_t i = 0; i + 3 < words.size(); ++i) {
+            // The console manager shares one implementation across three
+            // alternating overloads. Its sink dispatch is independent of Find.
+            if (i + 20 < words.size() && code.Contains(words[i+10]) && code.Contains(words[i+15])
+                && words[i+15] == words[i+17] && words[i+17] == words[i+19]
+                && words[i+14] != words[i+15] && words[i+16] != words[i+18]
+                && code.Contains(words[i+14]) && code.Contains(words[i+16]) && code.Contains(words[i+18])
+                && check(words[i+10]))
+                callback = ++tables == 1 ? words[i+10] : 0;
+            if (!data.Contains(words[i]) || (!code.Contains(words[i+1]) && words[i+1])) continue;
+            if (code.Contains(words[i+1]) && named(i, "GetCurrentFocusWidget") && named(i+2, "HandleVirtualCursorBeforeTravel")) {
+                // Reflection constructors have the same names. Only the 44-byte
+                // exec wrapper fits the FFrame and return sequence checked by NavigationInput.
+                const auto rva = words[i+1] - base;
+                const auto it = std::lower_bound(functions.begin(), functions.end(), rva,
+                    [](const auto& entry, uintptr_t key) { return entry.BeginAddress < key; });
+                if (it != functions.end() && it->BeginAddress == rva && it->EndAddress == rva + 44)
+                    navigation = ++managers == 1 ? words[i+1] : 0;
+            }
+            const bool native = named(i, "IsInViewport") && named(i+2, "IsRendered") && named(i+4, "IsVisible")
+                && named(i+6, "K2_AddFieldValueChangedDelegate") && named(i+12, "RemoveFromParent");
+            const bool script = named(i, "IsVisible") && named(i+2, "GetRenderOpacity") && named(i+6, "ForceVolatile");
+            if (!native && !script) continue;
+            const bool unique = native ? ++widgets == 1 : ++lua == 1;
+            const auto method = [&](std::string_view name) -> uintptr_t {
+                if (!unique) return 0;
+                uintptr_t result = 0;
+                for (int j = -1; j <= 1; j += 2) {
+                    for (int k = j; k >= -64 && k <= 64; k += j) {
+                        const auto index = i + k*2;
+                        if (index >= words.size()-1 || !data.Contains(words[index])) break;
+                        if (!code.Contains(words[index+1])) continue;
+                        if (named(index, name)) {
+                            if (result) return 0;
+                            result = words[index+1];
+                        }
+                    }
+                }
+                return result;
+            };
+            if (native) {
+                get_opacity = method("GetRenderOpacity"); set_opacity = method("SetRenderOpacity");
+                visibility = method("SetVisibility"); hover = method("IsHovered");
+                focus = method("HasAnyUserFocus"); descendants = method("HasFocusedDescendants");
+            } else {
+                lua_hover = method("IsHovered"); lua_keyboard = method("HasKeyboardFocus"); lua_capture = method("HasMouseCapture");
+            }
+        }
+        if (tables) sinks = callback;
+    }
+};
+
+template<class Reader, class Check>
+Bindings Discover(uintptr_t image, Reader read, Check check) {
+    IMAGE_DOS_HEADER dos{};
+    IMAGE_NT_HEADERS64 nt{};
+    if (!read(image, &dos, sizeof(dos)) || dos.e_magic != IMAGE_DOS_SIGNATURE || dos.e_lfanew < 0 || dos.e_lfanew > 0x1000
+        || !read(image + dos.e_lfanew, &nt, sizeof(nt)) || nt.Signature != IMAGE_NT_SIGNATURE
+        || nt.OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC || nt.FileHeader.NumberOfSections > 64) return {};
+    Bindings result;
+    const Range module{image, image + nt.OptionalHeader.SizeOfImage};
+    const auto sections = image + dos.e_lfanew + offsetof(IMAGE_NT_HEADERS64, OptionalHeader) + nt.FileHeader.SizeOfOptionalHeader;
+    for (unsigned i = 0; i < nt.FileHeader.NumberOfSections; ++i) {
+        IMAGE_SECTION_HEADER section{};
+        if (!read(sections + i*sizeof(section), &section, sizeof(section))) return {};
+        const auto address = image + section.VirtualAddress;
+        const auto size = section.Misc.VirtualSize;
+        if (!module.Contains(address, size) || !(section.Characteristics & IMAGE_SCN_MEM_READ)
+            || (section.Characteristics & IMAGE_SCN_MEM_WRITE)) continue;
+        auto& range = (section.Characteristics & IMAGE_SCN_MEM_EXECUTE) ? result.code : result.data;
+        if (size > range.end-range.begin) range = {address, address+size};
+    }
+    const auto tls = nt.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_TLS];
+    IMAGE_TLS_DIRECTORY64 directory{};
+    if (module.Contains(image + tls.VirtualAddress, sizeof(directory))
+        && read(image + tls.VirtualAddress, &directory, sizeof(directory)) && module.Contains(directory.AddressOfIndex, sizeof(DWORD)))
+        result.tls_index = directory.AddressOfIndex;
+    std::vector<RUNTIME_FUNCTION> entries;
+    const auto exceptions = nt.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXCEPTION];
+    if (exceptions.Size && exceptions.Size <= 32*1024*1024 && exceptions.Size % sizeof(RUNTIME_FUNCTION) == 0
+        && module.Contains(image + exceptions.VirtualAddress, exceptions.Size)) {
+        entries.resize(exceptions.Size/sizeof(RUNTIME_FUNCTION));
+        if (read(image + exceptions.VirtualAddress, entries.data(), exceptions.Size)) result.Functions(image, entries);
+        else entries.clear();
+    }
+    const auto size = result.data.end - result.data.begin;
+    if (size && size <= 128*1024*1024) {
+        std::vector<uintptr_t> words(size/sizeof(uintptr_t));
+        if (read(result.data.begin, words.data(), words.size()*sizeof(uintptr_t))) result.Registrations(words, check, entries, image);
+    }
+    return result;
+}
+}

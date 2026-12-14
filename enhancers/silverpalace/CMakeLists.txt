@@ -5,6 +5,10 @@ target_compile_definitions(silverpalace PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNI
 target_compile_options(silverpalace PRIVATE /W4 /WX /utf-8)
 
 if(BUILD_TESTING)
+  add_executable(silverpalace-bindings-test tests/bindings_test.cpp)
+  target_compile_features(silverpalace-bindings-test PRIVATE cxx_std_20)
+  target_compile_options(silverpalace-bindings-test PRIVATE /UNDEBUG /W4 /WX)
+  add_test(NAME silverpalace-bindings COMMAND silverpalace-bindings-test)
   add_executable(silverpalace-cvar-test tests/ownership_test.cpp)
   target_compile_features(silverpalace-cvar-test PRIVATE cxx_std_20)
   target_compile_options(silverpalace-cvar-test PRIVATE /UNDEBUG /W4 /WX)

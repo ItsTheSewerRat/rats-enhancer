@@ -13,22 +13,29 @@ struct BoolCall { uintptr_t address = 0; uint32_t slot = 0; };
 // Same-build UWidget Lua bool wrappers: convert argument 1 to UObject, check
 // UWidget's class and live-object flags, call a this-only method, then pass AL
 // to lua_pushboolean. The Lua wrapper is inspected, never invoked by the addon.
-inline std::optional<BoolCall> FindLuaBoolCall(std::span<const unsigned char> code, uintptr_t wrapper, uintptr_t image) {
+inline std::optional<BoolCall> FindLuaBoolCall(std::span<const unsigned char> code, uintptr_t wrapper,
+        std::span<const unsigned char> peer, uintptr_t peer_address, uintptr_t begin, uintptr_t limit) {
     const auto matches = [&](size_t offset, std::initializer_list<unsigned char> bytes) {
         return offset <= code.size() && bytes.size() <= code.size() - offset
             && std::equal(bytes.begin(), bytes.end(), code.begin() + offset);
     };
-    const auto calls = [&](size_t offset, uintptr_t target) {
-        if (offset + 5 > code.size() || code[offset] != 0xe8) return false;
-        int32_t displacement = 0; std::memcpy(&displacement, code.data() + offset + 1, 4);
-        return wrapper + offset + 5 + displacement == target;
+    const auto target = [&](std::span<const unsigned char> bytes, uintptr_t start, size_t offset) -> uintptr_t {
+        if (offset + 5 > bytes.size() || bytes[offset] != 0xe8) return 0;
+        int32_t displacement = 0; std::memcpy(&displacement, bytes.data() + offset + 1, 4);
+        const auto address = start + offset + 5 + displacement;
+        return address >= begin && address < limit ? address : 0;
+    };
+    // Two named UWidget wrappers must agree on Lua conversion and declaring class.
+    const auto shared = [&](size_t offset) {
+        const auto address = target(code, wrapper, offset);
+        return address && address == target(peer, peer_address, offset);
     };
     if (!matches(0, {0x40,0x53,0x48,0x83,0xec,0x20,0x48,0x8b,0xd9})
-        || !calls(9, image + 0x8d62b00)
+        || !shared(9)
         || !matches(0x39, {0x41,0xb0,0x01,0x48,0x89,0x7c,0x24,0x30,0xba,0x01,0,0,0})
-        || !calls(0x46, image + 0x4a01790)
+        || !shared(0x46)
         || !matches(0x4b, {0x48,0x8b,0xf8,0x48,0x85,0xc0,0x74})
-        || !calls(0x53, image + 0x36db740)
+        || !shared(0x53)
         || !matches(0x58, {0x48,0x8b,0x4f,0x10,0x48,0x83,0xc0,0x30,0x48,0x63,0x50,0x08,0x3b,0x51,0x38,0x7f})
         || !matches(0x69, {0x48,0x8b,0x49,0x30,0x48,0x39,0x04,0xd1,0x75})
         || !matches(0x73, {0x8b,0x4f,0x08,0xc1,0xe9,0x1e,0xf6,0xd1,0xf6,0xc1,0x01,0x74})) return std::nullopt;
@@ -39,9 +46,9 @@ inline std::optional<BoolCall> FindLuaBoolCall(std::span<const unsigned char> co
     } else if (matches(0x80, {0x48,0x8b,0xcf,0xe8}) && code.size() >= 0x88) {
         int32_t displacement = 0; std::memcpy(&displacement, code.data() + 0x84, 4);
         end = 0x88; call.address = wrapper + end + displacement;
-        if (call.address < image + 0x1000 || call.address >= image + 0x915726c) return std::nullopt;
+        if (call.address < begin || call.address >= limit) return std::nullopt;
     } else return std::nullopt;
-    if (!matches(end, {0x0f,0xb6,0xd0,0x48,0x8b,0xcb}) || !calls(end + 6, image + 0x8d62f70)) return std::nullopt;
+    if (!matches(end, {0x0f,0xb6,0xd0,0x48,0x8b,0xcb}) || !target(code, wrapper, end + 6)) return std::nullopt;
     return call;
 }
 // Used only for named, zero-parameter UWidget bool exec functions. The caller

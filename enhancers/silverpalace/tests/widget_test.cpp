@@ -107,16 +107,26 @@ int main() {
         bytes(0x73, {0x8b,0x4f,0x08,0xc1,0xe9,0x1e,0xf6,0xd1,0xf6,0xc1,0x01,0x74});
         bytes(0x80, {0x48,0x8b,0x17,0x48,0x8b,0xcf,0xff,0x92,0xd0,0x02,0,0,0x0f,0xb6,0xd0,0x48,0x8b,0xcb});
         call(0x92, image + 0x8d62f70);
-        const auto hover = silverpalace::ui_widgets::FindLuaBoolCall(code, wrapper, image);
+        auto peer = code;
+        for (size_t i : {9, 0x46, 0x53}) {
+            int32_t delta = 0;
+            std::memcpy(&delta, peer.data()+i+1, 4);
+            delta -= 0x1000;
+            std::memcpy(peer.data()+i+1, &delta, 4);
+        }
+        const auto decode = [&](std::span<const unsigned char> bytes) {
+            return silverpalace::ui_widgets::FindLuaBoolCall(bytes, wrapper, peer, wrapper+0x1000, image, image+0x10000000);
+        };
+        const auto hover = decode(code);
         assert(hover && hover->slot == 0x2d0 && !hover->address);
         auto wrong = code; wrong[0x8e] = 0xc8; // Return register is not AL -> EDX.
-        assert(!silverpalace::ui_widgets::FindLuaBoolCall(wrong, wrapper, image));
+        assert(!decode(wrong));
         wrong = code; wrong[0x54] ^= 0x10; // Wrong declaring UObject class.
-        assert(!silverpalace::ui_widgets::FindLuaBoolCall(wrong, wrapper, image));
-        assert(!silverpalace::ui_widgets::FindLuaBoolCall(std::span(code.data(), 0x8c), wrapper, image));
+        assert(!decode(wrong));
+        assert(!decode(std::span(code.data(), 0x8c)));
         bytes(0x80, {0x48,0x8b,0xcf}); call(0x83, image + 0x36de4d0);
         bytes(0x88, {0x0f,0xb6,0xd0,0x48,0x8b,0xcb}); call(0x8e, image + 0x8d62f70);
-        const auto focus = silverpalace::ui_widgets::FindLuaBoolCall(code, wrapper, image);
+        const auto focus = decode(code);
         assert(focus && !focus->slot && focus->address == image + 0x36de4d0);
     }
     for (uint8_t visibility = 0; visibility < 5; ++visibility) for (float opacity : {0.f, .625f, 1.f}) {
