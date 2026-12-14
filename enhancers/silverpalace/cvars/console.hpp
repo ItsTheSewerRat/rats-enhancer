@@ -17,8 +17,12 @@ using engine::Matches;
 using engine::Read;
 using engine::Slot;
 inline uintptr_t manager = 0, lookup = 0;
+inline size_t lookup_slot = 0;
+inline bool LookupValid() {
+    return lookup && lookup_slot && Slot(manager, lookup_slot) == lookup;
+}
 inline uintptr_t Find(const wchar_t* name) {
-    if (!lookup || Slot(manager, 0xb8) != lookup) return 0;
+    if (!LookupValid()) return 0;
     return reinterpret_cast<uintptr_t (*)(uintptr_t, const wchar_t*)>(lookup)(manager, name);
 }
 struct Variable { uintptr_t address = 0, table = 0, setter = 0, unsetter = 0, getter = 0; Kind kind = Kind::Float; };
@@ -46,9 +50,19 @@ inline bool Bind(uintptr_t address, Variable* out) {
 // with distinct typed variables and a negative control before accepting edits.
 inline bool ResolveLookup(uintptr_t instance) {
     manager = instance;
-    lookup = Slot(instance, 0xb8);
-    if (!Matches(lookup, {0x40,0x53,0x48,0x83,0xec,0x20,0x48,0x8b,0x01,0xff,0x90,0xc0,0,0,0})
-        || !Slot(instance, 0xc0) || Find(L"rats.silverpalace.unregistered")) return false;
+    std::array<uintptr_t, 64> table{};
+    for (size_t i = 0; i < table.size(); ++i) {
+        table[i] = Slot(instance, i*sizeof(uintptr_t));
+        if (!table[i]) break;
+    }
+    lookup_slot = engine::ConsoleLookupSlot(table, engine::bindings.sinks, [](uintptr_t method) {
+        uint32_t next = 0;
+        if (Matches(method, {0x40,0x53,0x48,0x83,0xec,0x20,0x48,0x8b,0x01,0xff,0x90}))
+            Read(method+11, &next, sizeof(next));
+        return next;
+    });
+    lookup = lookup_slot ? table[lookup_slot / sizeof(uintptr_t)] : 0;
+    if (!LookupValid() || Find(L"rats.silverpalace.unregistered")) return false;
     uintptr_t first = 0;
     for (auto name : {L"r.Color.OutputSaturation", L"r.Color.OutputContrast", L"r.ScreenPercentage", L"r.Tonemapper.Sharpen"}) {
         Variable variable;

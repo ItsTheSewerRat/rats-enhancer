@@ -75,7 +75,7 @@ void ConsoleTick() {
 }
 
 void UpdateCVars(uintptr_t manager) {
-    if (manager != console::manager || (lookup_ready && engine::Slot(manager, 0xb8) != console::lookup)) {
+    if (manager != console::manager || (lookup_ready && !console::LookupValid())) {
         lookup_ready = false;
         next_lookup = 0;
     }

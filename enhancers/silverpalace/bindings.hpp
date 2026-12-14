@@ -34,6 +34,24 @@ struct Dispatch {
         return true;
     }
 };
+// The console lookup delegates to the next virtual overload. Only accept
+// one such contract on this manager after the verified sink entry.
+template<class Lookup>
+size_t ConsoleLookupSlot(std::span<const uintptr_t> table, uintptr_t sink, Lookup delegates_to) {
+    if (!sink) return 0;
+    bool seen = false;
+    size_t result = 0;
+    for (size_t i = 0; i + 1 < table.size() && table[i]; ++i) {
+        if (table[i] == sink) {
+            if (seen) return 0;
+            seen = true;
+        } else if (seen && table[i+1] && delegates_to(table[i]) == (i+1)*sizeof(uintptr_t)) {
+            if (result) return 0;
+            result = i*sizeof(uintptr_t);
+        }
+    }
+    return result;
+}
 struct Bindings {
     Range code, data;
     uintptr_t tls_index = 0, sinks = 0, predicate = 0, release_string = 0;

@@ -48,6 +48,17 @@ void CheckFile(const wchar_t* path) {
 int wmain(int argc, wchar_t** argv) {
     for (int i = 1; i < argc; ++i) CheckFile(argv[i]);
     for (uintptr_t base : {0x140000000ull, 0x7ff100000000ull}) {
+        std::array<uintptr_t, 40> methods;
+        methods.fill(base+80);
+        methods[9] = base+20;
+        methods[19] = base+40;
+        const auto lookup = [&](uintptr_t p) { return p == base+40 ? 20u*8 : p == base+48 ? 23u*8 : 0u; };
+        assert(ConsoleLookupSlot(methods, base+20, lookup) == 19*8);
+        assert(!ConsoleLookupSlot(methods, base+16, lookup));
+        methods[22] = base+48;
+        assert(!ConsoleLookupSlot(methods, base+20, lookup));
+        methods[19] = base+80;
+        assert(ConsoleLookupSlot(methods, base+20, lookup) == 22*8);
         Dispatch dispatch;
         unsigned checks = 0;
         const auto valid = [&] { ++checks; return true; };
