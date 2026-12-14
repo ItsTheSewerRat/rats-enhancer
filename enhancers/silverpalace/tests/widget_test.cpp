@@ -41,9 +41,18 @@ int main() {
             const std::string_view id = definition.id;
             assert(bool(definition.capabilities & policy::Combat) ==
                    (definition.group == 4 || definition.group == 5 || id == "radar"));
+            if (id == "quest-button") {
+                assert(std::string_view(definition.child) == "TaskIcon");
+                assert(std::string_view(definition.input_peer) == "Task_Button");
+            }
             if (std::string_view(definition.id) == "uid") {
                 assert(std::string_view(definition.child) == "Txt_UIDContent");
                 assert(definition.additional_child && std::string_view(definition.additional_child) == "Txt_UIDDesc");
+            }
+            if (std::string_view(definition.id) == "uid-ping-separator") {
+                assert(definition.group == 0 && definition.capabilities == model::visual);
+                assert(std::string_view(definition.owner).ends_with(".UMG_Common_BottomPlayerInfo_C"));
+                assert(std::string_view(definition.child) == "Img_Line" && !definition.additional_child);
             }
             if (definition.icon_resource) assert(icons.insert(definition.icon_resource).second);
             assert(std::string_view(definition.child) != "Next_Button");
@@ -52,7 +61,8 @@ int main() {
             if (definition.capabilities & (policy::Hover | policy::Focus | policy::Quest | policy::Notification))
                 assert(definition.capabilities & policy::AutoHide);
         }
-        assert(ids.contains("uid"));
+        assert(ids.contains("uid") && ids.contains("uid-ping-separator") && ids.contains("ping"));
+        assert(ids.contains("quest-button"));
         model::PaintGeometry rect{20,10,1,0,0,0,0,2,0,0,2,100,50};
         assert(rect.Contains(100,50) && rect.Contains(139,69));
         assert(!rect.Contains(140,50) && !rect.Contains(99,60));
