@@ -93,6 +93,10 @@ void Init(reshade::api::effect_runtime* runtime) {
         editor_enabled.store(enabled);
         LoadCVars();
         LoadUISettings();
+        for (auto& feature : features) {
+            rats::config::Get(kConfigSection, feature.shortcut_key.c_str(), feature.chord);
+            if (!hotkeys::Valid(feature.chord, true)) feature.chord = 0;
+        }
         rats::config::Get(kConfigSection, camera_controls::key, camera_controls::enabled);
         camera_controls::view::Load(kConfigSection);
         if (!rats::config::Get(kConfigSection, sound::AudioPreset::key, sound_controls::mix.enabled))
