@@ -377,6 +377,10 @@ void Tick() {
     }
     std::unordered_map<uintptr_t, policy::Signals> signals;
     std::array<bool, model::groups.size()> group_hover{};
+    std::array<bool, std::size(model::definitions)> element_hover{}, element_focus{};
+    const auto hovered = [&](uintptr_t widget) {
+        return input.hovered.Read(widget) || (pointer && input.bounds.Contains(widget, cursor.ptScreenPos));
+    };
     unsigned quest_changes = 0;
     std::unordered_map<uintptr_t, bool> game_visible;
     for (auto& [address, instance] : instances) {
@@ -395,14 +399,17 @@ void Tick() {
 
         if (observe_input && state.visibility != 1 && state.visibility != 2) {
             if (observe_hover && input.HoverReady()) {
-                signal.hover = input.hovered.Read(address)
-                    || (pointer && input.bounds.Contains(address, cursor.ptScreenPos));
+                signal.hover = hovered(address);
                 for (const auto& child : instance.hover_children) {
+                    if (signal.hover) break;
                     ui_hide::Target target(engine::Read, child);
-                    if (!signal.hover && target.OwnsRoot() && target.Read(&state) == ui_hide::Access::Live
+                    if (target.OwnsRoot() && target.Read(&state) == ui_hide::Access::Live
                         && state.visibility != 1 && state.visibility != 2)
-                        signal.hover = input.hovered.Read(child.widget.address);
+                        signal.hover = hovered(child.widget.address);
                 }
+                // A label and its value can be separate widgets of one control.
+                // Keep that control distinct from all other rows in its group.
+                if (definition.additional_child) element_hover[instance.control] |= signal.hover;
             }
             if (observe_selection) {
                 signal.focus = std::find(navigation_path.begin(), navigation_path.end(), instance.focus_root) != navigation_path.end();
@@ -412,6 +419,7 @@ void Tick() {
                     if (!signal.focus && input.FocusReady() && target.OwnsRoot() && target.Read(&state) == ui_hide::Access::Live
                         && state.visibility != 1 && state.visibility != 2) signal.focus = input.Focus(child.widget.address);
                 }
+                if (definition.additional_child) element_focus[instance.control] |= signal.focus;
             }
         }
         group_hover[model::definitions[instance.control].group] |= signal.hover;
@@ -454,6 +462,8 @@ void Tick() {
         const bool needs_hover = rule.mode == 2 && (rule.reveal_hover || rule.reveal_group_hover);
         const bool needs_focus = rule.mode == 2 && rule.reveal_focus;
         auto signal = signals[address];
+        signal.hover |= element_hover[instance.control];
+        signal.focus |= element_focus[instance.control];
         signal.group_hover = group_hover[model::definitions[instance.control].group];
         // Keep vital HUD elements visible when the requested state cannot
         // be read. A missing combat binding must not affect other rules.

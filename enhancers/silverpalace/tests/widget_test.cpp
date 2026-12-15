@@ -91,6 +91,17 @@ int main() {
         rect.xy = 1; rect.yx = -1;
         assert(rect.Contains(91,69) && !rect.Contains(90,69));
 
+        policy::Timer button{}, log{};
+        policy::Rule hover_rule{};
+        hover_rule.mode = 2; hover_rule.delay_seconds = 3; hover_rule.reveal_hover = true;
+        assert(!button.Hidden(hover_rule, 0, {}) && !log.Hidden(hover_rule, 0, {}));
+        assert(!button.Hidden(hover_rule, 4000, {.hover = true, .group_hover = true}));
+        assert(log.Hidden(hover_rule, 4000, {.group_hover = true}));
+        assert(button.Hidden(hover_rule, 7100, {.group_hover = true}));
+        assert(!log.Hidden(hover_rule, 7100, {.hover = true, .group_hover = true}));
+        hover_rule.reveal_group_hover = true;
+        assert(!button.Hidden(hover_rule, 7200, {.group_hover = true}));
+
         policy::Timer timer{};
         policy::Rule rule{};
         rule.mode = 2; rule.delay_seconds = 3; rule.reveal_combat = true;
