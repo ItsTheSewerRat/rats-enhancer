@@ -162,7 +162,7 @@ bool DrawUI(reshade::api::effect_runtime*, const char* search) {
             [](unsigned char a, unsigned char b) { return std::tolower(a) == std::tolower(b); }) != keywords + std::strlen(keywords);
     };
     const bool visibility = matches("UI Visibility Enable UI controls Hide UI Hotkey Reset UI settings");
-    const bool widgets = matches("Individual widgets HUD UID Ping separator Minimap Map image Map icons Tracked markers Weather Player marker Battle radar Quest Log Menu Buttons Tutorials Combat Team List Chat Prompts Story Welcome Screen Walk Run Function Wheel Quest button Transparency Auto-hide Hover Focus Controller Notifications");
+    const bool widgets = matches("Individual widgets HUD UID Ping separator Minimap Map image Map icons Tracked markers Weather Player marker Battle radar enemy markers Monster radar wave Collection radar wave Quest Log Menu Buttons Tutorials Combat Team List Chat Prompts Story Welcome Screen Walk Run Function Wheel Quest button Transparency Auto-hide Hover Focus Controller Notifications");
     const bool inspection = matches("Widget inspection Capture active UI widgets read-only UI manager hierarchy");
     const std::lock_guard lock(probe::callback_mutex);
     if (visibility || widgets) {

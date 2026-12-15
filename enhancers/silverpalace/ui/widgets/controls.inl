@@ -55,7 +55,9 @@ std::optional<ui_capture::RootBinding> scanning_root;
 ULONGLONG next_scan = 0, next_input = 0;
 
 policy::Rule Effective(size_t index) {
-    auto rule = config[index].independent ? config[index].rule : group_config[model::definitions[index].group].rule;
+    const auto parent = model::MapParent(model::definitions[index]);
+    auto rule = config[index].independent ? config[index].rule
+        : parent != model::no_control && config[parent].independent ? config[parent].rule : group_config[model::definitions[index].group].rule;
     const auto capabilities = model::definitions[index].capabilities;
     rule.reveal_hover &= (capabilities & policy::Hover) != 0;
     rule.reveal_group_hover &= (capabilities & policy::GroupHover) != 0;
@@ -124,16 +126,24 @@ uintptr_t Owner(const ui_capture::WidgetNode& node, const char* type) {
 }
 void PublishSnapshot() {
     counts.fill(0);
+    const auto map_targets = model::MapTargets(snapshot);
+    std::unordered_set<uintptr_t> matched;
     for (const auto& [address, node] : snapshot) {
         std::optional<ui_capture::ImageResource> icon;
         bool icon_read = false;
         for (size_t i = 0; i < config.size(); ++i) {
-            if (!Matches(node, model::definitions[i])) continue;
+            const auto& definition = model::definitions[i];
+            if (definition.group == 1) {
+                const auto target = map_targets.find(address);
+                if (target == map_targets.end() || target->second != i) continue;
+            } else if (!Matches(node, definition)) continue;
             if (const auto* expected = model::definitions[i].icon_resource) {
                 if (!icon_read) { icon = ui_binding_capture->WidgetImageResource(node, "Image"); icon_read = true; }
                 if (!icon || icon->path != expected) continue;
             }
+            matched.insert(address);
             ++counts[i];
+            if (const auto parent = model::MapParent(definition); parent != model::no_control) ++counts[parent];
             auto old = instances.find(address);
             if (old != instances.end() && (old->second.node.binding.widget.serial != node.binding.widget.serial
                 || old->second.node.binding.widget.index != node.binding.widget.index || old->second.control != i || !old->second.target->OwnsRoot())) {
@@ -161,7 +171,7 @@ void PublishSnapshot() {
         }
     }
     for (auto it = instances.begin(); it != instances.end();) {
-        if (snapshot.contains(it->first) && it->second.target->OwnsRoot()) { ++it; continue; }
+        if (matched.contains(it->first) && it->second.target->OwnsRoot()) { ++it; continue; }
         if (it->second.override.started || it->second.override.PendingRestore()) {
             if (!it->second.override.Restore(it->second.target.get())) { Report(&it->second); ++it; continue; }
             Report(&it->second);
@@ -332,8 +342,7 @@ void Tick() {
     unsigned observe_quests = 0;
     bool observe_focus = false, observe_combat = false, want_cursor = false;
     for (size_t i = 0; i < rules.size(); ++i) {
-        rules[i] = model::InheritsMinimap(model::definitions[i], config[i].independent,
-            config[model::minimap_index].independent, counts[model::minimap_index] != 0) ? policy::Rule{} : Effective(i);
+        rules[i] = Effective(i);
         if (rules[i].mode != 2) continue;
         observe_group_hover[model::definitions[i].group] |= rules[i].reveal_group_hover;
         observe_combat |= rules[i].reveal_combat;
@@ -409,7 +418,7 @@ void Tick() {
                 }
                 // A label and its value can be separate widgets of one control.
                 // Keep that control distinct from all other rows in its group.
-                if (definition.additional_child) element_hover[instance.control] |= signal.hover;
+                if (definition.additional_child || instance.control == model::minimap_index || instance.control == model::radar_index) element_hover[instance.control] |= signal.hover;
             }
             if (observe_selection) {
                 signal.focus = std::find(navigation_path.begin(), navigation_path.end(), instance.focus_root) != navigation_path.end();
@@ -487,12 +496,6 @@ void Tick() {
             item_status[instance.control] = "Auto-hide active; some input reveal bindings unavailable";
         if (!instance.failed && rule.mode == 2 && rule.reveal_combat && !fighting)
             item_status[instance.control] = "Shown while combat state is unavailable";
-    }
-    for (size_t i = 0; i < rules.size(); ++i) {
-        if (!counts[i] || !model::InheritsMinimap(model::definitions[i], config[i].independent,
-                config[model::minimap_index].independent, counts[model::minimap_index] != 0)) continue;
-        hidden[i] = hidden[model::minimap_index];
-        item_status[i] = item_status[model::minimap_index];
     }
     if (enabled && interested) Discover();
 }

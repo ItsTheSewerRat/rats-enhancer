@@ -2,6 +2,10 @@
 #pragma once
 #include <rats/widget_visibility.hpp>
 #include <array>
+#include <cstdint>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
 #include <string_view>
 namespace silverpalace::ui_widgets {
 namespace widgets = rats::ui::widgets;
@@ -21,6 +25,7 @@ inline constexpr unsigned visual = widgets::Transparency | widgets::AutoHide | w
 inline constexpr unsigned combat = visual | widgets::Combat;
 inline constexpr unsigned basic = visual | widgets::Focus;
 inline constexpr char minimap_owner[] = "/Game/UI/Common/UIBP_P/MainModule_BigWorld/SM_BW_SmallMap/UMG_MiniMap.UMG_MiniMap_C";
+inline constexpr char radar_owner[] = "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_BattleRadarUI/UMG_BattleRadarUI_MiniMap.UMG_BattleRadarUI_MiniMap_C";
 inline constexpr unsigned map_visual = visual | widgets::Quest;
 // Asset classes and exact child names from the installed UI JSON, SMC widget
 // registrations and Lua controllers. Resolve only below the live manager root.
@@ -30,14 +35,20 @@ inline constexpr Definition definitions[]{
     {"ping", "Ping", 0, "/Game/StartUpDev/UI/UIBP_P/CommonUI/UMG_Common_BottomPlayerInfo.UMG_Common_BottomPlayerInfo_C", "WidgetSwitcher_Signal", visual},
     {"test-label", "Test build label", 0, "/Game/StartUpDev/UI/UIBP_P/CommonUI/UMG_Common_BottomPlayerInfo.UMG_Common_BottomPlayerInfo_C", "Txt_TestTips", visual},
     // The map view, tag pools, frame, weather and radar effects are siblings.
-    // The existing minimap key controls their common owner, including late spawns.
+    // Keep containers shared with the weather button visible.
     {"minimap", "Minimap", 1, minimap_owner, "", basic | widgets::Quest, nullptr, nullptr, nullptr, nullptr, "Button_MiniMap", MainQuest | PointOfInterest},
-    {"minimap-image", "Map image", 1, minimap_owner, "UMG_MapView", map_visual, nullptr, nullptr, nullptr, nullptr, "Button_MiniMap", MainQuest | PointOfInterest},
-    {"minimap-icons", "Map icons", 1, minimap_owner, "CanvasPanel_TagPool", map_visual, nullptr, nullptr, nullptr, nullptr, "Button_MiniMap", MainQuest | PointOfInterest},
-    {"minimap-tracked", "Tracked markers", 1, minimap_owner, "CanvasPanel_TrackTagPool", map_visual, nullptr, nullptr, nullptr, nullptr, "Button_MiniMap", MainQuest | PointOfInterest},
-    {"minimap-player", "Minimap player marker", 1, minimap_owner, "Hero", map_visual, nullptr, nullptr, nullptr, nullptr, "Button_MiniMap", MainQuest | PointOfInterest},
-    {"weather", "Weather button", 1, minimap_owner, "Btn_Weather", basic},
-    {"radar", "Battle radar", 1, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_BattleRadarUI/UMG_BattleRadarUI_MiniMap.UMG_BattleRadarUI_MiniMap_C", "", combat},
+    {"minimap-image", "Map image", 1, minimap_owner, "UMG_MapView", map_visual, nullptr, nullptr, nullptr, nullptr, nullptr, MainQuest | PointOfInterest},
+    {"minimap-icons", "Map icons", 1, minimap_owner, "CanvasPanel_TagPool", map_visual, nullptr, nullptr, nullptr, nullptr, nullptr, MainQuest | PointOfInterest},
+    {"minimap-tracked", "Tracked markers", 1, minimap_owner, "CanvasPanel_TrackTagPool", map_visual, nullptr, nullptr, nullptr, nullptr, nullptr, MainQuest | PointOfInterest},
+    {"minimap-player", "Minimap player marker", 1, minimap_owner, "Hero", map_visual, nullptr, nullptr, nullptr, nullptr, nullptr, MainQuest | PointOfInterest},
+    {"weather", "Weather button", 1, minimap_owner, "Btn_Weather", basic, "Weather"},
+    {"radar", "Battle radar", 1, radar_owner, "", combat},
+    {"radar-image", "Battle radar map", 1, radar_owner, "UMG_MapView", combat},
+    {"radar-enemies", "Battle radar enemy markers", 1, radar_owner, "CanvasPanel_EnemyPool", combat},
+    {"radar-tracked", "Battle radar tracked markers", 1, radar_owner, "CanvasPanel_TagPool", combat},
+    {"radar-player", "Battle radar player marker", 1, radar_owner, "Hero", combat},
+    {"monster-radar", "Monster radar wave", 1, minimap_owner, "FX_SilverRadar_MainWave", combat},
+    {"collection-radar", "Collection radar wave", 1, minimap_owner, "FX_SilverRadar_ViceWave", visual},
     {"quest-button", "Quest button", 2, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_TaskSystem/UMG_TaskDisplay_area_New.UMG_TaskDisplay_area_New_C", "TaskIcon", basic | widgets::Quest | widgets::Notification, nullptr, nullptr, nullptr, nullptr, "Task_Button", MainQuest | PointOfInterest},
     {"quest", "Quest log", 2, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_TaskSystem/UMG_TaskDisplay_area_New.UMG_TaskDisplay_area_New_C", "Task_QuestMain", basic | widgets::Quest, nullptr, nullptr, nullptr, nullptr, nullptr, MainQuest, MainQuest},
     {"poi", "Point-of-interest objectives", 2, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_TaskSystem/UMG_TaskDisplay_area_New.UMG_TaskDisplay_area_New_C", "Task_POI", basic | widgets::Quest, nullptr, nullptr, nullptr, nullptr, nullptr, PointOfInterest, PointOfInterest},
@@ -106,16 +117,110 @@ inline constexpr Definition definitions[]{
     {"controller-action-bar", "Controller action bar", 7, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UINavigationActionBar/UMG_ActionBar_Gamepad.UMG_ActionBar_Gamepad_C", "", visual},
 };
 
-// Inherited opacity and timers belong on the parent once. A second 50%
-// opacity on each child would leave its effective opacity at 25%.
-inline constexpr size_t minimap_index = [] {
-    for (size_t i = 0; i < std::size(definitions); ++i)
-        if (std::string_view(definitions[i].id) == "minimap") return i;
-    return std::size(definitions);
-}();
-static_assert(minimap_index < std::size(definitions));
-inline constexpr bool InheritsMinimap(const Definition& entry, bool independent, bool owner_independent, bool owner_bound) {
-    return owner_bound && !independent && !owner_independent && *entry.child
-        && std::string_view(entry.owner) == minimap_owner;
+inline constexpr size_t no_control = std::size(definitions);
+inline constexpr size_t MapOwner(std::string_view type) {
+    if (type != minimap_owner && type != radar_owner) return no_control;
+    for (size_t i = 0; i < no_control; ++i)
+        if (!*definitions[i].child && type == definitions[i].owner) return i;
+    return no_control;
+}
+inline constexpr size_t minimap_index = MapOwner(minimap_owner);
+inline constexpr size_t radar_index = MapOwner(radar_owner);
+static_assert(minimap_index != no_control && radar_index != no_control);
+
+// Weather and the two wave effects have their own rules even when the map is hidden.
+inline constexpr size_t MapParent(const Definition& entry) {
+    const std::string_view id(entry.id);
+    if (id.starts_with("minimap-")) return minimap_index;
+    if (id.starts_with("radar-")) return radar_index;
+    return no_control;
+}
+
+// Split at shared containers so opacity is applied once and an independently
+// visible button never sits inside a hidden map. Both maps reuse child names.
+template<class Tree>
+std::unordered_map<uintptr_t, size_t> MapTargets(const Tree& tree) {
+    static const auto layers = [] {
+        std::unordered_multimap<std::string_view, size_t> names;
+        for (size_t i = 0; i < no_control; ++i) {
+            const auto& d = definitions[i];
+            if (!*d.child || MapOwner(d.owner) == no_control) continue;
+            names.emplace(d.child, i);
+            if (std::string_view(d.id) == "weather") names.emplace("Img_TimePointer", i);
+            if (d.additional_child) names.emplace(d.additional_child, i);
+        }
+        return names;
+    }();
+    std::unordered_map<uintptr_t, size_t> containers, targets;
+    // Bind the entire clock panel, including artwork painted by the panel
+    // itself. Never promote Weather to an ancestor shared with other controls.
+    std::unordered_set<uintptr_t> shared, weather_panels;
+    std::vector<std::pair<uintptr_t, std::vector<uintptr_t>>> weather_paths;
+    std::vector<uintptr_t> path;
+    for (const auto& [address, node] : tree) {
+        const auto root = MapOwner(node.type_path);
+        const auto [first, last] = layers.equal_range(node.name);
+        const bool map_button = node.name == "Button_MiniMap";
+        if (root != no_control) targets[address] = root;
+        else if (first == last && !map_button) continue;
+        path.clear();
+        auto parent = node.parent;
+        while (parent && path.size() < 128) {
+            const auto it = tree.find(parent);
+            if (it == tree.end()) break;
+            path.push_back(parent);
+            const auto owner = MapOwner(it->second.type_path);
+            if (owner != no_control) {
+                if (root == no_control && !map_button) {
+                    for (auto layer = first; layer != last; ++layer) {
+                        if (it->second.type_path == definitions[layer->second].owner) {
+                            targets[address] = layer->second;
+                            break;
+                        }
+                    }
+                    if (!targets.contains(address)) break;
+                }
+                if (owner == minimap_index && !map_button && root == no_control
+                    && std::string_view(definitions[targets.at(address)].id) == "weather") {
+                    if (node.name != "Img_TimePointer") weather_panels.insert(path.begin(), path.end());
+                    weather_paths.emplace_back(address, path);
+                } else {
+                    if (!map_button) for (auto part : path) containers[part] = owner;
+                    shared.insert(path.begin(), path.end());
+                }
+                break;
+            }
+            if ((node.name == "Weather" || node.name == "Img_TimePointer") && it->second.name == "Btn_Weather") break;
+            parent = it->second.parent;
+        }
+    }
+    std::unordered_set<uintptr_t> clocks;
+    for (const auto& [address, ancestors] : weather_paths) {
+        if (tree.at(address).name != "Img_TimePointer") continue;
+        for (auto panel : ancestors) {
+            if (panel == ancestors.back() || shared.contains(panel)) break;
+            if (weather_panels.contains(panel)) {
+                clocks.insert(panel);
+                break;
+            }
+        }
+    }
+    for (const auto& [address, ancestors] : weather_paths) {
+        auto target = address;
+        for (auto it = ancestors.rbegin(); it != ancestors.rend(); ++it) {
+            if (clocks.contains(*it)) { target = *it; break; }
+            containers[*it] = minimap_index;
+        }
+        if (target != address) {
+            targets[target] = targets.at(address);
+            targets.erase(address);
+        }
+    }
+    for (const auto& [address, node] : tree) {
+        if (containers.contains(address)) targets.erase(address);
+        else if (auto parent = containers.find(node.parent); parent != containers.end())
+            targets.try_emplace(address, parent->second);
+    }
+    return targets;
 }
 }

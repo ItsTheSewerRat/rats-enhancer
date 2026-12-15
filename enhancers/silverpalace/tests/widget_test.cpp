@@ -8,6 +8,7 @@
 #include <iostream>
 #include <set>
 #include <vector>
+#include <unordered_map>
 
 namespace ui = silverpalace::ui_hide;
 namespace policy = rats::ui::widgets;
@@ -40,7 +41,7 @@ int main() {
             assert((definition.capabilities & model::visual) == model::visual);
             const std::string_view id = definition.id;
             assert(bool(definition.capabilities & policy::Combat) ==
-                   (definition.group == 4 || definition.group == 5 || id == "radar"));
+                   (definition.group == 4 || definition.group == 5 || id == "radar" || id.starts_with("radar-") || id == "monster-radar"));
             if (id == "activity-left-1") {
                 assert(definition.group == 3 && !*definition.child && !definition.icon_resource);
                 assert(std::string_view(definition.owner).ends_with("/UMG_ActivityButtonList_Left.UMG_ActivityButtonList_Left_C"));
@@ -75,14 +76,58 @@ int main() {
         assert(ids.contains("minimap-image") && ids.contains("minimap-icons") && ids.contains("minimap-tracked"));
         for (const auto& entry : model::definitions) {
             const std::string_view id = entry.id;
-            const bool layer = id.starts_with("minimap-") || id == "weather";
-            assert(model::InheritsMinimap(entry, false, false, true) == layer);
-            assert(!model::InheritsMinimap(entry, true, false, true));
-            assert(!model::InheritsMinimap(entry, false, true, true));
-            assert(!model::InheritsMinimap(entry, false, false, false));
+            assert((model::MapParent(entry) == model::minimap_index) == id.starts_with("minimap-"));
+            assert((model::MapParent(entry) == model::radar_index) == id.starts_with("radar-"));
+            if (model::MapParent(entry) != model::no_control) assert(!entry.input_peer);
+            if (id == "weather") {
+                assert(model::MapParent(entry) == model::no_control);
+                assert(std::string_view(entry.additional_child) == "Weather");
+            }
             if (id == "minimap-icons") assert(std::string_view(entry.child) == "CanvasPanel_TagPool");
             if (id == "minimap-tracked") assert(std::string_view(entry.child) == "CanvasPanel_TrackTagPool");
         }
+        struct Node { std::string_view name, type_path; uintptr_t parent; };
+        std::unordered_map<uintptr_t, Node> tree{
+            {1, {"Map",model::minimap_owner,0}}, {2, {"Canvas","",1}},
+            {3, {"Frame","",2}}, {4, {"Btn_Weather","",2}}, {5, {"Weather","",4}},
+            {6, {"UMG_MapView","",2}}, {7, {"Hero","",8}}, {8, {"Other","",0}}};
+        tree[10] = {"Battle",model::radar_owner,2};
+        tree[11] = {"Canvas","",10};
+        tree[12] = {"UMG_MapView","",11};
+        tree[13] = {"CanvasPanel_EnemyPool","",11};
+        tree[14] = {"CanvasPanel_TagPool","",11};
+        tree[15] = {"Hero","",11};
+        tree[16] = {"Frame","",11};
+        tree[17] = {"CanvasPanel_TagPool","",2};
+        tree[18] = {"Hero","",2};
+        tree[19] = {"FX_SilverRadar_MainWave","",2};
+        tree[20] = {"FX_SilverRadar_ViceWave","",2};
+        auto targets = model::MapTargets(tree);
+        auto id_at = [&](uintptr_t address) { return std::string_view(model::definitions[targets.at(address)].id); };
+        assert(!targets.contains(1) && !targets.contains(2) && !targets.contains(10) && !targets.contains(11));
+        assert(id_at(3) == "minimap" && id_at(4) == "weather" && !targets.contains(5));
+        assert(id_at(6) == "minimap-image" && !targets.contains(7));
+        assert(id_at(12) == "radar-image" && id_at(13) == "radar-enemies");
+        assert(id_at(14) == "radar-tracked" && id_at(15) == "radar-player" && id_at(16) == "radar");
+        assert(id_at(17) == "minimap-icons" && id_at(18) == "minimap-player");
+        assert(id_at(19) == "monster-radar" && id_at(20) == "collection-radar");
+        tree[5] = {"Weather","",9}; tree[9] = {"WeatherWrapper","",2};
+        targets = model::MapTargets(tree);
+        assert(!targets.contains(9) && id_at(4) == "weather" && id_at(5) == "weather");
+        tree[21] = {"Clock","",2};
+        tree[22] = {"Face","",21};
+        tree[23] = {"Ring","",21};
+        tree[24] = {"Hands","",21};
+        tree[25] = {"Img_TimePointer","",24};
+        tree[26] = {"Button_MiniMap","",2};
+        tree[4].parent = tree[9].parent = 21;
+        targets = model::MapTargets(tree);
+        assert(id_at(21) == "weather" && !targets.contains(4) && !targets.contains(5));
+        assert(!targets.contains(22) && !targets.contains(23) && !targets.contains(25) && id_at(3) == "minimap");
+        assert(id_at(26) == "minimap" && id_at(12) == "radar-image");
+        tree[25].parent = 2;
+        targets = model::MapTargets(tree);
+        assert(id_at(25) == "weather" && id_at(3) == "minimap");
         model::PaintGeometry rect{20,10,1,0,0,0,0,2,0,0,2,100,50};
         assert(rect.Contains(100,50) && rect.Contains(139,69));
         assert(!rect.Contains(140,50) && !rect.Contains(99,60));
