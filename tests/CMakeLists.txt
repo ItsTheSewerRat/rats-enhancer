@@ -8,6 +8,13 @@ list(GET manifests 0 first_manifest)
 get_filename_component(first_module "${first_manifest}" DIRECTORY)
 target_include_directories(overlay-test PRIVATE "${imgui}" "${RATS_ROOT}/shared/include"
   "${CMAKE_BINARY_DIR}/${first_module}/metadata")
+target_link_libraries(overlay-test PRIVATE rats_updates shell32)
+add_executable(update-test update_test.cpp)
+target_compile_features(update-test PRIVATE cxx_std_20)
+target_compile_options(update-test PRIVATE /UNDEBUG)
+target_include_directories(update-test PRIVATE "${RATS_ROOT}/shared/include")
+target_link_libraries(update-test PRIVATE rats_updates)
+add_test(NAME shared-updates COMMAND update-test)
 add_test(NAME shared-overlay COMMAND overlay-test)
 
 add_executable(cvar-test cvar_test.cpp "${imgui}/imgui.cpp" "${imgui}/imgui_draw.cpp"

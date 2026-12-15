@@ -1,5 +1,6 @@
 #pragma once
 namespace rats::addon {
+inline constexpr char slug[] = "@game@";
 inline constexpr char name[] = "@name@";
 inline constexpr char version[] = "@version@";
 inline constexpr char filename[] = "@filename@";

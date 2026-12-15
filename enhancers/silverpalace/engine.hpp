@@ -9,12 +9,59 @@ inline uintptr_t image = 0;
 inline Bindings bindings;
 inline const char* error = "Waiting for the engine";
 
+// Scoped to one game-thread update. Cache readable pages only, never object
+// contents, so replacements and setter readbacks remain visible immediately.
+class ReadScope {
+    static inline thread_local ReadScope* current_ = nullptr;
+    ReadScope* previous_ = current_;
+    std::array<uintptr_t, 512> pages_{};
+    std::array<uintptr_t, 16> getters_{};
+public:
+    ReadScope() { current_ = this; }
+    ~ReadScope() { current_ = previous_; }
+    ReadScope(const ReadScope&) = delete;
+    ReadScope& operator=(const ReadScope&) = delete;
+    static uintptr_t* GetterEntry(uintptr_t method) {
+        return current_ ? &current_->getters_[((method >> 4) ^ (method >> 9)) & 15] : nullptr;
+    }
+    static uintptr_t* Entry(uintptr_t address, size_t count) {
+        if (!current_ || count > 4096 - (address & 4095)) return nullptr;
+        return &current_->pages_[((address >> 12) ^ (address >> 21)) & 511];
+    }
+};
+
+// A page can be released after validation. Keep the fault boundary local to
+// this copy, outside all engine calls and objects with destructors.
+__declspec(noinline) inline bool CopyReadable(const void* src, void* output, size_t count) {
+    __try {
+        // An intrinsic memcpy may be folded outside the SEH region by clang-cl.
+        static void* (*volatile copy)(void*, const void*, size_t) = std::memcpy;
+        copy(output, src, count);
+        return true;
+    } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION || GetExceptionCode() == EXCEPTION_IN_PAGE_ERROR
+                ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) {
+        return false;
+    }
+}
+
 inline bool Read(uintptr_t address, void* output, size_t count) {
+    const auto page = address & ~uintptr_t{4095};
+    auto* entry = ReadScope::Entry(address, count);
+    if (entry && page && *entry == page) {
+        if (CopyReadable(reinterpret_cast<const void*>(address), output, count)) return true;
+        *entry = 0;
+        return false;
+    }
     MEMORY_BASIC_INFORMATION region{};
     if (!address || !VirtualQuery(reinterpret_cast<const void*>(address), &region, sizeof(region))
         || region.State != MEM_COMMIT || (region.Protect & (PAGE_GUARD | PAGE_NOACCESS))
         || !(region.Protect & (PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY))
         || count > region.RegionSize - (address - reinterpret_cast<uintptr_t>(region.BaseAddress))) return false;
+    if (entry) {
+        if (!CopyReadable(reinterpret_cast<const void*>(address), output, count)) return false;
+        *entry = page;
+        return true;
+    }
     SIZE_T copied = 0;
     return ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<const void*>(address), output, count, &copied) && copied == count;
 }
@@ -23,14 +70,19 @@ inline bool Matches(uintptr_t address, std::initializer_list<unsigned char> expe
     return expected.size() <= actual.size() && Read(address, actual.data(), expected.size())
         && std::equal(expected.begin(), expected.end(), actual.begin());
 }
-inline uintptr_t Slot(uintptr_t object, size_t offset) {
+inline uintptr_t Slot(uintptr_t object, size_t offset, bool getter = false) {
     uintptr_t table = 0, method = 0;
     MEMORY_BASIC_INFORMATION region{};
     if (!Read(object, &table, sizeof(table)) || !bindings.data.Contains(table + offset, sizeof(method))
-        || !Read(table + offset, &method, sizeof(method)) || !bindings.code.Contains(method)
-        || !VirtualQuery(reinterpret_cast<void*>(method), &region, sizeof(region)) || region.State != MEM_COMMIT
+        || !Read(table + offset, &method, sizeof(method)) || !bindings.code.Contains(method)) return 0;
+    // Re-read each slot, but query executable protection only once per
+    // shared getter within this callback. Setters always validate directly.
+    auto* entry = getter ? ReadScope::GetterEntry(method) : nullptr;
+    if (entry && *entry == method) return method;
+    if (!VirtualQuery(reinterpret_cast<void*>(method), &region, sizeof(region)) || region.State != MEM_COMMIT
         || (region.Protect & (PAGE_GUARD | PAGE_NOACCESS))
         || !(region.Protect & (PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY))) return 0;
+    if (entry) *entry = method;
     return method;
 }
 

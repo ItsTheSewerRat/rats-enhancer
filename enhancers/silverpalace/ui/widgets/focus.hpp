@@ -14,8 +14,9 @@ inline std::vector<uintptr_t> FocusPath(ui_capture::ReadMemory read,
     for (unsigned depth = 0; selected && depth < 128; ++depth) {
         const auto node = snapshot.find(selected);
         if (node == snapshot.end() || std::find(path.begin(), path.end(), selected) != path.end()) return {};
-        ui_hide::Target target(read, node->second.binding); ui_hide::State state{};
-        if (!target.OwnsRoot() || target.Read(&state) != ui_hide::Access::Live || state.visibility == 1 || state.visibility == 2) return {};
+        ui_hide::State state{};
+        if (!ui_hide::Target::Observe(read, node->second.binding, found->second.binding, &state)
+            || state.visibility == 1 || state.visibility == 2) return {};
         if (node->second.active_index_field) {
             int32_t active = -1;
             if (!read(node->second.active_index_field, &active, sizeof(active)) || active != node->second.active_index) return {};

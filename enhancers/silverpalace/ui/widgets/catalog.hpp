@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include <rats/widget_visibility.hpp>
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <unordered_map>
@@ -118,6 +119,38 @@ inline constexpr Definition definitions[]{
 };
 
 inline constexpr size_t no_control = std::size(definitions);
+
+// Index the last path segment. Full path, owner and icon checks still decide
+// the match. Preserve catalog priority when a name has multiple owners.
+struct CandidateIndex {
+    std::unordered_multimap<std::string_view, size_t> children, owners;
+    CandidateIndex() {
+        for (size_t i = 0; i < no_control; ++i) {
+            const auto& d = definitions[i];
+            if (d.group == 1) continue; // MapTargets handles the shared map layers.
+            if (!*d.child) { owners.emplace(d.owner, i); continue; }
+            for (const char* path : {d.child, d.additional_child}) {
+                if (!path) continue;
+                const std::string_view name(path);
+                children.emplace(name.substr(name.rfind('/') + 1), i);
+            }
+        }
+    }
+    void Find(std::string_view name, std::string_view type, size_t map, std::vector<size_t>* result) const {
+        result->clear();
+        if (map != no_control) result->push_back(map);
+        const auto append = [&](const auto& index, std::string_view key) {
+            const auto [begin, end] = index.equal_range(key);
+            for (auto it = begin; it != end; ++it) result->push_back(it->second);
+        };
+        append(children, name);
+        append(owners, type);
+        if (result->size() > 1) {
+            std::sort(result->begin(), result->end());
+            result->erase(std::unique(result->begin(), result->end()), result->end());
+        }
+    }
+};
 inline constexpr size_t MapOwner(std::string_view type) {
     if (type != minimap_owner && type != radar_owner) return no_control;
     for (size_t i = 0; i < no_control; ++i)

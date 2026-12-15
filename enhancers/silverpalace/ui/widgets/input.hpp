@@ -31,7 +31,7 @@ public:
     bool Ready() const { return ready_; }
     bool Read(uintptr_t widget) const {
         if (!ready_) return false;
-        const auto method = slot_ ? engine::Slot(widget, slot_) : address_;
+        const auto method = slot_ ? engine::Slot(widget, slot_, true) : address_;
         return method && reinterpret_cast<bool (*)(uintptr_t)>(method)(widget);
     }
 private:

@@ -2,23 +2,16 @@
 __declspec(noinline) void EngineCallback(uintptr_t manager) {
     const auto caller = reinterpret_cast<uintptr_t>(_ReturnAddress());
     const auto thread = GetCurrentThreadId();
-    if (engine::bindings.code.Contains(caller) && engine::IsGameThread()) {
-        const std::unique_lock lock(probe::callback_mutex, std::try_to_lock);
-        if (lock.owns_lock() && dispatch.Accept(thread, caller, manager, [&] {
+    if (engine::bindings.code.Contains(caller)) {
+        engine::ReadScope reads;
+        std::unique_lock lock(probe::callback_mutex, std::defer_lock);
+        if (engine::IsGameThread() && lock.try_lock() && dispatch.Accept(thread, caller, manager, [&] {
                 return engine::ConsoleManager(manager);
             })) {
             dispatch.updating = true;
-            static unsigned calls = 0;
-            static uintptr_t first_site = caller;
-            if (calls < 60 && (++calls == 1 || calls == 60)) {
-                widget_capture_log.push_back(std::string("Engine: GameThread dispatch ")
-                    + (calls == 1 ? "verified" : "recurring")
-                    + (caller == first_site ? "" : " at a different call site"));
-            }
             camera_controls::Tick();
             widget_controls::Tick();
             UIHideTick();
-            if (runtime_active.load(std::memory_order_relaxed)) CaptureWidgetsTick();
             UpdateCVars(manager);
             dispatch.updating = false;
         }

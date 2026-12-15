@@ -133,7 +133,8 @@ bool DrawCVarDropdown(double* value,const std::vector<CVarOption>& options,bool 
   }
   return changed;
 }
-void DrawCVarEditor(const char* search) {
+// Return whether a live read or edit needs the game-thread callback.
+bool DrawCVarEditor(const char* search) {
   std::unique_lock lock(probe::callback_mutex);
   static char command[65536]{};
   static std::string message;
@@ -322,10 +323,15 @@ void DrawCVarEditor(const char* search) {
   static std::vector<std::string> groups;
   static std::vector<size_t> rows,visible_rows;
   static std::unordered_map<std::string,std::vector<size_t>> grouped_rows;
-  std::vector<size_t> current_rows;
+  static std::unordered_map<size_t,std::vector<size_t>> members;
+  static std::vector<size_t> current_rows;
+  current_rows.clear();
+  bool pending=read_live;
   for(size_t i=0;i<console_graphics_settings.size();++i) {
     auto& entry=console_graphics_settings[i];
-    if(entry.linked_to!=SIZE_MAX || !entry.saved || entry.widget==GraphicsWidget::Unlock || (entry.removed && !entry.owned))continue;
+    if(entry.removed && !entry.owned)continue;
+    pending|=entry.refresh;
+    if(entry.linked_to!=SIZE_MAX || !entry.saved || entry.widget==GraphicsWidget::Unlock)continue;
     current_rows.push_back(i);
     if(entry.original_valid && !entry.failed && !entry.combined) {
       auto& control=graphics_controls[kConsoleGraphicsControlBase+i];
@@ -336,7 +342,13 @@ void DrawCVarEditor(const char* search) {
   // Membership is checked separately because a pending removal can finish on
   // the native tick without a settings edit. Stable native indices never move.
   if(save || layout_revision!=cvar_setup_revision || current_rows!=visible_rows) {
-    visible_rows=std::move(current_rows);rows=visible_rows;groups.clear();grouped_rows.clear();
+    visible_rows=current_rows;rows=visible_rows;groups.clear();grouped_rows.clear();
+    // Links change with the setup. Runtime failures and poll requests stay live.
+    members.clear();
+    for(size_t i=0;i<console_graphics_settings.size();++i) {
+      const auto parent=console_graphics_settings[i].linked_to;
+      if(parent!=SIZE_MAX)members[parent].push_back(i);
+    }
     std::vector<std::string> names;
     std::unordered_map<std::string,uint32_t> first_added;
     for(auto i:rows) {
@@ -390,14 +402,17 @@ void DrawCVarEditor(const char* search) {
         entry.failed=live.failed;entry.original_valid=live.original_valid;entry.status=live.status;
         control=graphics_controls[kConsoleGraphicsControlBase+i];
         if(read_live && !live.removed && !live.failed)console_graphics_settings[i].poll=true;
-        for(auto& member:console_graphics_settings)if(member.linked_to==i) {
+        if(auto it=members.find(i);it!=members.end())for(auto index:it->second) {
+          if(index>=console_graphics_settings.size())continue;
+          auto& member=console_graphics_settings[index];
+          if(member.linked_to!=i)continue;
           if(read_live && !member.failed)member.poll=true;
           if(member.failed)failures.push_back(member.name+": "+member.status);
         }
         lock.unlock();
       }
       if(entry.linked_to!=SIZE_MAX || !entry.saved || entry.widget==GraphicsWidget::Unlock || entry.category!=group || (entry.removed && !entry.owned))continue;
-      const auto text=entry.name+" "+entry.label+" "+entry.category;
+      const auto text=(*search || *filter)?entry.name+" "+entry.label+" "+entry.category:std::string{};
       const auto matches=[&](const char* query) {
         return !*query || std::search(text.begin(),text.end(),query,query+std::strlen(query),[](unsigned char a,unsigned char b){return std::tolower(a)==std::tolower(b);})!=text.end();
       };
@@ -440,6 +455,7 @@ void DrawCVarEditor(const char* search) {
           graphics_controls[index].value=control.value;graphics_controls[index].enabled=control.enabled;
           if(entry.text && console_graphics_settings[i].text)console_graphics_settings[i].text->value=entry.text->value;
           ApplyGraphicsControl(index);
+          pending=true;
           lock.unlock();
         }
       }
@@ -455,7 +471,7 @@ void DrawCVarEditor(const char* search) {
         auto& entry=console_graphics_settings[i];auto& control=graphics_controls[index];
         ImGui::TextUnformatted(entry.combined?entry.label.c_str():entry.name.c_str());
         if(!entry.text && !entry.combined && entry.original_valid)ImGui::TextDisabled(i18n::Tr("Current: %.9g   Default: %.9g"),entry.current,entry.baseline);
-        if(ImGui::SmallButton(i18n::Label("Refresh"))){entry.refresh=true;entry.failed=false;ApplyLinkedCVars(i);}
+        if(ImGui::SmallButton(i18n::Label("Refresh"))){pending=true;entry.refresh=true;entry.failed=false;ApplyLinkedCVars(i);}
         ImGui::Separator();
         char label[256]{},category[256]{};
         snprintf(label,sizeof(label),"%s",entry.label.c_str());snprintf(category,sizeof(category),"%s",entry.category.c_str());
@@ -563,4 +579,5 @@ void DrawCVarEditor(const char* search) {
     }
   }
   if(save){const std::lock_guard edit_lock(probe::callback_mutex);SaveCVars();}
+  return pending || save;
 }

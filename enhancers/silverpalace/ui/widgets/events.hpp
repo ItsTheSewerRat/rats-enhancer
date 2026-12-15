@@ -31,16 +31,19 @@ struct ContentEvent {
 template<class GameState>
 bool GameVisible(ui_capture::ReadMemory read, const std::unordered_map<uintptr_t, ui_capture::WidgetNode>& snapshot,
     uintptr_t address, std::unordered_map<uintptr_t, bool>* cache, GameState game_state) {
-    std::vector<uintptr_t> path;
+    std::array<uintptr_t, 128> path;
+    size_t count = 0;
+    const ui_capture::WidgetBinding* leaf = nullptr;
     bool visible = false;
-    for (unsigned depth = 0; address && depth < 128; ++depth) {
+    while (address && count < path.size()) {
         if (const auto saved = cache->find(address); saved != cache->end()) { visible = saved->second; break; }
-        if (std::find(path.begin(), path.end(), address) != path.end()) break;
-        path.push_back(address);
+        if (std::find(path.begin(), path.begin() + count, address) != path.begin() + count) break;
+        path[count++] = address;
         const auto node = snapshot.find(address);
         if (node == snapshot.end()) break;
-        ui_hide::Target target(read, node->second.binding); ui_hide::State state{};
-        if (!target.OwnsRoot() || target.Read(&state) != ui_hide::Access::Live) break;
+        if (!leaf) leaf = &node->second.binding;
+        ui_hide::State state{};
+        if (!ui_hide::Target::Observe(read, node->second.binding, *leaf, &state)) break;
         if (node->second.active_index_field) {
             int32_t active = -1;
             if (!read(node->second.active_index_field, &active, sizeof(active)) || active != node->second.active_index) break;
@@ -50,7 +53,7 @@ bool GameVisible(ui_capture::ReadMemory read, const std::unordered_map<uintptr_t
         if (address == node->second.binding.root.widget.address) { visible = true; break; }
         address = node->second.parent;
     }
-    for (const auto item : path) cache->emplace(item, visible);
+    while (count) cache->emplace(path[--count], visible);
     return visible;
 }
 }

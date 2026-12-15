@@ -34,6 +34,46 @@ void CheckSoundExports(const unsigned char* bytes, const IMAGE_NT_HEADERS64& nt)
     std::puts("Wwise mixer, SoundBank exports verified");
 }
 
+void CheckAudioInit() {
+    using namespace silverpalace::sound;
+    // Minimal bus shape with the two HDR properties and center channel setting.
+    std::vector<uint8_t> input(32+12+61), result;
+    const auto put = [&](size_t pos, auto value) {
+        static_assert(sizeof(value)==4);
+        std::memcpy(input.data()+pos,&value,4);
+    };
+    put(0,0x44484b42u); put(4,24u); put(8,154u); put(12,ShortId("init")); put(24,16261u);
+    put(32,0x43524948u); put(36,65u); put(40,1u);
+    constexpr size_t bus = 44;
+    input[bus]=8; put(bus+1,56u); put(bus+5,430599249u); put(bus+9,3803692087u);
+    put(bus+13,0x291d1c03u); put(bus+17,2.f); put(bus+21,.08f); put(bus+25,100.f);
+    input[bus+29]=1; input[bus+30]=0x15; input[bus+42]=1;
+    BankSettings cfg;
+    assert(!InitBank::Prepare(input,cfg,&result));
+    cfg.bypass=true;
+    assert(InitBank::Prepare(input,cfg,&result) && result[bus+42]==0);
+    result[bus+42]=1;
+    assert(result==input);
+    cfg.bypass=false;
+    cfg.threshold_override=true;
+    cfg.threshold=-6;
+    cfg.ratio=3;
+    cfg.release=125;
+    assert(InitBank::Prepare(input,cfg,&result) && result.size()==input.size()+5);
+    assert(InitBank::Word(result,36)==70 && InitBank::Word(result,bus+1)==61);
+    assert(InitBank::Word(result,bus+18)==std::bit_cast<uint32_t>(-6.f));
+    assert(InitBank::Word(result,bus+22)==std::bit_cast<uint32_t>(3.f));
+    assert(InitBank::Word(result,bus+26)==std::bit_cast<uint32_t>(.125f));
+    assert(InitBank::Word(result,bus+30)==std::bit_cast<uint32_t>(100.f));
+    for (size_t n=0; n<input.size(); ++n)
+        assert(!InitBank::Prepare({input.data(),n},cfg,&result));
+    cfg.focus_low=0;
+    assert(!InitBank::Prepare(input,cfg,&result));
+    cfg.focus_low=25;
+    input[bus+42]=0;
+    assert(!InitBank::Prepare(input,cfg,&result));
+}
+
 void CheckCombatBank() {
     using namespace silverpalace::sound;
     Engine api;
@@ -41,10 +81,10 @@ void CheckCombatBank() {
     static unsigned loads = 0;
     api.load = [](const void* data, uint32_t size, uint32_t* bank) {
         ++loads;
-        assert(size == 934 && reinterpret_cast<uintptr_t>(data) % 16 == 0);
+        assert(size == 2986 && reinterpret_cast<uintptr_t>(data) % 16 == 0);
         const auto* p = static_cast<const uint8_t*>(data);
         assert(std::memcmp(p, "BKHD", 4) == 0 && std::memcmp(p + 48, "HIRC", 4) == 0);
-        assert(p[8] == 154 && p[56] == 30);
+        assert(p[8] == 154 && p[56] == 100);
         constexpr std::array ids{combat_bank::attack, combat_bank::gunfire, combat_bank::impact, combat_bank::secondary, combat_bank::master};
         constexpr float expected[][5] = {
             {-10.f, 3.f, 0.01f, 0.1f, 3.f},
@@ -74,13 +114,19 @@ void CheckCombatBank() {
             assert(band[0] == (i == 2 ? 5 : 6) && band[16] == 1);
             assert(std::memcmp(band + 4, bands[i], sizeof(bands[i])) == 0);
         }
-        constexpr uint32_t mixers[]{952822212,662633870,323343167,675021192,134559137,666244544};
-        for (size_t i = 0; i < std::size(mixers); ++i) {
+        float gain = 0;
+        std::memcpy(&gain,p+850+17,4);
+        assert(gain == 10.f);
+        constexpr uint32_t mixers[]{952822212,662633870,323343167,675021192,134559137,666244544,37611359,896906614,137887355,445314378};
+        for (size_t i = 0; i < 2*std::size(mixers); ++i) {
             for (int reset : {0, 1}) {
-                const auto* action = p + 370 + (2*i + reset)*47;
-                assert(action[0] == 3 && action[1] == 28 && action[9] == 2 && action[10] == 14 + reset);
-                assert(std::memcmp(action + 11, &mixers[i], 4) == 0 && action[19] == 1 - reset);
-                for (int j = 20; j < 33; ++j) assert(action[j] == 0);
+                const auto* action = p + 1106 + (2*i + reset)*47;
+                assert(action[0] == 3 && action[1] == 28 && action[9] == 2 && action[10] == (i < 10 ? 14 + reset : (reset ? 0x30 : 0x20)));
+                assert(std::memcmp(action + 11, &mixers[i%10], 4) == 0 && action[19] == 1 - reset);
+                float filter = 0;
+                std::memcpy(&filter,action+20,4);
+                assert(filter == (reset ? 0 : i < 10 ? improved.low[i] : improved.high[i-10]));
+                for (int j = 24; j < 33; ++j) assert(action[j] == 0);
                 const auto event = combat_bank::FilterEvent(i, reset != 0);
                 assert(action[33] == 4 && std::memcmp(action + 38, &event, 4) == 0);
                 assert(action[42] == 1 && std::memcmp(action + 43, action + 5, 4) == 0);
@@ -90,16 +136,18 @@ void CheckCombatBank() {
         return 1;
     };
     api.unload = [](uint32_t, const void*, uint32_t) { return 1; };
-    assert(api.LoadBank(combat_bank::data, combat_bank::bank, &bank_id));
-    assert(api.LoadBank(combat_bank::data, combat_bank::bank, &bank_id) && loads == 1);
+    alignas(16) const auto data = combat_bank::Build(improved,0);
+    assert(api.LoadBank(data, combat_bank::bank, &bank_id));
+    assert(api.LoadBank(data, combat_bank::bank, &bank_id) && loads == 1);
     api.load = [](const void*, uint32_t, uint32_t*) { return 69; };
     bank_id = 0;
-    assert(!api.LoadBank(combat_bank::data, combat_bank::bank, &bank_id) && !bank_id);
+    assert(!api.LoadBank(data, combat_bank::bank, &bank_id) && !bank_id);
 }
 
-void CheckLowPass() {
+void CheckCombatFilters() {
     using namespace silverpalace::sound;
     AudioPreset preset;
+    preset.loaded = improved;
     Engine api;
     static bool loaded = false, reject = false;
     static std::vector<uint32_t> events;
@@ -116,40 +164,51 @@ void CheckLowPass() {
     assert(preset.UpdateFilters(api,true) && preset.UpdateFilters(api,true));
     assert(events == std::vector<uint32_t>{combat_bank::FilterEvent(0,false)});
     loaded = false;
-    assert(preset.UpdateFilters(api,true) && preset.filtered.none());
+    assert(preset.UpdateFilters(api,true) && preset.applied_filters[0] == -1);
     loaded = true;
     assert(preset.UpdateFilters(api,true) && events.size() == 2);
     reject = true;
-    assert(!preset.UpdateFilters(api,false) && preset.filtered[0]);
+    assert(!preset.UpdateFilters(api,false) && preset.applied_filters[0] == 0);
     reject = false;
-    assert(preset.UpdateFilters(api,false) && preset.filtered.none());
+    assert(preset.UpdateFilters(api,false) && preset.applied_filters[0] == -1);
     assert(events.size() == 4 && events.back() == combat_bank::FilterEvent(0,true));
     assert(preset.UpdateFilters(api,false) && events.size() == 4);
+    preset.loaded = vanilla;
+    preset.loaded.high[0] = 0;
+    preset.page = 1;
+    assert(preset.UpdateFilters(api,true) && events.size() == 5);
+    assert(events.back() == combat_bank::FilterEvent(10,false,1));
+    preset.loaded.high[0] = 44;
+    preset.page = 0;
+    assert(preset.UpdateFilters(api,true) && events.back() == combat_bank::FilterEvent(10,false,0));
+    preset.loaded = vanilla;
+    assert(preset.UpdateFilters(api,true) && events.back() == combat_bank::FilterEvent(10,true,0));
+    assert(preset.UpdateFilters(api,false) && events.size() == 7);
 }
 
 void CheckAudioPreset() {
     using namespace silverpalace::sound;
     AudioPreset preset;
-    static_assert(slots.size() == 11);
-    constexpr std::array<uint32_t, 5> buses{2455545599u,2421250439u,3334167055u,2522635885u,2569385675u};
-    constexpr std::array<uint32_t, 11> original{
-        2225911217u,4021887151u,579875357u,2475684978u,2475684978u,
-        1815187648u,1815187648u,1815187648u,3055875169u,3055875169u,1459522457u};
-    constexpr std::array<uint32_t, 11> improved{
-        combat_bank::attack, combat_bank::gunfire, combat_bank::secondary, combat_bank::impact, combat_bank::impact,
-        combat_bank::presence, combat_bank::presence, combat_bank::presence, combat_bank::presence, combat_bank::presence, combat_bank::master};
+    preset.loaded = improved;
+    static_assert(slots.size() == 30);
+    std::array<uint32_t,slots.size()> original{};
+    for (size_t i = 0; i < slots.size(); ++i) {
+        original[i]=slots[i].original;
+        for (size_t j = 0; j < i; ++j) assert(slots[i].bus != slots[j].bus || slots[i].index != slots[j].index);
+    }
+    auto expected = original;
+    for (size_t i = 0; i < 11; ++i) expected[i] = slots[i].replacement;
     auto values = original;
     unsigned submitted = 0;
     auto submit = [&](const EffectSlot& slot, uint32_t effect) {
         const auto i = &slot - slots.data();
-        if (i == 10) assert(slot.bus == 3803692087u && slot.index == 1);
-        else assert(slot.bus == buses[i % 5] && slot.index == (i < 5 ? 3 : 2));
+        if (i == 10 || i == 11) assert(slot.bus == 3803692087u && slot.index == 11-i);
         values[i] = effect;
         ++submitted;
         return true;
     };
     assert(!preset.enabled && !preset.pending);
-    assert(preset.Apply(true, submit) && values == improved);
+    assert(preset.Apply(true, submit) && values == expected);
     assert(preset.Apply(true, submit) && submitted == 11);
     assert(preset.Apply(false, submit) && values == original);
     assert(submitted == 22);
@@ -164,10 +223,47 @@ void CheckAudioPreset() {
     assert(!preset.Apply(false, [&](const EffectSlot& slot, uint32_t effect) {
         return (slot.bus != 2522635885u || slot.index != 3) && submit(slot, effect);
     }));
-    assert(values[3] == improved[3]);
+    assert(values[3] == expected[3]);
     submitted = 0;
     assert(preset.Apply(false, submit) && values == original);
     assert(submitted == 1);
+
+    preset.loaded = vanilla;
+    assert(preset.Apply(true,submit) && values == original && submitted == 1);
+    preset.loaded.gain = 4;
+    preset.loaded.dynamics[2].ratio = 2.5f;
+    preset.loaded.bands[0][1].hz = 4510;
+    preset.loaded.low[2] = 67;
+    preset.loaded.high[0] = 32;
+    preset.page = 1;
+    assert(preset.Apply(true,submit) && submitted == 3);
+    assert(values[11] == combat_bank::Id(combat_bank::gain,1) && values[2] == combat_bank::Id(combat_bank::secondary,1));
+    Mix copy;
+    assert(copy.Decode(preset.loaded.Encode()) && copy == preset.loaded);
+    assert(!copy.Decode("v1 1") && !copy.Decode(copy.Encode()+" extra") && copy == preset.loaded);
+    const auto custom = combat_bank::Build(copy,1);
+    const auto value = [&](size_t offset) { float x; std::memcpy(&x,custom.data()+offset,4); return x; };
+    assert(value(60+3*46+21)==2.5f && value(850+17)==4 && value(1106+4*47+20)==67 && value(1106+20*47+20)==32);
+    assert(preset.Apply(false,submit) && values == original);
+    assert(copy.Decode(vanilla.Encode()) && copy == vanilla);
+    assert(copy.Decode(improved.Encode()) && copy == improved);
+    assert(copy.Decode("v1 10 1 -10 3 3 10 100 -8 3 3 10 100 -16 3 0 20 100 -16 3 0 20 100 -1 50 0 10 30 "
+                       "-1.5 400 0.82 2 3500 0.85 2.5 8000 1 0 0 0 0 0 0 15 15 10 15 10 10") && copy == improved);
+    preset.loaded = vanilla;
+    preset.loaded.eq[4] = true;
+    preset.loaded.trim[1] = -4;
+    preset.loaded.init.health_low = 23;
+    preset.loaded.init.ratio = 3.5f;
+    preset.loaded.init.threshold_override = true;
+    preset.loaded.init.threshold = -8;
+    assert(copy.Decode(preset.loaded.Encode()) && copy == preset.loaded);
+    assert(preset.Apply(true,submit));
+    for (size_t i = 0; i < slots.size(); ++i) {
+        const auto id = slots[i].replacement;
+        const bool changed = id==combat_bank::eq_base+4 || id==combat_bank::trim+1;
+        assert(values[i] == (changed ? combat_bank::Id(id,1) : original[i]));
+    }
+    assert(preset.Apply(false,submit) && values == original);
 }
 
 // Optional offline check. Map as data only, never load or run client code.
@@ -206,6 +302,7 @@ void CheckFile(const wchar_t* path) {
         result.add_view.size(), result.remove_view.size(), result.view_tag, result.view_states[0],
         result.view_states[1], result.view_states[2], result.view_states[3]);
     std::fflush(stdout);
+    assert(!result.zoom_info.empty());
     assert(!result.add_view.empty() && !result.remove_view.empty() && result.view_tag);
     assert(!result.mesh_part.empty() && !result.mesh_visible.empty() && !result.mesh_visibility.empty() && !result.socket_exists.empty());
     assert(result.high_priority_view_tag && result.high_priority_view_tag != result.view_tag);
@@ -222,8 +319,9 @@ void CheckFile(const wchar_t* path) {
     CloseHandle(file);
 }
 int wmain(int argc, wchar_t** argv) {
+    CheckAudioInit();
     CheckCombatBank();
-    CheckLowPass();
+    CheckCombatFilters();
     CheckAudioPreset();
     for (int i = 1; i < argc; ++i) CheckFile(argv[i]);
     // Two common encodings for Unreal's UFunction checks. Changing the

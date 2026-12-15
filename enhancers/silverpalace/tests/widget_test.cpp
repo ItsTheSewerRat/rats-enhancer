@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "../menu/controller.hpp"
 #include "../ui/widgets/override.hpp"
 #include "../ui/widgets/bool_call.hpp"
 #include "../ui/widgets/events.hpp"
@@ -16,9 +17,9 @@ struct Widget {
     ui::State state{4, .625f};
     ui::Access access = ui::Access::Live;
     bool owner = true, reject_opacity = false, reject_visibility = false, unreadable_after_write = false, notify_opacity = false;
-    unsigned writes = 0;
+    unsigned writes = 0, reads = 0;
     bool OwnsRoot() const { return owner; }
-    ui::Access Read(ui::State* output) { if (access == ui::Access::Live) *output = state; return access; }
+    ui::Access Read(ui::State* output) { ++reads; if (access == ui::Access::Live) *output = state; return access; }
     bool SetOpacity(float value) {
         if (reject_opacity) return false;
         ++writes; state.opacity = value;
@@ -33,6 +34,61 @@ struct Widget {
     }
 };
 int main() {
+    {
+        silverpalace::ControllerInput pads;
+        unsigned calls = 0;
+        WORD buttons = 1;
+        DWORD result = ERROR_SUCCESS;
+        auto sample = [&](unsigned now, bool allowed = true) {
+            pads.Sample(now, allowed, [&](DWORD i, XINPUT_STATE* state) -> DWORD {
+                ++calls;
+                state->Gamepad.wButtons = buttons;
+                return i == 2 ? result : ERROR_DEVICE_NOT_CONNECTED;
+            });
+        };
+        sample(0);
+        assert(calls == 4 && !pads.Matches(1));
+        buttons = 3;
+        sample(1);
+        assert(calls == 5 && pads.Matches(3) && pads.Matches(2) && !pads.Matches(1));
+        for (unsigned i = 2; i < 120; ++i) sample(i);
+        assert(calls == 123 && !pads.Matches(3));
+        sample(1000);
+        assert(calls == 127);
+        result = ERROR_GEN_FAILURE;
+        sample(1001);
+        result = ERROR_SUCCESS;
+        sample(1002);
+        assert(calls == 129 && !pads.Matches(3));
+        buttons = 7;
+        sample(1003, false);
+        assert(!pads.Matches(4));
+        sample(1004);
+        assert(!pads.Matches(4));
+        result = ERROR_DEVICE_NOT_CONNECTED;
+        sample(1005);
+        result = ERROR_SUCCESS;
+        buttons = 4;
+        sample(2005);
+        assert(!pads.Matches(4));
+    }
+    {
+        namespace model = silverpalace::ui_widgets;
+        model::CandidateIndex index;
+        std::vector<size_t> candidates;
+        for (size_t i = 0; i < model::no_control; ++i) {
+            const auto& d = model::definitions[i];
+            for (const char* path : {d.child, d.additional_child}) {
+                if (!path) continue;
+                const std::string_view full(path);
+                index.Find(full.substr(full.rfind('/') + 1), d.owner, d.group == 1 ? i : model::no_control, &candidates);
+                assert(std::is_sorted(candidates.begin(), candidates.end()));
+                assert(std::count(candidates.begin(), candidates.end(), i) == 1);
+            }
+        }
+        index.Find("Unrelated", "Unrelated", model::no_control, &candidates);
+        assert(candidates.empty());
+    }
     {
         namespace model = silverpalace::ui_widgets;
         std::set<std::string_view> ids, icons;
@@ -266,10 +322,17 @@ int main() {
     }
     {
         Widget widget; ui::WidgetOverride control;
+        for (int i = 0; i < 200; ++i) assert(control.Apply(&widget, false, 1.f));
+        assert(widget.reads == 0 && widget.writes == 0);
+        widget.state.opacity = .85f;
+        assert(control.Apply(&widget, false, 0.f) && control.AutoHidden());
+        assert(control.Apply(&widget, false, 1.f) && widget.state.opacity == .85f);
+        assert(!control.AutoHidden());
         assert(control.Apply(&widget, false, 0.f)); const auto writes = widget.writes;
         for (int i = 0; i < 200; ++i) assert(control.Apply(&widget, false, 0.f));
         assert(widget.writes == writes);
         widget.state = {1, .375f}; // Cutscene changes both fields while hidden.
+        assert(control.current != widget.state);
         assert((control.GameState(widget.state) == ui::State{1, .375f}));
         assert(control.Apply(&widget, false, 0.f));
         assert(control.Restore(&widget) && (widget.state == ui::State{1, .375f}));

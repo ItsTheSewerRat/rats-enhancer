@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MIT
-#include "../camera/player_view.hpp"
+#include "../hdr/label_order.hpp"
+#include "../engine.hpp"
+#include "../cvars/console.hpp"
+#include "../camera/third_person.hpp"
 #include "../camera/fade.hpp"
 #include "../ui/target.hpp"
 #include "../ui/widgets/focus.hpp"
@@ -60,6 +63,7 @@ struct Fixture {
     uint32_t Name(const std::string& name) {
         if (names.contains(name)) return names.at(name);
         const uint32_t stride = case_names ? 4 : 2, text = case_names ? 6 : 2, id = cursor / stride;
+        if (case_names) Put(base + 0x2000 + cursor, id);
         Put(base + 0x2000 + cursor + text - 2, static_cast<uint16_t>(name.size() << 6));
         std::memcpy(data.data() + 0x2000 + cursor + text, name.data(), name.size());
         cursor = (cursor + text + static_cast<uint32_t>(name.size()) + stride - 1) & ~(stride - 1);
@@ -120,6 +124,16 @@ void CheckFirstPerson(bool preserved) {
     f.Object(21,"ScriptStruct",1,0);
     f.Object(22,"Function",1,0);
     f.Object(23,"EnableStateEntryPointModify",22,20);
+    f.Object(27,"GetZoomInfo",22,20);
+    const auto tag_name = f.Name("Ground");
+    f.Put(addr(27)+size_at,int32_t{16});
+    f.Put(addr(27)+0xc0,uint32_t{0x420401});
+    f.Put(addr(27)+0xc4,uint8_t{3});
+    f.Put(addr(27)+0xc6,uint16_t{16});
+    f.Put(addr(27)+0xc8,uint16_t{12});
+    f.Put(addr(27)+0xf8,addr(67));
+    f.AddFields(27, {{"ZoomTag","NameProperty",0,8,0x8000182},{"Default","FloatProperty",8,4,0x80},
+        {"ReturnValue","FloatProperty",12,4,0x580}});
     f.Object(24,"StopStateEntryPointModify",22,20);
     f.Object(25,"SPCameraStateOverrideConfig",21,10);
     f.Object(26,"SPCameraBoneOverrideConfig",21,10);
@@ -173,7 +187,123 @@ void CheckFirstPerson(bool preserved) {
     assert(view.Prepare(session, bindings, &flags)); // Missing release registration.
     bindings.remove_view = {addr(64)};
     assert(!view.Prepare(session, bindings, &flags) && flags == 0xc0);
+    using Third = silverpalace::camera::ThirdPerson;
+    Third third;
+    assert(!third.ZoomSignature(session,bindings,flags));
+    bindings.zoom_info = {addr(67)};
+    assert(third.ZoomSignature(session,bindings,flags));
+    silverpalace::camera::PlayerView names;
+    assert(names.FindNames(session,true) && names.names[names.Ground] == tag_name);
+    third.dispatch = reinterpret_cast<uintptr_t>(+[](uintptr_t camera, uintptr_t fn, void* parameters) {
+        assert(camera == Fixture::Address(154) && fn == Fixture::Address(27));
+        auto* p = static_cast<unsigned char*>(parameters);
+        assert(capture::At<float>(p,8) == -1.f);
+        const float input = capture::At<uint64_t>(p,0) == active->Name("Ground") ? .5f : 2.f;
+        std::memcpy(p+12,&input,4);
+    });
+    assert(third.Zoom(session,tag_name) == .5f && !third.Zoom(session,tag_name+1));
+    Third::Scroll slow, fast;
+    using namespace std::chrono_literals;
+    const auto start_time = Third::Scroll::Clock::time_point{};
+    assert(slow.Sample(0.,start_time) == 0. && fast.Sample(0.,start_time) == 0.);
+    const double first = fast.Sample(1.,start_time + 8ms);
+    assert(first > .023 && first < .024);
+    const double second = fast.Sample(1.,start_time + 16ms);
+    assert(second > first && std::abs(second - slow.Sample(1.,start_time + 16ms)) < 1e-10);
+    assert(fast.Sample(0.,start_time + 24ms) < second);
+    assert(fast.Sample(.8,start_time + 500ms) == .8);
+    for (int i = 1; i <= 25; ++i) fast.Sample(0.,start_time + 500ms + i * 8ms);
+    assert(fast.position > .43 && fast.position < .45);
+    for (int i = 26; i <= 420; ++i) fast.Sample(0.,start_time + 500ms + i * 8ms);
+    assert(fast.position == 0.);
+    Third::Settings cfg;
+    Third::Range endpoints{300,400};
+    endpoints.Reset(false,cfg.length,true);
+    assert(endpoints == cfg.length);
+    endpoints = {80,100};
+    endpoints.Reset(true,cfg.length,true);
+    assert(endpoints == cfg.length);
+    endpoints = {80,400};
+    endpoints.Reset(false,cfg.length,true);
+    assert(endpoints.close == 80 && endpoints.distant == cfg.length.distant);
+    endpoints = {10,-20};
+    endpoints.Reset(true,cfg.height,false);
+    assert(endpoints.close == 0 && endpoints.distant == -20);
+    cfg.fov_enabled = true;
+    cfg.fov = 98;
+    assert(!third.Prepare(session,bindings,&flags,cfg,0));
+    const auto* frame = third.parameters.data()+16;
+    assert(frame[96] && capture::At<float>(frame,100)==98 && !frame[104] && !frame[0]);
+    cfg.distance = cfg.framing = true;
+    cfg.length = {150,450};
+    cfg.side = {-20,40};
+    cfg.height = {10,60};
+    assert(!third.Prepare(session,bindings,&flags,cfg,.5));
+    assert(frame[104] && capture::At<float>(frame,108)==300);
+    assert(frame[0] && capture::At<double>(frame,16)==10 && capture::At<double>(frame,24)==35);
+    for (int i : {32,64,112,136,137,140,160,180}) assert(!frame[i]);
+    cfg.tilt = true;
+    cfg.pitch = {30,0};
+    const unsigned char pass[64] = {
+        0x48,0x8b,0xf9, 0x49,0x8b,0xf0, 0x0f,0x28,0xf1,
+        0x48,0x8b,0x87,0x20,0x01,0,0, 0x83,0xbf,0x28,0x01,0,0,0,
+        0x4c,0x8b,0xc6, 0x0f,0x28,0xce, 0xff,0x50,0x30,0xcc};
+    assert(Third::ModifierPass(pass,32,0x120));
+    assert(!Third::ModifierPass(pass,32,0x130));
+    assert(!Third::ModifierPass(pass,28,0x120));
+    using Pitch = silverpalace::camera::PlayerView::PitchEdit;
+    assert(Pitch::Adjust(15., 30.) == 45.);
+    assert(Pitch::Adjust(15., -30.) == -15.);
+    assert(Pitch::Adjust(350., -30.) == 320.);
+    assert(Pitch::Adjust(80., 30.) < 90.);
+    assert(Pitch::Adjust(-80., -30.) > -90.);
+    assert(!third.Prepare(session,bindings,&flags,cfg,0));
+    assert(capture::At<double>(frame,24)==10 && capture::At<float>(frame,108)==150);
+    assert(!third.Prepare(session,bindings,&flags,cfg,1));
+    assert(capture::At<float>(frame,108)==450 && capture::At<double>(frame,24)==60);
+    auto moved = cfg;
+    moved.pitch = {5, 15};
+    moved.prevent_sprint = !cfg.prevent_sprint;
+    assert(moved.SameModifier(cfg, .5, .5));
+    assert(!moved.SameModifier(cfg, .6, .5));
+    assert(!moved.SameModifier(cfg, .5, -1.)); // Retry a failed release.
+    moved.native_combat = !cfg.native_combat;
+    assert(!moved.SameModifier(cfg, .5, .5));
+    cfg.length = {1280,-100};
+    Third::Clamp(&cfg);
+    assert(cfg.length.close == 1200 && cfg.length.distant == 1200 && !cfg.NeedsZoom());
+    assert(!third.Prepare(session,bindings,&flags,cfg,1));
+    assert(capture::At<double>(frame,16) == cfg.side.close);
+    cfg.distance = false;
+    assert(cfg.NeedsZoom());
+    cfg.distance = true;
+    cfg.framing = false;
+    assert(cfg.UsesModifier() && !cfg.NeedsZoom());
+    assert(!third.Prepare(session,bindings,&flags,cfg,0) && frame[104] && capture::At<float>(frame,108)==1200);
     static std::set<uint64_t> owned;
+    third.dispatch = reinterpret_cast<uintptr_t>(+[](uintptr_t camera, uintptr_t fn, void* parameters) {
+        auto* p = static_cast<unsigned char*>(parameters);
+        assert(camera == Fixture::Address(154));
+        if (fn == Fixture::Address(23)) {
+            const uint64_t id = 1000ull + p[0];
+            assert(owned.insert(id).second);
+            std::memcpy(p+416,&id,sizeof(id));
+        } else {
+            assert(fn == Fixture::Address(24));
+            assert(owned.erase(capture::At<uint64_t>(p,0)) == 1);
+            p[8] = 1;
+        }
+    });
+    cfg.native_combat = true;
+    bindings.view_states[3] = 0; // Unused combat metadata must not gate exploration.
+    assert(!third.Prepare(session,bindings,&flags,cfg,0) && third.Apply(session));
+    assert((owned == std::set<uint64_t>{1003,1004}));
+    assert(third.Release(session) && owned.empty());
+    cfg.native_combat = false;
+    assert(third.Prepare(session,bindings,&flags,cfg,0));
+    bindings.view_states[3] = 2;
+    assert(!third.Prepare(session,bindings,&flags,cfg,0) && third.Apply(session));
+    assert(owned.size() == 4 && third.Release(session) && owned.empty());
     static uint8_t reject_state;
     static View::Settings expected;
     expected = {};
@@ -273,7 +403,35 @@ void CheckPlayerView() {
     f.Object(30,"SPCameraGameSystem_0",20,140);
     f.Object(31,"Hero",29,140);
     f.Put(addr(29)+0x58,int32_t{256});
-    f.AddFields(29, {{"RootComponent","ObjectProperty",128,8},{"BaseEyeHeight","FloatProperty",136,4}});
+    f.AddFields(29, {{"RootComponent","ObjectProperty",128,8},{"BaseEyeHeight","FloatProperty",136,4},
+                     {"Controller","ObjectProperty",144,8}});
+    f.Object(70,"/Script/Engine",2,-1);
+    f.Object(72,"MinimalViewInfo",21,70);
+    f.Object(73,"TViewTarget",21,70);
+    f.Object(74,"PlayerController",1,70);
+    f.Object(75,"Controller",74,140);
+    f.Object(76,"PlayerCameraManager",1,70);
+    f.Object(77,"LocalView",76,75);
+    for (int i : {72,73,74,76}) f.Put(addr(i)+0x58, i==72 ? 64 : i==73 ? 80 : 256);
+    f.AddFields(72,{{"Rotation","StructProperty",24,24}});
+    f.AddFields(73,{{"Target","ObjectProperty",0,8},{"Pov","StructProperty",16,64}});
+    f.AddFields(74,{{"PlayerCameraManager","ObjectProperty",88,8}});
+    f.Object(78,"SPCameraManagerProxyActor",1,10);
+    f.Object(79,"LocalProxy",78,75);
+    f.Object(80,"OtherProxy",78,140);
+    f.Object(81,"CameraActor",1,70);
+    f.Object(82,"GroundCamera",81,140);
+    f.Put(addr(77)+88,addr(79));
+    f.AddFields(76,{{"CameraManagerProxyActor","ObjectPtrProperty",88,8},{"PCOwner","ObjectProperty",80,8},{"ViewTarget","StructProperty",96,80},
+                    {"ModifierList","ArrayProperty",192,16}});
+    static std::vector<unsigned char> local_view(256);
+    const auto manager_address = reinterpret_cast<uintptr_t>(local_view.data());
+    f.Put(addr(31)+144,addr(75));
+    f.Put(addr(75)+88,manager_address);
+    f.Put(Fixture::base + 0x20000 + 77 * sizeof(capture::Slot),manager_address);
+    f.Put(addr(77)+80,addr(75)); f.Put(addr(77)+96,addr(31));
+    f.Put(addr(77)+136,12.);
+    std::memcpy(local_view.data(),f.data.data()+addr(77)-Fixture::base,local_view.size());
     f.Put(addr(31)+128,addr(36));
     f.Put(addr(31)+136,64.f);
     f.Object(32,"LocalCamera",23,31);
@@ -291,19 +449,11 @@ void CheckPlayerView() {
     f.Object(53,"HideBoneByName",22,14);
     f.Object(54,"UnHideBoneByName",22,14);
     f.Object(55,"IsBoneHiddenByName",22,14);
-    f.Object(59,"SPCameraCollisionModule",21,10);
-    f.Put(addr(59)+0x58, int32_t{160});
     f.Put(addr(45)+0x58, int32_t{192});
     f.AddFields(20, {{"SystemCtx","StructProperty",128,40},{"CoreModule","StructProperty",176,192}});
-    f.AddFields(45, {{"CollisionModule","StructProperty",32,160}});
-    f.AddFields(59, {{"ActorsNeedDitherBody","SetProperty",0,80},{"ActorsNeedDitherArm","SetProperty",80,80}});
-    const auto fade_set = addr(30) + 208;
-    f.Put(fade_set, capture::Array{Fixture::base+0xa8000,2,2});
-    f.Put(fade_set+16,uint32_t{2}); // The first actor slot is vacant.
-    f.Put(fade_set+40,int32_t{2});
-    f.Put(fade_set+44,int32_t{128});
-    f.Put(fade_set+52,int32_t{1});
-    f.Put(Fixture::base+0xa8010,addr(48));
+    f.AddFields(45, {{"CameraActor","WeakObjectProperty",0,8},
+                     {"PlayerController","WeakObjectProperty",8,8},{"PlayerCameraManager","WeakObjectProperty",16,8}});
+    f.Put(addr(30)+176, std::array<int32_t,6>{82,1,75,1,77,1});
     f.AddFields(27, {{"CurrentControllerPawn","WeakObjectProperty",16,8}});
     f.Put(addr(30)+144, int32_t{31}); f.Put(addr(30)+148, int32_t{1});
     f.AddFields(23, {{"EntryPointConfigMap","MapProperty",128,80},{"OwnerCharacter","ObjectProperty",208,8},
@@ -359,6 +509,10 @@ void CheckPlayerView() {
     capture::Session session(Read, {{Fixture::base + 0x100,0x100}},Fixture::base,f.data.size(),true);
     for (unsigned i = 0; i < 1000 && !session.Done(); ++i) session.Step();
     const auto reader = +[](uintptr_t p, void* dest, size_t count) {
+        const auto view_base = reinterpret_cast<uintptr_t>(local_view.data());
+        if (p >= view_base && p + count <= view_base + local_view.size()) {
+            std::memcpy(dest,reinterpret_cast<void*>(p),count); return true;
+        }
         const auto base = reinterpret_cast<uintptr_t>(profiles.data());
         if (p >= base && p + count <= base + profiles.size()*sizeof(uint64_t)) {
             std::memcpy(dest,reinterpret_cast<void*>(p),count); return true;
@@ -388,13 +542,59 @@ void CheckPlayerView() {
     player.proxy = {};
     assert(player.NeedsPlayerRefresh()); // A later loss can recover again.
     player = {};
-    assert(Player::DitherTargets(view) == "body=1 PlayerCameraManager, arm=0");
-    f.Put(fade_set+52,int32_t{3});
-    assert(Player::DitherTargets(view) == "body=unknown, arm=0");
     assert(player.FindNames(view) && player.names[Player::Head] == f.Name("head"));
     player.actor = Player::ControllerPawn(view);
     assert(player.actor.address == addr(31));
+    const auto target = [&](int index) {
+        const auto actor = addr(index);
+        std::memcpy(local_view.data()+96,&actor,sizeof(actor));
+    };
+    for (int index : {79,82,31}) {
+        target(index);
+        const auto before = local_view;
+        assert(!player.Tilt(view,player.actor,-15.) && local_view==before);
+        const auto apply = [&] { return player.pitch.Apply(view,manager_address,manager_address+112); };
+        assert(!player.pitch.Apply(view,manager_address,manager_address+128));
+        assert(!player.pitch.Apply(view,addr(79),manager_address+112));
+        target(80);
+        assert(!apply());
+        target(index);
+        assert(apply() && capture::At<double>(local_view.data(),136)==-3.);
+        for (size_t i=0; i<before.size(); ++i)
+            if (i<136 || i>=144) assert(before[i]==local_view[i]);
+        // The game computes a fresh pose each frame. Disabling tilt leaves
+        // the next native output untouched without replaying an older frame.
+        const double next = 26.;
+        std::memcpy(local_view.data()+136,&next,8);
+        assert(apply() && capture::At<double>(local_view.data(),136)==11.);
+        std::memcpy(local_view.data()+136,&next,8);
+        assert(!player.Tilt(view,player.actor,0.) && !apply());
+        assert(capture::At<double>(local_view.data(),136)==26.);
+        std::copy(before.begin(),before.end(),local_view.begin());
+    }
+    target(80);
+    assert(player.Tilt(view,player.actor,10.) && !player.pitch.address);
+    target(82);
+    for (int i : {180,188,196}) {
+        f.Put(addr(30)+i,int32_t{2});
+        assert(player.Tilt(view,player.actor,10.) && !player.pitch.address);
+        f.Put(addr(30)+i,int32_t{1});
+    }
+    target(31);
     player.proxy = Player::Identity(view, addr(32));
+    assert(!player.Attach(view, {}, true)); // Sprint entry is not allocated yet.
+    f.Put(addr(32)+144,uint32_t{63});
+    assert(player.Attach(view, {}, true) && player.edits.size()==1);
+    assert(!profiles[20] && !profiles[21] && profiles[56] == original[56]);
+    for (size_t i = 0; i < original.size(); ++i)
+        if (i != 20 && i != 21 && i != 58) assert(profiles[i] == original[i]);
+    assert(player.Current(view));
+    profiles[20] = 1;
+    assert(!player.Current(view));
+    profiles[20] = 0;
+    profiles[21] = 1;
+    assert(!player.Current(view));
+    assert(player.Detach(view) && profiles == original);
     player.anchor = f.Name("soc_cm_head");
     assert(!player.Attach(view)); // A camera helper is not the head.
     player.anchor = player.names[Player::Head];
@@ -555,7 +755,105 @@ void CheckPlayerView() {
     player.HideHead(view);
     assert(!player.owns_head && player.RestoreHead(view) && skull);
 }
+
 int main() {
+    {
+        using namespace silverpalace::engine;
+        auto* page = static_cast<unsigned char*>(VirtualAlloc(nullptr, 8192, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
+        assert(page);
+        const auto address = reinterpret_cast<uintptr_t>(page);
+        unsigned char value[2]{};
+        DWORD previous = 0;
+        {
+            ReadScope reads;
+            assert(silverpalace::engine::Read(address, value, 1));
+            page[0] = 45;
+            assert(silverpalace::engine::Read(address, value, 1) && value[0] == 45);
+            assert(VirtualProtect(page + 4096, 4096, PAGE_NOACCESS, &previous));
+            assert(!silverpalace::engine::Read(address + 4095, value, 2));
+            // Help text may extend across chunks and end exactly at the page boundary.
+            struct FakeVariable { uintptr_t table, help; };
+            const auto help = +[](uintptr_t object) { return reinterpret_cast<FakeVariable*>(object)->help; };
+            uintptr_t slots[]{0, reinterpret_cast<uintptr_t>(help)};
+            FakeVariable variable{reinterpret_cast<uintptr_t>(slots), address + 4096 - 260 * sizeof(wchar_t)};
+            bindings.data = {variable.table, variable.table + sizeof(slots)};
+            bindings.code = {slots[1], slots[1] + 1};
+            auto* text = reinterpret_cast<wchar_t*>(variable.help);
+            std::fill_n(text, 259, L'x');
+            const silverpalace::console::Variable binding{reinterpret_cast<uintptr_t>(&variable)};
+            assert(silverpalace::console::Help(binding) == std::string(259, 'x'));
+            text[259] = L'y';
+            assert(silverpalace::console::Help(binding).empty());
+            bindings = {};
+            assert(VirtualProtect(page, 4096, PAGE_NOACCESS, &previous));
+            assert(!silverpalace::engine::Read(address, value, 1));
+        }
+        assert(VirtualProtect(page, 4096, PAGE_READWRITE | PAGE_GUARD, &previous));
+        {
+            ReadScope reads;
+            assert(!silverpalace::engine::Read(address, value, 1));
+            MEMORY_BASIC_INFORMATION info{};
+            assert(VirtualQuery(page, &info, sizeof(info)) && (info.Protect & PAGE_GUARD));
+        }
+        assert(VirtualFree(page, 0, MEM_RELEASE));
+    }
+    {
+        using namespace silverpalace::engine;
+        const auto method = reinterpret_cast<uintptr_t>(&silverpalace::engine::Read);
+        uintptr_t entry = method;
+        const auto table = reinterpret_cast<uintptr_t>(&entry);
+        const auto widget = reinterpret_cast<uintptr_t>(&table);
+        bindings.data = {table, table + sizeof(entry)};
+        bindings.code = {method, method + 1};
+        {
+            ReadScope reads;
+            assert(Slot(widget, 0, true) == method);
+            assert(Slot(widget, 0, true) == method);
+            entry = table; // A changed virtual slot must never reuse the previous method.
+            assert(!Slot(widget, 0, true));
+            bindings.code = {table, table + sizeof(entry)};
+            assert(!Slot(widget, 0, true)); // Non-executable even when inside the candidate range.
+        }
+        assert(!ReadScope::GetterEntry(method));
+        bindings = {};
+    }
+    {
+        using namespace silverpalace::hdr;
+        Surface ui{1, 7, 1920, 1080, 87};
+        Inputs inputs{{2, 1, 1920, 1080, 24}, {3, 1, 1920, 1080, 21}, {4, 1, 600, 300, 91}};
+        assert(ui.UsedView() && inputs.out.UsedView() && inputs.t0.UsedView() && inputs.t1.UsedView());
+        assert(!(Surface{4, 1, 600, 300, 28}.UsedView()));
+        assert(inputs.Label(ui));
+        inputs.t1 = {4, 1, 500, 500, 91};
+        assert(inputs.Label(ui)); // Investigation eye, rendered at 1x.
+        inputs.t1.fmt = 87;
+        assert(!inputs.Label(ui));
+        inputs.t1.fmt = 91;
+        inputs.t1.h = 499;
+        assert(!inputs.t1.UsedView());
+        assert(!inputs.Label(ui));
+        inputs.t1.h = 500;
+        inputs.t0.fmt = 24;
+        assert(!inputs.Label(ui));
+        inputs.t0.fmt = 21;
+        inputs.t1.w = 2042;
+        assert(!inputs.Label(ui));
+        auto stale = ui;
+        ++stale.serial;
+        assert(!ui.SameResource(stale));
+        Order order;
+        assert(!order.World() && !order.Clear(true) && order.Composite(true));
+        assert(order.World());
+        order.pending = true;
+        assert(order.Clear(true));
+        order.pending = false;
+        assert(order.Composite(true));
+        assert(!order.Clear(true) && !order.World() && !order.Composite(true));
+        assert(!order.World() && !order.Composite(true));
+        assert(!order.World() && !order.Clear(false) && !order.Composite(true));
+        assert(!order.World() && !order.Clear(true) && !order.Composite(false));
+        assert(!order.World() && !order.Clear(true) && !order.Clear(true) && !order.Composite(true));
+    }
     CheckPlayerView();
     CheckFirstPerson(false);
     CheckFirstPerson(true);
@@ -662,6 +960,19 @@ int main() {
         assert(fade.Update(warm,false,method));
         assert(requests == std::vector<bool>({true,false,true,true,true,false}));
         requests.clear();
+        // A camera mode reset can keep the same pawn, serial and view.
+        assert(fade.Update(warm, true, method, pawn, false, 1000));
+        assert(fade.Update(warm, true, method, pawn, false, 2999));
+        assert(requests.size() == 1);
+        assert(fade.Update(warm, true, method, pawn, false, 3000));
+        assert(requests.size() == 2);
+        auto replacement = pawn;
+        ++replacement.serial;
+        assert(fade.Update(warm, true, method, replacement, false, 3001));
+        assert(fade.Update(warm, false, method, replacement, false, 3002));
+        assert(fade.Update(warm, false, method, replacement, false, 9000));
+        assert(requests == std::vector<bool>({true, true, true, false}));
+        requests.clear();
         f.Put(reason_flags, uint64_t{0x180}); // A mutable output does not match the request.
         capture::Session mismatch(Read, {{Fixture::base + 0x100, 0x100}}, Fixture::base, f.data.size());
         mismatch.BeginCameraBinding();
@@ -698,7 +1009,16 @@ int main() {
         assert(session.RoleManager() && session.RoleManager()->address == Fixture::Address(154));
         fixture.Put(Fixture::Address(154) + (preserved ? 40 : 32), Fixture::Address(145));
         assert(!session.RoleManager());
-        assert(session.NavigationManager() && session.NavigationManager()->address == Fixture::Address(152));
+        read_count = 0;
+        const auto initial = session.NavigationManager();
+        const auto initial_reads = read_count;
+        read_count = 0;
+        assert(initial && initial->address == Fixture::Address(152) && session.NavigationManager() == initial);
+        assert(read_count < initial_reads && read_count < 20);
+        fixture.Put(Fixture::Address(144) + 0x68, uintptr_t{});
+        assert(!session.NavigationManager());
+        fixture.Put(Fixture::Address(144) + 0x68, Fixture::Address(145));
+        assert(session.NavigationManager() == initial);
         fixture.Put(Fixture::Address(144) + 0x70, Fixture::Address(148));
         assert(!session.NavigationManager()); // Same-size UObject of the wrong class is not the manager.
         fixture.Object(153, "ReplacementNavigationManager", 17, 144);
@@ -725,6 +1045,13 @@ int main() {
         const auto buttons = session.Children(canvas.front());
         assert(buttons.size() == 1 && buttons.front().name == "StartButton");
         silverpalace::ui_hide::Target child(Read, buttons.front().binding);
+        silverpalace::ui_hide::Target parent_target(Read, canvas.front().binding);
+        assert(parent_target.OwnsRoot());
+        read_count = 0;
+        assert(child.OwnsRoot());
+        const auto full_path_reads = read_count;
+        read_count = 0;
+        assert(child.OwnsRoot(&parent_target) && read_count < full_path_reads);
         assert(child.OwnsRoot() && child.Read(&state) == silverpalace::ui_hide::Access::Live && state.opacity == .5f);
         std::unordered_map<uintptr_t, capture::WidgetNode> hierarchy{{Fixture::Address(145), *root_node},
             {Fixture::Address(147), canvas.front()}, {Fixture::Address(148), buttons.front()}};
@@ -746,6 +1073,7 @@ int main() {
         // Reparenting invalidates ownership without making the still-live object
         // unavailable for restoration. Restoring it cannot touch a replacement.
         fixture.Put(Fixture::Address(149) + 0x40, Fixture::Address(145));
+        assert(parent_target.OwnsRoot() && !child.OwnsRoot(&parent_target));
         assert(!child.OwnsRoot() && child.Read(&state) == silverpalace::ui_hide::Access::Live);
         assert(silverpalace::ui_widgets::FocusPath(Read, hierarchy, Fixture::Address(148)).empty());
         fixture.Put(Fixture::Address(149) + 0x40, Fixture::Address(147));

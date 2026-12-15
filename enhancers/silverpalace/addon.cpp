@@ -2,7 +2,6 @@
 #include <imgui.h>
 #include <reshade.hpp>
 #include <MinHook.h>
-#include <Xinput.h>
 #include <rats/page_menu.hpp>
 #include <rats/config.hpp>
 #include <rats/ui_visibility.hpp>
@@ -29,9 +28,11 @@
 #include <vector>
 #include "cvars/console.hpp"
 #include "cvars/ownership.hpp"
+#include "hdr/labels.hpp"
+#include "menu/controller.hpp"
 #include "ui/capture.hpp"
 #include "camera/fade.hpp"
-#include "camera/player_view.hpp"
+#include "camera/third_person.hpp"
 #include "sound/preset.hpp"
 #include "ui/native.hpp"
 #include "ui/widgets/catalog.hpp"
@@ -81,6 +82,17 @@ void Draw(reshade::api::effect_runtime* runtime) {
     extensions.runtime_search = "Live CVar editor";
     menu.Draw(runtime, pages, extensions);
 }
+// Observe the first device before the swap chain and effect runtime are ready.
+void InitSound(reshade::api::device*) {
+    static std::once_flag once;
+    std::call_once(once,[] {
+        if (!rats::config::Get(kConfigSection, sound::AudioPreset::key, sound_controls::mix.enabled))
+            rats::config::Get(kConfigSection, "Sound.ImprovedCombatMix", sound_controls::mix.enabled);
+        sound_controls::LoadPresets();
+        sound_controls::startup_mix::Start();
+        sound_controls::mix.pending = sound_controls::mix.enabled;
+    });
+}
 void Init(reshade::api::effect_runtime* runtime) {
     const std::lock_guard lock(probe::callback_mutex);
     active_runtimes.insert(runtime);
@@ -99,13 +111,13 @@ void Init(reshade::api::effect_runtime* runtime) {
         }
         rats::config::Get(kConfigSection, camera_controls::key, camera_controls::enabled);
         camera_controls::view::Load(kConfigSection);
-        if (!rats::config::Get(kConfigSection, sound::AudioPreset::key, sound_controls::mix.enabled))
-            rats::config::Get(kConfigSection, "Sound.ImprovedCombatMix", sound_controls::mix.enabled);
-        sound_controls::mix.pending = sound_controls::mix.enabled;
+        camera_controls::third::Config(kConfigSection, false);
+        InitSound(nullptr);
         char key[128]{}; size_t length = sizeof(key);
         if (rats::config::Get(kConfigSection, "Preset.Current", key, &length)) current_preset_key = key;
     }
     for (auto& entry : console_graphics_settings) entry.refresh = true;
+    cvar_pending = true;
     if (!shortcut_runtime.load() && runtime->get_hwnd()) {
         ConfigureShortcuts();
         shortcut_runtime.store(runtime);
@@ -125,8 +137,10 @@ void Destroy(reshade::api::effect_runtime* runtime) {
     }
     if (active_runtimes.empty()) sound_controls::Restore();
     runtime_active.store(!active_runtimes.empty());
+    if (active_runtimes.empty()) cvar_pending = true;
 }
-void Present(reshade::api::effect_runtime*) {
+void Present(reshade::api::effect_runtime* runtime) {
+    hdr::Finish(runtime);
     std::vector<std::string> lines;
     {
         const std::unique_lock lock(probe::callback_mutex, std::try_to_lock);
@@ -134,9 +148,9 @@ void Present(reshade::api::effect_runtime*) {
         InitializeRuntime();
         if (!active_runtimes.empty()) sound_controls::Refresh();
         FlushShortcutSettings();
-        for (size_t i = 0; i < 32 && widget_capture_log_index < widget_capture_log.size(); ++i)
-            lines.push_back(std::move(widget_capture_log[widget_capture_log_index++]));
-        if (widget_capture_log_index == widget_capture_log.size()) { widget_capture_log.clear(); widget_capture_log_index = 0; }
+        for (size_t i = 0; i < 32 && runtime_log_index < runtime_log.size(); ++i)
+            lines.push_back(std::move(runtime_log[runtime_log_index++]));
+        if (runtime_log_index == runtime_log.size()) { runtime_log.clear(); runtime_log_index = 0; }
     }
     // File logging stays off the native engine callback and outside its mutex.
     for (const auto& line : lines) reshade::log::message(reshade::log::level::info, line.c_str());
@@ -154,10 +168,12 @@ bool Overlay(reshade::api::effect_runtime* runtime, bool open, reshade::api::inp
 
 namespace rats::game {
 void attach(HMODULE) {
+    silverpalace::hdr::Register();
     if (rats::inline_hook::Reserve(reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr))))
         reshade::log::message(reshade::log::level::info, "Engine: startup hook buffer reserved");
     else reshade::log::message(reshade::log::level::warning, "Engine: startup hook buffer unavailable");
     rats::config::UseEnhancerIni(silverpalace::kProfileSections);
+    reshade::register_event<reshade::addon_event::init_device>(silverpalace::InitSound);
     reshade::register_event<reshade::addon_event::init_effect_runtime>(silverpalace::Init);
     reshade::register_event<reshade::addon_event::destroy_effect_runtime>(silverpalace::Destroy);
     reshade::register_event<reshade::addon_event::reshade_present>(silverpalace::Present);
@@ -166,9 +182,12 @@ void attach(HMODULE) {
     reshade::register_overlay(addon::name, silverpalace::Draw);
 }
 void detach(HMODULE) {
+    silverpalace::hdr::Unregister();
     silverpalace::runtime_active.store(false);
+    silverpalace::cvar_pending = true;
     if (!silverpalace::hook_installed) rats::inline_hook::ReleaseUnusedReservation();
     reshade::unregister_overlay(addon::name, silverpalace::Draw);
+    reshade::unregister_event<reshade::addon_event::init_device>(silverpalace::InitSound);
     reshade::unregister_event<reshade::addon_event::init_effect_runtime>(silverpalace::Init);
     reshade::unregister_event<reshade::addon_event::destroy_effect_runtime>(silverpalace::Destroy);
     reshade::unregister_event<reshade::addon_event::reshade_present>(silverpalace::Present);

@@ -21,6 +21,7 @@ void ApplyGraphicsControl(size_t index, bool save_cvars = true) {
     if (entry.combined) entry.group_value = control.value; else entry.value = control.value;
     entry.value_valid = true; entry.refresh = true; entry.failed = false;
     ApplyLinkedCVars(index);
+    cvar_pending = true;
     if (save_cvars) SaveCVars();
 }
 void ResetGraphicsControl(size_t index) {
@@ -34,7 +35,7 @@ void ResetGraphicsControl(size_t index) {
 }
 void SaveUISettings();
 void WidgetConfig(bool load, bool changed_only = false);
-enum Feature { FirstPerson, CharacterDithering, AudioMix };
+enum Feature { FirstPerson, CharacterDithering, AudioMix, ThirdPerson };
 constexpr int kFeatureHotkeyBase = kWholeUiHotkey + 1;
 struct FeatureToggle {
     const char* label;
@@ -61,7 +62,10 @@ FeatureToggle features[]{
         camera_controls::next_check = 0;
         camera_controls::status = camera_controls::enabled || camera_controls::fade.active ? "Queued on GameThread" : "Off";
     }},
-    {"Improved Audio Mix", sound::AudioPreset::key, &sound_controls::mix.enabled, sound_controls::ApplyPreset, false},
+    {"Enable audio mix", sound::AudioPreset::key, &sound_controls::mix.enabled, sound_controls::ApplyPreset, false},
+    {"Third person", camera::ThirdPerson::key, &camera_controls::third::enabled, [] {
+        camera_controls::third::next_check = 0;
+    }},
 };
 static_assert(kFeatureHotkeyBase + std::size(features) <= kWidgetHotkeyBase);
 
@@ -173,26 +177,19 @@ void PollHotkeys(reshade::api::effect_runtime* runtime) {
     const bool foreground = GetForegroundWindow() == runtime->get_hwnd();
     const bool overlay = overlay_open.load();
     widget_controls::input_allowed.store(foreground && !overlay);
-    widget_controls::input_sample_time.store(GetTickCount64());
+    const auto now = GetTickCount64();
+    widget_controls::input_sample_time.store(now);
 
-    // XInput queries for disconnected pads can block. Do not hold the game
-    // callback lock or query any controllers for keyboard-only setups.
-    using GetControllerState = decltype(&XInputGetState);
-    static const auto controller_state = []() -> GetControllerState {
-        const auto module = LoadLibraryExW(L"XInput1_4.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-        return module ? std::bit_cast<GetControllerState>(GetProcAddress(module, "XInputGetState")) : nullptr;
-    }();
-    static std::array<uint16_t, 4> controller_before{};
-    static std::array<bool, 4> controller_seen{};
-    std::array<uint16_t, 4> controller_down{}, controller_pressed{};
-    if (!controller_bound.load()) controller_seen.fill(false);
-    else for (DWORD i = 0; i < 4; ++i) {
-        XINPUT_STATE state{};
-        if (!controller_state || controller_state(i, &state) != ERROR_SUCCESS) { controller_seen[i] = false; controller_before[i] = 0; continue; }
-        controller_down[i] = state.Gamepad.wButtons;
-        if (controller_seen[i] && widget_controls::input_allowed.load()) controller_pressed[i] = controller_down[i] & ~controller_before[i];
-        controller_before[i] = controller_down[i]; controller_seen[i] = true;
-    }
+    // Poll outside the game callback lock. Keyboard-only setups never load XInput.
+    static ControllerInput pads;
+    if (controller_bound.load()) {
+        using GetControllerState = decltype(&XInputGetState);
+        static const auto controller_state = []() -> GetControllerState {
+            const auto module = LoadLibraryExW(L"XInput1_4.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+            return module ? std::bit_cast<GetControllerState>(GetProcAddress(module, "XInputGetState")) : nullptr;
+        }();
+        if (controller_state) pads.Sample(now, foreground && !overlay, controller_state);
+    } else pads = {};
     if (!foreground) {
         hotkey_capture.Cancel();
         return;
@@ -207,7 +204,7 @@ void PollHotkeys(reshade::api::effect_runtime* runtime) {
     hotkeys::Presses pressed;
     if (!ImGui::GetIO().WantCaptureKeyboard && !ImGui::GetIO().WantCaptureMouse)
         pressed = shortcut_bindings.Pressed(runtime);
-    const bool pad_pressed = std::any_of(controller_pressed.begin(), controller_pressed.end(), [](auto mask) { return mask != 0; });
+    const bool pad_pressed = std::any_of(pads.pressed.begin(), pads.pressed.end(), [](auto mask) { return mask != 0; });
     if (pressed.none() && !pad_pressed) return;
 
     const std::lock_guard lock(probe::callback_mutex);
@@ -222,12 +219,7 @@ void PollHotkeys(reshade::api::effect_runtime* runtime) {
         dirty_whole_ui = true;
     }
     if (ui_enabled) ToggleWidgets([&](const auto& control) {
-        if (pressed[control.hotkey]) return true;
-        if (pad_pressed && control.controller) {
-            for (size_t pad = 0; pad < controller_down.size(); ++pad)
-                if ((controller_down[pad] & control.controller) == control.controller && (controller_pressed[pad] & control.controller)) return true;
-        }
-        return false;
+        return pressed[control.hotkey] || (pad_pressed && control.controller && pads.Matches(control.controller));
     });
     if (pressed.any()) dirty_cvars |= ApplyGraphicsHotkeys(pressed);
 }
@@ -242,19 +234,22 @@ bool DrawCVars(reshade::api::effect_runtime*, const char* search) {
     }
     if (can_retry && ImGui::Button("Retry interface")) {
         const std::lock_guard lock(probe::callback_mutex);
-        if (hook_installed) next_lookup = 0;
+        if (hook_installed) { next_lookup = 0; cvar_pending = true; }
         else { hook_attempted = false; validation_attempts = 0; next_validation = 0; }
     }
     bool enabled = editor_enabled.load();
     if (ImGui::Checkbox("Enable live CVar editing", &enabled)) {
         const std::lock_guard lock(probe::callback_mutex);
         editor_enabled.store(enabled);
+        cvar_pending = true;
         rats::config::Set(kConfigSection, "CVar.EditorEnabled", enabled);
         for (auto& entry : console_graphics_settings) { entry.refresh = true; entry.failed = false; }
     }
     ImGui::SetItemTooltip("Off restores owned values and their SetBy priority. Saved controls are retained.");
     ImGui::SetNextWindowContentSize(ImVec2(std::max(620.f, ImGui::GetContentRegionAvail().x), 0));
-    if (ImGui::BeginChild("##cvar_editor", ImVec2(0, 0), ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar)) DrawCVarEditor(search);
+    if (ImGui::BeginChild("##cvar_editor", ImVec2(0, 0), ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar)) {
+        if (DrawCVarEditor(search)) cvar_pending = true;
+    }
     ImGui::EndChild();
     return true;
 }
