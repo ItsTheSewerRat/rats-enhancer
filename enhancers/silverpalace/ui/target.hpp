@@ -2,6 +2,7 @@
 #pragma once
 #include "capture.hpp"
 #include "hide.hpp"
+#include <span>
 
 namespace silverpalace::ui_hide {
 // Revalidate the array slot and UObject header, including the numbered name and
@@ -14,18 +15,35 @@ public:
         binding_.widget = binding.widget; binding_.widget_header = binding.header;
     }
     uintptr_t Address() const { return binding_.widget.address; }
-    bool OwnsRoot() const {
+    bool OwnsRoot(const Target* verified = nullptr) const {
+        // During one read-only pass the parent has already proved the shared
+        // part of this path. Peers and pooled entries still check their suffix.
+        if (verified && root_ && verified->root_ && *root_ == *verified->root_
+            && binding_.manager == verified->binding_.manager) {
+            const auto first = std::mismatch(edges_.begin(), edges_.end(),
+                                             verified->edges_.begin(), verified->edges_.end()).first;
+            return CheckEdges({first, edges_.end()});
+        }
         uintptr_t root = 0;
         return Check(&binding_.manager, binding_.manager_header) == Access::Live
             && read_(binding_.manager.address + binding_.main_widget_offset, &root, sizeof(root))
             && root == (root_ ? root_->widget.address : Address())
             && (!root_ || Check(&root_->widget, root_->widget_header) == Access::Live)
-            && std::all_of(edges_.begin(), edges_.end(), [&](const auto& edge) {
-                uintptr_t current = 0;
-                int32_t count = 0;
-                return read_(edge.field, &current, sizeof(current)) && current == edge.target
-                    && (!edge.count_field || (read_(edge.count_field, &count, sizeof(count)) && count >= edge.minimum_count && count <= 4096));
-            });
+            && CheckEdges(edges_);
+    }
+    // Snapshot walks go from leaf to root. The leaf proves all ancestor
+    // links once, but each node still needs its own live identity and state.
+    static bool Observe(ui_capture::ReadMemory read, const ui_capture::WidgetBinding& node,
+                        const ui_capture::WidgetBinding& leaf, State* state) {
+        Target target(read, node.root);
+        if (&node == &leaf) {
+            if (!target.OwnsRoot() || target.Check(&target.binding_.widget, node.root.widget_header) != Access::Live
+                || !target.CheckEdges(node.edges)) return false;
+        } else if (node.root != leaf.root || node.edges.size() > leaf.edges.size()
+                   || !std::equal(node.edges.begin(), node.edges.end(), leaf.edges.begin())) return false;
+        target.binding_.widget = node.widget;
+        target.binding_.widget_header = node.header;
+        return target.Read(state) == Access::Live;
     }
     Access Read(State* state) const {
         const auto access = Check(&binding_.widget, binding_.widget_header);
@@ -38,6 +56,16 @@ private:
     mutable ui_capture::RootBinding binding_;
     mutable std::optional<ui_capture::RootBinding> root_;
     std::vector<ui_capture::Edge> edges_;
+    bool CheckEdges(std::span<const ui_capture::Edge> edges) const {
+        for (const auto& edge : edges) {
+            uintptr_t current = 0;
+            int32_t count = 0;
+            if (!read_(edge.field, &current, sizeof(current)) || current != edge.target
+                || (edge.count_field && (!read_(edge.count_field, &count, sizeof(count))
+                    || count < edge.minimum_count || count > 4096))) return false;
+        }
+        return true;
+    }
     Access Check(ui_capture::Identity* observed, const ui_capture::Object& saved) const {
         const auto& identity = *observed;
         ui_capture::ObjectArray array{};

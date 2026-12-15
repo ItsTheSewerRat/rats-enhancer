@@ -26,8 +26,14 @@ struct Object {
     uintptr_t table = 0, type = 0, outer = 0;
     uint32_t flags = 0, name = 0, number = 0;
     int32_t index = 0;
+    bool operator==(const Object&) const = default;
 };
-struct Identity { uintptr_t address; int32_t index, serial; uintptr_t type; };
+struct Identity {
+    uintptr_t address;
+    int32_t index, serial;
+    uintptr_t type;
+    bool operator==(const Identity&) const = default;
+};
 struct Property { std::string type; int32_t offset = 0, size = 0; uintptr_t owner = 0; uint64_t flags = 0; };
 struct Array { uintptr_t data; int32_t count, capacity; };
 struct RootBinding {
@@ -36,11 +42,13 @@ struct RootBinding {
     Object manager_header{}, widget_header{};
     int32_t main_widget_offset = 0, visibility_offset = 0, opacity_offset = 0;
     bool case_names = false;
+    bool operator==(const RootBinding&) const = default;
 };
 struct Edge {
     uintptr_t field = 0, target = 0;
     uintptr_t count_field = 0;
     int32_t minimum_count = 0;
+    bool operator==(const Edge&) const = default;
 };
 struct WidgetBinding {
     RootBinding root;
@@ -343,13 +351,40 @@ public:
 
     std::optional<Identity> NavigationManager() {
         if (!MainWidget()) return std::nullopt;
+        // The selection changes every frame. Reuse the reflected field while
+        // the manager, main widget and navigation object are still the same.
+        if (navigation_.address) {
+            calls_ = bytes_ = 0; exhausted_ = false;
+            const auto& root = *root_binding_;
+            ObjectArray array{};
+            const auto current = [&](const Identity& id, const Object& saved) {
+                uintptr_t chunk = 0;
+                Slot slot{}; Object live{};
+                return id.index >= 0 && id.index < array.count && id.index / 65536 < array.num_chunks
+                    && static_cast<size_t>(id.index / 65536) < chunks_.size()
+                    && Value(array.chunks + (id.index / 65536) * sizeof(uintptr_t), &chunk)
+                    && chunk == chunks_[id.index / 65536] && GetObject(id.index, &slot, &live)
+                    && slot.object == id.address && slot.serial == id.serial && live == saved;
+            };
+            uintptr_t widget = 0, manager = 0;
+            if (Value(root.object_array, &array) && array.chunks == array_.chunks
+                && current(root.manager, root.manager_header) && current(root.widget, root.widget_header)
+                && Value(root.manager.address + root.main_widget_offset, &widget) && widget == root.widget.address
+                && Value(root.manager.address + navigation_offset_, &manager) && manager == navigation_.address
+                && current(navigation_, navigation_header_)) return navigation_;
+            navigation_ = {};
+        }
         const auto root = RefreshMainWidget();
         if (!root) return std::nullopt;
-        const auto address = ObjectField(root->manager.address, Properties(root->manager.type), "NavigationManager");
+        const auto& props = Properties(root->manager.type);
+        const auto address = ObjectField(root->manager.address, props, "NavigationManager");
         Object object{}; Slot slot{};
         if (!address || !Live(address, &object) || Path(object.type) != "/Script/SPGameUINavigation.UINavigationManager"
             || !GetObject(object.index, &slot, &object) || slot.object != address) return std::nullopt;
-        return Identity{address, object.index, slot.serial, object.type};
+        navigation_offset_ = props.at("NavigationManager").offset;
+        navigation_header_ = object;
+        navigation_ = {address, object.index, slot.serial, object.type};
+        return navigation_;
     }
 
     void Step() {
@@ -425,6 +460,9 @@ private:
     }
     bool root_only_ = false, root_scan_complete_ = false;
     std::optional<RootBinding> root_binding_;
+    Identity navigation_{};
+    Object navigation_header_{};
+    int32_t navigation_offset_ = 0;
     std::deque<Identity> hierarchy_;
     std::set<uintptr_t> queued_widgets_;
     uint32_t pool_block_ = 0, pool_cursor_ = 0, text_offset_ = 0, stride_ = 0, shift_ = 0;

@@ -959,7 +959,16 @@ int main() {
         assert(session.RoleManager() && session.RoleManager()->address == Fixture::Address(154));
         fixture.Put(Fixture::Address(154) + (preserved ? 40 : 32), Fixture::Address(145));
         assert(!session.RoleManager());
-        assert(session.NavigationManager() && session.NavigationManager()->address == Fixture::Address(152));
+        read_count = 0;
+        const auto initial = session.NavigationManager();
+        const auto initial_reads = read_count;
+        read_count = 0;
+        assert(initial && initial->address == Fixture::Address(152) && session.NavigationManager() == initial);
+        assert(read_count < initial_reads && read_count < 20);
+        fixture.Put(Fixture::Address(144) + 0x68, uintptr_t{});
+        assert(!session.NavigationManager());
+        fixture.Put(Fixture::Address(144) + 0x68, Fixture::Address(145));
+        assert(session.NavigationManager() == initial);
         fixture.Put(Fixture::Address(144) + 0x70, Fixture::Address(148));
         assert(!session.NavigationManager()); // Same-size UObject of the wrong class is not the manager.
         fixture.Object(153, "ReplacementNavigationManager", 17, 144);
@@ -986,6 +995,13 @@ int main() {
         const auto buttons = session.Children(canvas.front());
         assert(buttons.size() == 1 && buttons.front().name == "StartButton");
         silverpalace::ui_hide::Target child(Read, buttons.front().binding);
+        silverpalace::ui_hide::Target parent_target(Read, canvas.front().binding);
+        assert(parent_target.OwnsRoot());
+        read_count = 0;
+        assert(child.OwnsRoot());
+        const auto full_path_reads = read_count;
+        read_count = 0;
+        assert(child.OwnsRoot(&parent_target) && read_count < full_path_reads);
         assert(child.OwnsRoot() && child.Read(&state) == silverpalace::ui_hide::Access::Live && state.opacity == .5f);
         std::unordered_map<uintptr_t, capture::WidgetNode> hierarchy{{Fixture::Address(145), *root_node},
             {Fixture::Address(147), canvas.front()}, {Fixture::Address(148), buttons.front()}};
@@ -1007,6 +1023,7 @@ int main() {
         // Reparenting invalidates ownership without making the still-live object
         // unavailable for restoration. Restoring it cannot touch a replacement.
         fixture.Put(Fixture::Address(149) + 0x40, Fixture::Address(145));
+        assert(parent_target.OwnsRoot() && !child.OwnsRoot(&parent_target));
         assert(!child.OwnsRoot() && child.Read(&state) == silverpalace::ui_hide::Access::Live);
         assert(silverpalace::ui_widgets::FocusPath(Read, hierarchy, Fixture::Address(148)).empty());
         fixture.Put(Fixture::Address(149) + 0x40, Fixture::Address(147));

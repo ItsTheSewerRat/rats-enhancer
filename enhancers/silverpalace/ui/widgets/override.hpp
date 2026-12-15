@@ -11,6 +11,9 @@ public:
     bool started = false, restored = false;
     const char* status = "Game default";
     bool PendingRestore() const { return visibility_ || opacity_; }
+    bool AutoHidden() const {
+        return started && !visibility_ && opacity_ && applied.opacity == 0.f && current.opacity == 0.f;
+    }
     State GameState(State live) const {
         if (visibility_ && live.visibility == applied.visibility) live.visibility = original.visibility;
         if (opacity_ && live.opacity == applied.opacity) live.opacity = original.opacity;
@@ -18,6 +21,13 @@ public:
     }
     template<class Backend> bool Apply(Backend* backend, bool hard_hide, float opacity_scale) {
         restored = false;
+        // A fully revealed auto-hide rule owns neither property. Let the
+        // game manage it until the next hide, then sample a fresh baseline.
+        if (!hard_hide && opacity_scale == 1.f && !PendingRestore()) {
+            started = false;
+            status = "Shown";
+            return true;
+        }
         if (!backend->OwnsRoot() || backend->Read(&current) != Access::Live) { status = "Widget unavailable; restoring"; return false; }
         if (current.visibility > 4 || !std::isfinite(current.opacity) || current.opacity < 0.f || current.opacity > 1.f) return false;
         if (!started) { original = applied = current; started = true; }

@@ -53,9 +53,9 @@ void WidgetConfig(bool load, bool changed_only) {
             control.rule.delay_seconds = std::clamp(control.rule.delay_seconds, 3, 300);
             if (control.previous_mode != 0 && control.previous_mode != 2) control.previous_mode = 0;
             if (!hotkeys::Valid(control.hotkey, true)) control.hotkey = 0;
-            if (control.rule.mode || control.rule.transparency) widget_controls::interested = true;
         }
     }
+    if (load) widget_controls::rules_dirty = true;
     dirty_widgets.reset();
     if (!changed_only) rats::config::Set(kConfigSection, "UI.Widget.FocusOptIn", true);
     if (load && migrated) WidgetConfig(false);
@@ -72,7 +72,7 @@ void DrawWidgetControls() {
         if (!widget_controls::input.FocusReady() || !widget_controls::navigation.Ready()) caps &= ~widgets::Focus;
         return caps;
     };
-    widget_controls::interested = true;
+    widget_controls::inspect_until = GetTickCount64() + 500;
     for (size_t group = 0; group < groups.size(); ++group) {
         unsigned caps = 0; bool available = false;
         for (size_t i = 0; i < widget_controls::config.size(); ++i) if (ui_widgets::definitions[i].group == static_cast<int>(group)) {
