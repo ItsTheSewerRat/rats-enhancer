@@ -7,14 +7,7 @@ bool DrawCamera(reshade::api::effect_runtime*, const char* search) {
     const std::lock_guard lock(probe::callback_mutex);
     namespace view = camera_controls::view;
     ImGui::SeparatorText("Camera view");
-    ImGui::BeginDisabled(!dispatch.thread);
-    if (ImGui::Checkbox("First person", &view::enabled)) {
-        rats::config::Set(kConfigSection, camera::FirstPerson::key, view::enabled);
-        view::next_check = 0;
-        view::status = "Queued on GameThread";
-    }
-    ImGui::EndDisabled();
-    ImGui::SetItemTooltip("Use first person during exploration and combat. Horizontal FOV stays fixed across characters.");
+    DrawFeature(FirstPerson, "Use first person during exploration and combat. Horizontal FOV stays fixed across characters.");
     if (view::enabled) {
         ImGui::TextUnformatted("Horizontal FOV");
         ImGui::SetNextItemWidth(-FLT_MIN);
@@ -31,14 +24,7 @@ bool DrawCamera(reshade::api::effect_runtime*, const char* search) {
     }
     rats::ui::StatusText(dispatch.thread ? view::status.c_str() : runtime_status.load());
     ImGui::SeparatorText("Camera fade");
-    ImGui::BeginDisabled(!dispatch.thread);
-    if (ImGui::Checkbox("Disable character dithering", &camera_controls::enabled)) {
-        rats::config::Set(kConfigSection, camera_controls::key, camera_controls::enabled);
-        camera_controls::next_check = 0;
-        camera_controls::status = camera_controls::enabled || camera_controls::fade.active ? "Queued on GameThread" : "Off";
-    }
-    ImGui::EndDisabled();
-    ImGui::SetItemTooltip("Suppress camera dithering for the player and other characters. Camera collision stays enabled.");
+    DrawFeature(CharacterDithering, "Suppress camera dithering for the player and other characters. Camera collision stays enabled.");
     rats::ui::StatusText(dispatch.thread ? camera_controls::status.c_str() : runtime_status.load());
     return true;
 }
