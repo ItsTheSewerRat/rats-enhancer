@@ -3,10 +3,130 @@
 #define NOMINMAX
 #include "../ui/method.hpp"
 #include "../camera/method.hpp"
+#include "../sound/preset.hpp"
 #include <cassert>
 #include <cstdio>
 
 using namespace silverpalace::engine;
+
+// The executable fixture is mapped as data. Check exports without calling them.
+void CheckSoundExports(const unsigned char* bytes, const IMAGE_NT_HEADERS64& nt) {
+    const auto& exports = nt.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT];
+    assert(exports.VirtualAddress && exports.Size >= sizeof(IMAGE_EXPORT_DIRECTORY));
+    const auto& names = *reinterpret_cast<const IMAGE_EXPORT_DIRECTORY*>(bytes + exports.VirtualAddress);
+    const auto strings = reinterpret_cast<const DWORD*>(bytes + names.AddressOfNames);
+    const auto ordinals = reinterpret_cast<const WORD*>(bytes + names.AddressOfNameOrdinals);
+    const auto addresses = reinterpret_cast<const DWORD*>(bytes + names.AddressOfFunctions);
+    silverpalace::sound::Engine api;
+    api.Bind([&](const char* name) -> const unsigned char* {
+        for (DWORD i = 0; i < names.NumberOfNames; ++i) {
+            if (std::strcmp(reinterpret_cast<const char*>(bytes + strings[i]), name) != 0) continue;
+            assert(ordinals[i] < names.NumberOfFunctions);
+            const auto rva = addresses[ordinals[i]];
+            assert(rva && rva < nt.OptionalHeader.SizeOfImage);
+            assert(rva < exports.VirtualAddress || rva - exports.VirtualAddress >= exports.Size);
+            return bytes + rva;
+        }
+        return nullptr;
+    });
+    assert(api.initialized && api.state && api.set_effect);
+    assert(api.load && api.unload);
+    std::puts("Wwise mixer, SoundBank exports verified");
+}
+
+void CheckCombatBank() {
+    using namespace silverpalace::sound;
+    Engine api;
+    uint32_t bank_id = 0;
+    static unsigned loads = 0;
+    api.load = [](const void* data, uint32_t size, uint32_t* bank) {
+        ++loads;
+        assert(size == 370 && reinterpret_cast<uintptr_t>(data) % 16 == 0);
+        const auto* p = static_cast<const uint8_t*>(data);
+        assert(std::memcmp(p, "BKHD", 4) == 0 && std::memcmp(p + 48, "HIRC", 4) == 0);
+        assert(p[8] == 154 && p[56] == 6);
+        constexpr std::array ids{combat_bank::attack, combat_bank::gunfire, combat_bank::impact, combat_bank::secondary, combat_bank::master};
+        constexpr float expected[][5] = {
+            {-10.f, 3.f, 0.01f, 0.1f, 3.f},
+            {-8.f, 3.f, 0.01f, 0.1f, 3.f},
+            {-16.f, 3.f, 0.02f, 0.1f, 0.f},
+            {-16.f, 3.f, 0.02f, 0.1f, 0.f},
+            {-1.f, 50.f, 0.01f, 0.03f, 0.f}
+        };
+        for (size_t i = 0; i < ids.size(); ++i) {
+            const auto* fx = p + 60 + 46 * i;
+            uint32_t id = 0, plugin = 0;
+            float params[5]{};
+            std::memcpy(&id, fx + 5, 4);
+            std::memcpy(&plugin, fx + 9, 4);
+            std::memcpy(params, fx + 17, sizeof(params));
+            assert(fx[0] == 16 && fx[1] == 41 && plugin == 0x006e0003 && fx[13] == 22);
+            assert(id == ids[i] && std::memcmp(params, expected[i], sizeof(params)) == 0);
+            assert(fx[37] == 1 && fx[38] == 1);
+        }
+        const auto* eq = p + 60 + 46 * ids.size();
+        uint32_t eq_id = 0;
+        std::memcpy(&eq_id, eq + 5, 4);
+        assert(eq_id == combat_bank::presence && eq[0] == 16 && eq[1] == 75 && eq[13] == 56);
+        constexpr float bands[][2] = {{-1.5f, 400.f}, {2.f, 3500.f}, {2.5f, 8000.f}};
+        for (size_t i = 0; i < 3; ++i) {
+            const auto* band = eq + 17 + 17 * i;
+            assert(band[0] == (i == 2 ? 5 : 6) && band[16] == 1);
+            assert(std::memcmp(band + 4, bands[i], sizeof(bands[i])) == 0);
+        }
+        *bank = combat_bank::bank;
+        return 1;
+    };
+    api.unload = [](uint32_t, const void*, uint32_t) { return 1; };
+    assert(api.LoadBank(combat_bank::data, combat_bank::bank, &bank_id));
+    assert(api.LoadBank(combat_bank::data, combat_bank::bank, &bank_id) && loads == 1);
+    api.load = [](const void*, uint32_t, uint32_t*) { return 69; };
+    bank_id = 0;
+    assert(!api.LoadBank(combat_bank::data, combat_bank::bank, &bank_id) && !bank_id);
+}
+
+void CheckAudioPreset() {
+    using namespace silverpalace::sound;
+    AudioPreset preset;
+    static_assert(slots.size() == 11);
+    constexpr std::array<uint32_t, 5> buses{2455545599u,2421250439u,3334167055u,2522635885u,2569385675u};
+    constexpr std::array<uint32_t, 11> original{
+        2225911217u,4021887151u,579875357u,2475684978u,2475684978u,
+        1815187648u,1815187648u,1815187648u,3055875169u,3055875169u,1459522457u};
+    constexpr std::array<uint32_t, 11> improved{
+        combat_bank::attack, combat_bank::gunfire, combat_bank::secondary, combat_bank::impact, combat_bank::impact,
+        combat_bank::presence, combat_bank::presence, combat_bank::presence, combat_bank::presence, combat_bank::presence, combat_bank::master};
+    auto values = original;
+    unsigned submitted = 0;
+    auto submit = [&](const EffectSlot& slot, uint32_t effect) {
+        const auto i = &slot - slots.data();
+        if (i == 10) assert(slot.bus == 3803692087u && slot.index == 1);
+        else assert(slot.bus == buses[i % 5] && slot.index == (i < 5 ? 3 : 2));
+        values[i] = effect;
+        ++submitted;
+        return true;
+    };
+    assert(!preset.enabled && !preset.pending);
+    assert(preset.Apply(true, submit) && values == improved);
+    assert(preset.Apply(true, submit) && submitted == 11);
+    assert(preset.Apply(false, submit) && values == original);
+    assert(submitted == 22);
+
+    // Partial enables roll back the bus changes.
+    assert(!preset.Apply(true, [&](const EffectSlot& slot, uint32_t effect) {
+        return slot.bus != 3803692087u && submit(slot, effect);
+    }));
+    assert(values == original);
+    // A restore retries only the entries that the sound engine rejected.
+    assert(preset.Apply(true, submit));
+    assert(!preset.Apply(false, [&](const EffectSlot& slot, uint32_t effect) {
+        return (slot.bus != 2522635885u || slot.index != 3) && submit(slot, effect);
+    }));
+    assert(values[3] == improved[3]);
+    submitted = 0;
+    assert(preset.Apply(false, submit) && values == original);
+    assert(submitted == 1);
+}
 
 // Optional offline check. Map as data only, never load or run client code.
 void CheckFile(const wchar_t* path) {
@@ -18,6 +138,7 @@ void CheckFile(const wchar_t* path) {
     assert(bytes);
     const auto dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(bytes);
     const auto nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(bytes + dos->e_lfanew);
+    CheckSoundExports(bytes, *nt);
     const auto base = nt->OptionalHeader.ImageBase;
     const Range range{base, base + nt->OptionalHeader.SizeOfImage};
     const auto read = [&](uintptr_t address, void* dest, size_t count) {
@@ -59,6 +180,8 @@ void CheckFile(const wchar_t* path) {
     CloseHandle(file);
 }
 int wmain(int argc, wchar_t** argv) {
+    CheckCombatBank();
+    CheckAudioPreset();
     for (int i = 1; i < argc; ++i) CheckFile(argv[i]);
     // Two common encodings for Unreal's UFunction checks. Changing the
     // observed flags offset, missing parameters or a single flag is insufficient.
