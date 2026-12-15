@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "../hdr/label_order.hpp"
 #include "../engine.hpp"
+#include "../cvars/console.hpp"
 #include "../camera/third_person.hpp"
 #include "../camera/fade.hpp"
 #include "../ui/target.hpp"
@@ -770,6 +771,20 @@ int main() {
             assert(silverpalace::engine::Read(address, value, 1) && value[0] == 45);
             assert(VirtualProtect(page + 4096, 4096, PAGE_NOACCESS, &previous));
             assert(!silverpalace::engine::Read(address + 4095, value, 2));
+            // Help text may extend across chunks and end exactly at the page boundary.
+            struct FakeVariable { uintptr_t table, help; };
+            const auto help = +[](uintptr_t object) { return reinterpret_cast<FakeVariable*>(object)->help; };
+            uintptr_t slots[]{0, reinterpret_cast<uintptr_t>(help)};
+            FakeVariable variable{reinterpret_cast<uintptr_t>(slots), address + 4096 - 260 * sizeof(wchar_t)};
+            bindings.data = {variable.table, variable.table + sizeof(slots)};
+            bindings.code = {slots[1], slots[1] + 1};
+            auto* text = reinterpret_cast<wchar_t*>(variable.help);
+            std::fill_n(text, 259, L'x');
+            const silverpalace::console::Variable binding{reinterpret_cast<uintptr_t>(&variable)};
+            assert(silverpalace::console::Help(binding) == std::string(259, 'x'));
+            text[259] = L'y';
+            assert(silverpalace::console::Help(binding).empty());
+            bindings = {};
             assert(VirtualProtect(page, 4096, PAGE_NOACCESS, &previous));
             assert(!silverpalace::engine::Read(address, value, 1));
         }

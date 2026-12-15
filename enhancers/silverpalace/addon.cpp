@@ -117,6 +117,7 @@ void Init(reshade::api::effect_runtime* runtime) {
         if (rats::config::Get(kConfigSection, "Preset.Current", key, &length)) current_preset_key = key;
     }
     for (auto& entry : console_graphics_settings) entry.refresh = true;
+    cvar_pending = true;
     if (!shortcut_runtime.load() && runtime->get_hwnd()) {
         ConfigureShortcuts();
         shortcut_runtime.store(runtime);
@@ -136,6 +137,7 @@ void Destroy(reshade::api::effect_runtime* runtime) {
     }
     if (active_runtimes.empty()) sound_controls::Restore();
     runtime_active.store(!active_runtimes.empty());
+    if (active_runtimes.empty()) cvar_pending = true;
 }
 void Present(reshade::api::effect_runtime* runtime) {
     hdr::Finish(runtime);
@@ -182,6 +184,7 @@ void attach(HMODULE) {
 void detach(HMODULE) {
     silverpalace::hdr::Unregister();
     silverpalace::runtime_active.store(false);
+    silverpalace::cvar_pending = true;
     if (!silverpalace::hook_installed) rats::inline_hook::ReleaseUnusedReservation();
     reshade::unregister_overlay(addon::name, silverpalace::Draw);
     reshade::unregister_event<reshade::addon_event::init_device>(silverpalace::InitSound);

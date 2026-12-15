@@ -21,6 +21,7 @@ void ApplyGraphicsControl(size_t index, bool save_cvars = true) {
     if (entry.combined) entry.group_value = control.value; else entry.value = control.value;
     entry.value_valid = true; entry.refresh = true; entry.failed = false;
     ApplyLinkedCVars(index);
+    cvar_pending = true;
     if (save_cvars) SaveCVars();
 }
 void ResetGraphicsControl(size_t index) {
@@ -245,19 +246,22 @@ bool DrawCVars(reshade::api::effect_runtime*, const char* search) {
     }
     if (can_retry && ImGui::Button("Retry interface")) {
         const std::lock_guard lock(probe::callback_mutex);
-        if (hook_installed) next_lookup = 0;
+        if (hook_installed) { next_lookup = 0; cvar_pending = true; }
         else { hook_attempted = false; validation_attempts = 0; next_validation = 0; }
     }
     bool enabled = editor_enabled.load();
     if (ImGui::Checkbox("Enable live CVar editing", &enabled)) {
         const std::lock_guard lock(probe::callback_mutex);
         editor_enabled.store(enabled);
+        cvar_pending = true;
         rats::config::Set(kConfigSection, "CVar.EditorEnabled", enabled);
         for (auto& entry : console_graphics_settings) { entry.refresh = true; entry.failed = false; }
     }
     ImGui::SetItemTooltip("Off restores owned values and their SetBy priority. Saved controls are retained.");
     ImGui::SetNextWindowContentSize(ImVec2(std::max(620.f, ImGui::GetContentRegionAvail().x), 0));
-    if (ImGui::BeginChild("##cvar_editor", ImVec2(0, 0), ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar)) DrawCVarEditor(search);
+    if (ImGui::BeginChild("##cvar_editor", ImVec2(0, 0), ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar)) {
+        if (DrawCVarEditor(search)) cvar_pending = true;
+    }
     ImGui::EndChild();
     return true;
 }

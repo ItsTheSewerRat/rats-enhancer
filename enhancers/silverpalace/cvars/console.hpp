@@ -19,7 +19,7 @@ using engine::Slot;
 inline uintptr_t manager = 0, lookup = 0;
 inline size_t lookup_slot = 0;
 inline bool LookupValid() {
-    return lookup && lookup_slot && Slot(manager, lookup_slot) == lookup;
+    return lookup && lookup_slot && Slot(manager, lookup_slot, true) == lookup;
 }
 inline uintptr_t Find(const wchar_t* name) {
     if (!LookupValid()) return 0;
@@ -29,11 +29,11 @@ struct Variable { uintptr_t address = 0, table = 0, setter = 0, unsetter = 0, ge
 inline bool Bind(uintptr_t address, Variable* out) {
     Variable value;
     value.address = address;
-    if (!address || !Read(address, &value.table, sizeof(value.table)) || !Slot(address, 0x18)) return false;
+    if (!address || !Read(address, &value.table, sizeof(value.table)) || !Slot(address, 0x18, true)) return false;
     int types = 0;
     constexpr Kind kinds[]{Kind::Boolean, Kind::Integer, Kind::Float, Kind::String};
     for (size_t i = 0; i < std::size(kinds); ++i) {
-        const auto method = Slot(address, 0x38 + 8 * i);
+        const auto method = Slot(address, 0x38 + 8 * i, true);
         if (Matches(method, {0xb0,0x01,0xc3})) { value.kind = kinds[i]; ++types; }
         else if (!Matches(method, {0x32,0xc0,0xc3})) return false;
     }
@@ -41,7 +41,7 @@ inline bool Bind(uintptr_t address, Variable* out) {
     if (value.kind == Kind::String && !Matches(engine::bindings.release_string, {0x48,0x85,0xc9,0x74,0x2e,0x53,0x48,0x83,0xec,0x20,0x48,0x8b,0xd9})) return false;
     value.setter = Slot(address, 0x88);
     value.unsetter = Slot(address, 0x90);
-    value.getter = Slot(address, value.kind == Kind::Boolean ? 0x98 : value.kind == Kind::Integer ? 0xa0 : value.kind == Kind::Float ? 0xa8 : 0xb0);
+    value.getter = Slot(address, value.kind == Kind::Boolean ? 0x98 : value.kind == Kind::Integer ? 0xa0 : value.kind == Kind::Float ? 0xa8 : 0xb0, true);
     if (!value.setter || !value.unsetter || !value.getter) return false;
     *out = value;
     return true;
@@ -125,15 +125,23 @@ inline void Unset(const Variable& variable, uint32_t priority) {
     reinterpret_cast<void (*)(uintptr_t, uint32_t, uint64_t)>(variable.unsetter)(variable.address, priority, 0);
 }
 inline std::string Help(const Variable& variable) {
-    const auto method = Slot(variable.address, 8);
+    const auto method = Slot(variable.address, 8, true);
     if (!method) return {};
     const auto address = reinterpret_cast<uintptr_t (*)(uintptr_t)>(method)(variable.address);
+    if (!address || address % alignof(wchar_t)) return {};
     std::wstring text;
-    for (size_t i = 0; i < 65535; ++i) {
-        wchar_t ch = 0;
-        if (!Read(address + i * sizeof(ch), &ch, sizeof(ch))) return {};
-        if (!ch) { std::string result; return Utf8(text.data(), static_cast<int>(text.size()), &result) ? result : std::string{}; }
-        text.push_back(ch);
+    wchar_t buffer[128];
+    while (text.size() < 65535) {
+        // Never require the page after the terminator to be readable.
+        const auto cursor = address + text.size() * sizeof(wchar_t);
+        const auto count = std::min({std::size(buffer), 65535 - text.size(), (4096 - (cursor & 4095)) / sizeof(wchar_t)});
+        if (!Read(cursor, buffer, count * sizeof(wchar_t))) return {};
+        auto* end = std::find(buffer, buffer + count, L'\0');
+        text.append(buffer, end);
+        if (end != buffer + count) {
+            std::string result;
+            return Utf8(text.data(), static_cast<int>(text.size()), &result) ? result : std::string{};
+        }
     }
     return {};
 }

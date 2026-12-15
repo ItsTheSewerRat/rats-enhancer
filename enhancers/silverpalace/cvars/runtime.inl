@@ -6,6 +6,7 @@ constexpr char kCVarWaitingStatus[] = "Waiting for engine callback";
 std::atomic<bool> editor_enabled{true}, runtime_active{false};
 std::atomic<const char*> runtime_status{"Waiting for ReShade"};
 engine::Dispatch dispatch;
+std::atomic<bool> cvar_pending{true};
 bool lookup_ready = false;
 ULONGLONG next_lookup = 0;
 bool hook_installed = false, hook_attempted = false;
@@ -17,11 +18,14 @@ EngineSinks original_sinks = nullptr;
 #include "../ui/widgets/controls.inl"
 
 void ConsoleTick() {
+    const bool active = editor_enabled.load(std::memory_order_relaxed) && runtime_active.load(std::memory_order_relaxed);
     for (auto& entry : console_graphics_settings) {
-        const bool enabled = editor_enabled.load(std::memory_order_relaxed) && runtime_active.load(std::memory_order_relaxed) && entry.enabled && !entry.removed;
+        const bool enabled = active && entry.enabled && !entry.removed;
         if (entry.removed && !entry.owned) continue;
         if (entry.failed && !(entry.owned && !enabled) && !entry.refresh) continue;
         if (!entry.refresh && !entry.poll && (!entry.owned || enabled)) continue;
+        // Keep retrying restoration even if binding or readback fails with the editor closed.
+        if (entry.owned && !enabled) cvar_pending.store(true, std::memory_order_relaxed);
         // A name lookup also detects unregistration/replacement before a cached pointer is used.
         const auto address = console::Find(entry.native_name.c_str());
         if (entry.variable && entry.variable != address) {
@@ -75,6 +79,7 @@ void ConsoleTick() {
 }
 
 void UpdateCVars(uintptr_t manager) {
+    if (manager == console::manager && lookup_ready && !cvar_pending.load()) return;
     if (manager != console::manager || (lookup_ready && !console::LookupValid())) {
         lookup_ready = false;
         next_lookup = 0;
@@ -87,5 +92,5 @@ void UpdateCVars(uintptr_t manager) {
             reshade::log::message(lookup_ready ? reshade::log::level::info : reshade::log::level::warning,
                 lookup_ready ? "Live CVars: typed lookup verified" : "Live CVars: lookup failed, UI remains active");
     }
-    if (lookup_ready) ConsoleTick();
+    if (lookup_ready && cvar_pending.exchange(false)) ConsoleTick();
 }
