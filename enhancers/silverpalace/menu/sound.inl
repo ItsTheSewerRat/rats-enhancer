@@ -140,13 +140,13 @@ void DrawPresets() {
 }
 
 bool DrawSound(reshade::api::effect_runtime*, const char* search) {
-    constexpr std::string_view keywords = "Sound levels trim volume weapon firearm bass draw charged shot shell ejection special gunfire equalizer vanilla improved audio mix presets master dynamics gain output combat EQ high shelf low mids secondary actions limiting limiter attack gunfire shots impacts low-pass high-pass filters LPF HPF threshold ratio release lookahead frequency";
+    constexpr std::string_view keywords = "Sound HDR low health focus levels trim volume weapon firearm bass draw charged shot shell ejection special gunfire equalizer vanilla improved audio mix presets master dynamics gain output combat EQ high shelf low mids secondary actions limiting limiter attack gunfire shots impacts low-pass high-pass filters LPF HPF threshold ratio release lookahead frequency";
     if (*search && std::search(keywords.begin(), keywords.end(), search, search + std::strlen(search),
         [](unsigned char a, unsigned char b) { return std::tolower(a) == std::tolower(b); }) == keywords.end()) return false;
     const std::lock_guard lock(probe::callback_mutex);
     ImGui::PushID("Sound");
     ImGui::SeparatorText("Audio mix");
-    DrawFeature(AudioMix,"Toggle live mix changes.");
+    DrawFeature(AudioMix,"Toggle live mix changes. Audio HDR and game states require a restart.");
     sound_controls::DrawPresets();
     if (*sound_controls::status) rats::ui::StatusText(sound_controls::status);
     else if (!sound_controls::mix.enabled) rats::ui::StatusText("Live mix disabled.");
@@ -154,7 +154,7 @@ bool DrawSound(reshade::api::effect_runtime*, const char* search) {
     const auto& base = sound_controls::presets[sound_controls::selected].settings;
     const bool wide = ImGui::GetContentRegionAvail().x > ImGui::GetFontSize()*27.f;
     static int section = 0, channel = 0, layer = 0, group = 0;
-    constexpr const char* sections[]{"Dynamics","Levels","Equalizer","Filters"};
+    constexpr const char* sections[]{"Dynamics","Levels","Equalizer","Filters","Audio HDR","Low health and focus"};
     constexpr const char* channels[]{"Attacks","Gunfire","Secondary actions","Impacts","Master"};
     constexpr const char* groups[]{"Weapons / Presence","Weapons / Bass","Weapons / Mids",
                                     "Impacts / Presence","Impacts / Bass","Impacts / Mids","Weapon group / Low mids"};
@@ -201,6 +201,12 @@ bool DrawSound(reshade::api::effect_runtime*, const char* search) {
         ImGui::SetItemTooltip("Off restores the original dynamic EQ for this stage.");
     }
     if (section == 3) rats::ui::StatusText("0 removes this layer’s filter. Higher values filter more.");
+    if (section == 4) {
+        changed |= ImGui::Checkbox("Disable HDR mixing",&m.init.bypass);
+        ImGui::BeginDisabled(m.init.bypass);
+        changed |= ImGui::Checkbox("Override threshold",&m.init.threshold_override);
+        ImGui::EndDisabled();
+    }
     const auto rows = [&](auto draw) {
         if (!ImGui::BeginTable("##mix_rows",wide ? 2 : 1,ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) return;
         if (wide) ImGui::TableSetupColumn("Setting",ImGuiTableColumnFlags_WidthStretch,.7f);
@@ -252,12 +258,28 @@ bool DrawSound(reshade::api::effect_runtime*, const char* search) {
         } else if (section == 3) {
             slider("Low-pass",m.low[layer],base.low[layer],0,100,"%d");
             slider("High-pass",m.high[layer],base.high[layer],0,100,"%d");
+        } else if (section == 4) {
+            ImGui::BeginDisabled(m.init.bypass);
+            ImGui::BeginDisabled(!m.init.threshold_override);
+            slider("Threshold",m.init.threshold,base.init.threshold,-48,48,"%.1f dB");
+            ImGui::EndDisabled();
+            slider("Ratio",m.init.ratio,base.init.ratio,1,100,"%.1f:1");
+            slider("Release",m.init.release,base.init.release,10,5000,"%.0f ms");
+            ImGui::EndDisabled();
+        } else {
+            slider("Low HP low-pass",m.init.health_low,base.init.health_low,0,100,"%d");
+            slider("Low HP high-pass",m.init.health_high,base.init.health_high,0,100,"%d");
+            slider("Focus low-pass",m.init.focus_low,base.init.focus_low,0,100,"%d");
+            slider("Focus gain",m.init.focus_gain,base.init.focus_gain,-24,0,"%+.1f dB");
         }
     });
     ImGui::PopID();
     ImGui::EndDisabled();
     ImGui::PopID();
     if (changed) sound_controls::QueueMix();
+    const auto* startup = sound_controls::startup_mix::Status();
+    if (*startup && (section >= 4 || sound_controls::startup_mix::Pending())) rats::ui::StatusText(startup);
+    else if (section >= 4) rats::ui::StatusText("These settings take effect on game restart.");
     ImGui::PopID();
     return true;
 }

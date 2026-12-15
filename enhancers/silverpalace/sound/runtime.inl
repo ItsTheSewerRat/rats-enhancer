@@ -14,6 +14,7 @@ const sound::Engine& Audio() {
     return audio;
 }
 
+#include "startup.inl"
 
 bool SubmitEffect(const sound::EffectSlot& slot, uint32_t effect) {
     return Audio().set_effect(slot.bus, slot.index, effect) == sound::Engine::success;

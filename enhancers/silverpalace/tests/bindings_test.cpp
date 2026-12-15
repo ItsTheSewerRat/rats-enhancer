@@ -34,6 +34,46 @@ void CheckSoundExports(const unsigned char* bytes, const IMAGE_NT_HEADERS64& nt)
     std::puts("Wwise mixer, SoundBank exports verified");
 }
 
+void CheckAudioInit() {
+    using namespace silverpalace::sound;
+    // Minimal bus shape with the two HDR properties and center channel setting.
+    std::vector<uint8_t> input(32+12+61), result;
+    const auto put = [&](size_t pos, auto value) {
+        static_assert(sizeof(value)==4);
+        std::memcpy(input.data()+pos,&value,4);
+    };
+    put(0,0x44484b42u); put(4,24u); put(8,154u); put(12,ShortId("init")); put(24,16261u);
+    put(32,0x43524948u); put(36,65u); put(40,1u);
+    constexpr size_t bus = 44;
+    input[bus]=8; put(bus+1,56u); put(bus+5,430599249u); put(bus+9,3803692087u);
+    put(bus+13,0x291d1c03u); put(bus+17,2.f); put(bus+21,.08f); put(bus+25,100.f);
+    input[bus+29]=1; input[bus+30]=0x15; input[bus+42]=1;
+    BankSettings cfg;
+    assert(!InitBank::Prepare(input,cfg,&result));
+    cfg.bypass=true;
+    assert(InitBank::Prepare(input,cfg,&result) && result[bus+42]==0);
+    result[bus+42]=1;
+    assert(result==input);
+    cfg.bypass=false;
+    cfg.threshold_override=true;
+    cfg.threshold=-6;
+    cfg.ratio=3;
+    cfg.release=125;
+    assert(InitBank::Prepare(input,cfg,&result) && result.size()==input.size()+5);
+    assert(InitBank::Word(result,36)==70 && InitBank::Word(result,bus+1)==61);
+    assert(InitBank::Word(result,bus+18)==std::bit_cast<uint32_t>(-6.f));
+    assert(InitBank::Word(result,bus+22)==std::bit_cast<uint32_t>(3.f));
+    assert(InitBank::Word(result,bus+26)==std::bit_cast<uint32_t>(.125f));
+    assert(InitBank::Word(result,bus+30)==std::bit_cast<uint32_t>(100.f));
+    for (size_t n=0; n<input.size(); ++n)
+        assert(!InitBank::Prepare({input.data(),n},cfg,&result));
+    cfg.focus_low=0;
+    assert(!InitBank::Prepare(input,cfg,&result));
+    cfg.focus_low=25;
+    input[bus+42]=0;
+    assert(!InitBank::Prepare(input,cfg,&result));
+}
+
 void CheckCombatBank() {
     using namespace silverpalace::sound;
     Engine api;
@@ -279,6 +319,7 @@ void CheckFile(const wchar_t* path) {
     CloseHandle(file);
 }
 int wmain(int argc, wchar_t** argv) {
+    CheckAudioInit();
     CheckCombatBank();
     CheckCombatFilters();
     CheckAudioPreset();

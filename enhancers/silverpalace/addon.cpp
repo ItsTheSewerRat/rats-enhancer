@@ -81,6 +81,17 @@ void Draw(reshade::api::effect_runtime* runtime) {
     extensions.runtime_search = "Live CVar editor";
     menu.Draw(runtime, pages, extensions);
 }
+// Observe the first device before the swap chain and effect runtime are ready.
+void InitSound(reshade::api::device*) {
+    static std::once_flag once;
+    std::call_once(once,[] {
+        if (!rats::config::Get(kConfigSection, sound::AudioPreset::key, sound_controls::mix.enabled))
+            rats::config::Get(kConfigSection, "Sound.ImprovedCombatMix", sound_controls::mix.enabled);
+        sound_controls::LoadPresets();
+        sound_controls::startup_mix::Start();
+        sound_controls::mix.pending = sound_controls::mix.enabled;
+    });
+}
 void Init(reshade::api::effect_runtime* runtime) {
     const std::lock_guard lock(probe::callback_mutex);
     active_runtimes.insert(runtime);
@@ -100,10 +111,7 @@ void Init(reshade::api::effect_runtime* runtime) {
         rats::config::Get(kConfigSection, camera_controls::key, camera_controls::enabled);
         camera_controls::view::Load(kConfigSection);
         camera_controls::third::Config(kConfigSection, false);
-        if (!rats::config::Get(kConfigSection, sound::AudioPreset::key, sound_controls::mix.enabled))
-            rats::config::Get(kConfigSection, "Sound.ImprovedCombatMix", sound_controls::mix.enabled);
-        sound_controls::LoadPresets();
-        sound_controls::mix.pending = sound_controls::mix.enabled;
+        InitSound(nullptr);
         char key[128]{}; size_t length = sizeof(key);
         if (rats::config::Get(kConfigSection, "Preset.Current", key, &length)) current_preset_key = key;
     }
@@ -160,6 +168,7 @@ void attach(HMODULE) {
         reshade::log::message(reshade::log::level::info, "Engine: startup hook buffer reserved");
     else reshade::log::message(reshade::log::level::warning, "Engine: startup hook buffer unavailable");
     rats::config::UseEnhancerIni(silverpalace::kProfileSections);
+    reshade::register_event<reshade::addon_event::init_device>(silverpalace::InitSound);
     reshade::register_event<reshade::addon_event::init_effect_runtime>(silverpalace::Init);
     reshade::register_event<reshade::addon_event::destroy_effect_runtime>(silverpalace::Destroy);
     reshade::register_event<reshade::addon_event::reshade_present>(silverpalace::Present);
@@ -171,6 +180,7 @@ void detach(HMODULE) {
     silverpalace::runtime_active.store(false);
     if (!silverpalace::hook_installed) rats::inline_hook::ReleaseUnusedReservation();
     reshade::unregister_overlay(addon::name, silverpalace::Draw);
+    reshade::unregister_event<reshade::addon_event::init_device>(silverpalace::InitSound);
     reshade::unregister_event<reshade::addon_event::init_effect_runtime>(silverpalace::Init);
     reshade::unregister_event<reshade::addon_event::destroy_effect_runtime>(silverpalace::Destroy);
     reshade::unregister_event<reshade::addon_event::reshade_present>(silverpalace::Present);

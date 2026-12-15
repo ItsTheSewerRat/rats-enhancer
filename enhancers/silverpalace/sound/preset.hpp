@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "filters.hpp"
+#include "init_bank.hpp"
 
 namespace silverpalace::sound {
 struct AudioPreset {
