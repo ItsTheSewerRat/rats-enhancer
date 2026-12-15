@@ -61,7 +61,7 @@ FeatureToggle features[]{
         camera_controls::next_check = 0;
         camera_controls::status = camera_controls::enabled || camera_controls::fade.active ? "Queued on GameThread" : "Off";
     }},
-    {"Improved Audio Mix", sound::AudioPreset::key, &sound_controls::mix.enabled, sound_controls::ApplyPreset, false},
+    {"Enable audio mix", sound::AudioPreset::key, &sound_controls::mix.enabled, sound_controls::ApplyPreset, false},
     {"Third person", camera::ThirdPerson::key, &camera_controls::third::enabled, [] {
         camera_controls::third::next_check = 0;
     }},

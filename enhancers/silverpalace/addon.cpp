@@ -102,6 +102,7 @@ void Init(reshade::api::effect_runtime* runtime) {
         camera_controls::third::Config(kConfigSection, false);
         if (!rats::config::Get(kConfigSection, sound::AudioPreset::key, sound_controls::mix.enabled))
             rats::config::Get(kConfigSection, "Sound.ImprovedCombatMix", sound_controls::mix.enabled);
+        sound_controls::LoadPresets();
         sound_controls::mix.pending = sound_controls::mix.enabled;
         char key[128]{}; size_t length = sizeof(key);
         if (rats::config::Get(kConfigSection, "Preset.Current", key, &length)) current_preset_key = key;

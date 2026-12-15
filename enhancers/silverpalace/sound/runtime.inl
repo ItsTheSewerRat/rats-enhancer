@@ -14,71 +14,96 @@ const sound::Engine& Audio() {
     return audio;
 }
 
+
 bool SubmitEffect(const sound::EffectSlot& slot, uint32_t effect) {
-    const int result = Audio().set_effect(slot.bus, slot.index, effect);
-    char line[160]{};
-    std::snprintf(line, sizeof(line), "Sound: bus=%u slot=%u ShareSet=%u result=%d",
-        slot.bus, slot.index, effect, result);
-    widget_capture_log.emplace_back(line);
-    return result == sound::Engine::success;
+    return Audio().set_effect(slot.bus, slot.index, effect) == sound::Engine::success;
+}
+
+bool Unload(unsigned page) {
+    auto& bank = mix.banks[page];
+    if (!bank) return true;
+    if (Audio().unload(bank,nullptr,0) != sound::Engine::success) return false;
+    bank = 0;
+    return true;
+}
+
+bool recover = false;
+bool Release() {
+    if (!Audio().Ready()) {
+        mix.banks = {};
+        mix.assigned = {};
+        mix.applied_filters.fill(-1);
+    } else {
+        const bool filters = mix.UpdateFilters(Audio(),false);
+        if (!mix.Apply(false,SubmitEffect) || !filters || !Unload(0) || !Unload(1)) return false;
+    }
+    mix.loaded = sound::vanilla;
+    recover = false;
+    return true;
 }
 
 void ApplyPreset() {
     const auto& api = Audio();
-    mix.pending = false;
+    auto live = mix.settings;
+    live.init = {};
+    const bool wanted = mix.enabled && live != sound::vanilla;
     status = "";
-    if (!mix.enabled && mix.buses.requested.none() && !mix.bank_id) return;
+    mix.pending = false;
+    if (!wanted && !mix.HasBank()) return;
     if (!api.initialized || !api.state || !api.set_effect || !api.load || !api.unload) {
         status = "Wwise audio mix controls unavailable";
         return;
     }
-    if (!api.BankReady()) {
-        mix.pending = true;
-        retry_at = GetTickCount64() + 1000;
-        status = "Waiting for game audio";
-        return;
+    mix.pending = true;
+    retry_at = GetTickCount64() + 1000;
+    if (!api.Ready() && mix.HasBank()) Release();
+    if (!api.BankReady()) { status = "Waiting for game audio"; return; }
+    if (recover || !wanted) {
+        if (!Release()) { recover = true; status = "Restoration incomplete. Retrying..."; return; }
+        if (!wanted) {
+            mix.pending = false;
+            return;
+        }
     }
-    if (mix.enabled && !api.LoadBank(sound::combat_bank::data, sound::combat_bank::bank, &mix.bank_id)) {
-        status = "Wwise rejected the audio mix bank";
-        return;
+    if (!mix.HasBank() || mix.loaded != live) {
+        const unsigned next = mix.HasBank() ? 1-mix.page : 0;
+        if (!Unload(next)) { status = "Waiting for previous sound bank"; return; }
+        alignas(16) const auto data = sound::combat_bank::Build(live,next);
+        if (!api.LoadBank(data,sound::combat_bank::Id(sound::combat_bank::bank,next),&mix.banks[next])) {
+            status = "Wwise rejected the audio mix bank";
+            return;
+        }
+        mix.page = next;
+        mix.loaded = live;
+        if (!mix.Apply(true,SubmitEffect)) {
+            recover = true;
+            status = "Audio mix request failed. Restoring and retrying...";
+            return;
+        }
     }
-    const bool restored = mix.enabled || mix.UpdateFilters(api, false);
-    if (!mix.Apply(mix.enabled, SubmitEffect) || !restored) {
-        mix.pending = !mix.enabled;
-        retry_at = GetTickCount64() + 2000;
-        status = mix.enabled ? "Audio mix request failed. Toggle to retry." : "Restoration incomplete. Retrying...";
-        return;
-    }
-    if (mix.enabled && !mix.UpdateFilters(api, true)) status = "Combat low-pass removal unavailable";
-    if (!mix.enabled && mix.bank_id && api.unload(mix.bank_id, nullptr, 0) == sound::Engine::success) mix.bank_id = 0;
-    widget_capture_log.emplace_back(mix.enabled ? "Sound: improved audio mix requested" : "Sound: original mix requested");
+    if (!mix.UpdateFilters(api,true)) { status = "Waiting for combat filters"; return; }
+    if (!Unload(1-mix.page)) { status = "Waiting for previous sound bank"; return; }
+    mix.pending = false;
 }
 
 void Restore() {
-    const auto& api = Audio();
-    if (api.Ready()) {
-        const bool restored = mix.UpdateFilters(api, false);
-        if (!mix.Apply(false, SubmitEffect) || !restored ||
-            (mix.bank_id && api.unload(mix.bank_id, nullptr, 0) != sound::Engine::success))
-            widget_capture_log.emplace_back("Sound: audio mix cleanup incomplete");
-        else mix.bank_id = 0;
-    } else {
-        mix.filtered.reset();
-        mix.buses = {};
-        mix.bank_id = 0;
+    if (mix.HasBank() && !Release()) {
+        recover = true;
+        widget_capture_log.emplace_back("Sound: audio mix cleanup incomplete");
     }
-    mix.pending = mix.enabled || mix.buses.requested.any() || mix.filtered.any();
+    mix.pending = mix.enabled || mix.HasBank();
     status = "";
     retry_at = 0;
 }
 
 void Refresh() {
-    if (mix.pending && GetTickCount64() >= retry_at) ApplyPreset();
+    const auto now = GetTickCount64();
+    if (mix.pending && now >= retry_at) ApplyPreset();
     static ULONGLONG next_check = 0;
-    if (!mix.bank_id || GetTickCount64() < next_check) return;
-    next_check = GetTickCount64() + 1000;
+    if (!mix.HasBank() || now < next_check) return;
+    next_check = now + 1000;
     if (!Audio().Ready()) Restore();
-    else if (mix.enabled && mix.buses.requested.all() && !mix.pending)
-        status = mix.UpdateFilters(Audio(), true) ? "" : "Combat low-pass removal unavailable";
+    else if (mix.enabled && !mix.pending)
+        status = mix.UpdateFilters(Audio(),true) ? "" : "Waiting for combat filters";
 }
 }

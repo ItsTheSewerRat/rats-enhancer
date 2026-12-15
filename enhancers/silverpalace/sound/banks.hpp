@@ -15,7 +15,7 @@ static_assert(ShortId("sfx") == 393239870u);
 
 // Wwise v154, project 16261. Generate user banks without embedding any game media.
 template<size_t ObjectBytes>
-consteval auto UserBank(uint32_t id, uint32_t count, auto write_objects) {
+constexpr auto UserBank(uint32_t id, uint32_t count, auto write_objects) {
     std::array<uint8_t, 60 + ObjectBytes> bytes{};
     size_t pos = 0;
     const auto word = [&](uint32_t value) {
