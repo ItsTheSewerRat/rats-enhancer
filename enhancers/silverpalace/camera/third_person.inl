@@ -44,11 +44,14 @@ CameraPass native_pass = nullptr;
 uintptr_t pass_table = 0;
 const char* pass_error = nullptr;
 ULONGLONG last_tilt = 0;
+// Only the game thread that prepared a view has a tilt edit to apply.
+thread_local bool tilt_active = false;
 
 void FinishView(uintptr_t manager, float dt, uintptr_t pov) {
     native_pass(manager, dt, pov);
-    if (!runtime_active.load() || !engine::IsGameThread() || GetCurrentThreadId() != dispatch.thread
-        || !session || !player.pitch.Apply(*session, manager, pov)) return;
+    if (!tilt_active || !runtime_active.load()) return;
+    engine::ReadScope reads;
+    if (!engine::IsGameThread() || GetCurrentThreadId() != dispatch.thread || !session || !player.pitch.Apply(*session, manager, pov)) return;
     last_tilt = GetTickCount64();
 }
 
@@ -80,6 +83,7 @@ void Tick(bool running) {
     if (!requested && !session) return;
     const auto now = GetTickCount64();
     if (requested && now < next_check) return;
+    tilt_active = false;
     player.pitch = {};
     next_check = now + 1000;
     const bool retired = session && session->Done() && !session->CameraCurrent();
@@ -207,9 +211,10 @@ void Tick(bool running) {
         last_tilt = 0;
     }
     if (player.pitch.address) {
+        tilt_active = true;
         if (!last_tilt || now-last_tilt > 500) message = "View tilt waiting for local camera pass";
     }
-    if (!modifier.Active() || applied != wanted || ((wanted.distance || wanted.framing) && last_zoom != zoom)) {
+    if (!modifier.Active() || !wanted.SameModifier(applied, zoom, last_zoom)) {
         if (modifier.Active() && !modifier.Release(s)) { status = "Camera restoration pending"; last_zoom = -1; return; }
         if (wanted.UsesModifier()) {
             uint32_t flags = 0;

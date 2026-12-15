@@ -110,9 +110,7 @@ public:
     }
     const Identity& CameraFunction() const { return dither_function_; }
     bool CameraFunctionCurrent() {
-        Object function{};
-        return CameraCurrent() && dither_function_.address && CurrentCameraObject(dither_function_)
-            && Live(dither_function_.address, &function) && function.outer == camera_.type;
+        return CameraCurrent() && dither_function_.address && CurrentCameraObject(dither_function_, camera_.type);
     }
     enum ViewObject : size_t { Start, Stop, Config, Bone, Zoom, ViewCount };
     const Identity& View(ViewObject role) const { return view_objects_[role]; }
@@ -120,9 +118,7 @@ public:
         if (!CameraCurrent()) return false;
         for (size_t i = 0; i < Zoom; ++i) {
             const auto& id = view_objects_[i];
-            Object object{};
-            if (!id.address || !CurrentCameraObject(id) || !Live(id.address, &object)
-                || (i <= Stop && object.outer != camera_.type)) return false;
+            if (!id.address || !CurrentCameraObject(id, i <= Stop ? camera_.type : 0)) return false;
         }
         return true;
     }
@@ -134,9 +130,8 @@ public:
         }
     }
     bool ZoomCurrent() {
-        Object object{};
         const auto& id = View(Zoom);
-        return id.address && CurrentCameraObject(id) && Live(id.address, &object) && object.outer == camera_.type;
+        return id.address && CurrentCameraObject(id, camera_.type);
     }
     const auto& ViewProperties(ViewObject role) { return Properties(View(role).address); }
     bool ViewSize(ViewObject role, int32_t expected) {
@@ -451,12 +446,13 @@ private:
     std::array<Identity, ViewCount> view_objects_{};
     std::array<unsigned, ViewCount> view_counts_{};
     uintptr_t camera_class_ = 0;
-    bool CurrentCameraObject(const Identity& id) {
+    bool CurrentCameraObject(const Identity& id, uintptr_t owner = 0) {
         if (!camera_complete_) return false;
         calls_ = bytes_ = 0;
         Slot slot{}; Object object{};
         return GetObject(id.index, &slot, &object) && slot.object == id.address
-            && slot.serial == id.serial && object.type == id.type && !(object.flags & 0x30);
+            && slot.serial == id.serial && object.type == id.type && !(object.flags & 0x30)
+            && (!owner || object.outer == owner);
     }
     bool root_only_ = false, root_scan_complete_ = false;
     std::optional<RootBinding> root_binding_;

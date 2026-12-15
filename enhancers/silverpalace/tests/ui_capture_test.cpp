@@ -260,6 +260,14 @@ void CheckFirstPerson(bool preserved) {
     assert(capture::At<double>(frame,24)==10 && capture::At<float>(frame,108)==150);
     assert(!third.Prepare(session,bindings,&flags,cfg,1));
     assert(capture::At<float>(frame,108)==450 && capture::At<double>(frame,24)==60);
+    auto moved = cfg;
+    moved.pitch = {5, 15};
+    moved.prevent_sprint = !cfg.prevent_sprint;
+    assert(moved.SameModifier(cfg, .5, .5));
+    assert(!moved.SameModifier(cfg, .6, .5));
+    assert(!moved.SameModifier(cfg, .5, -1.)); // Retry a failed release.
+    moved.native_combat = !cfg.native_combat;
+    assert(!moved.SameModifier(cfg, .5, .5));
     cfg.length = {1280,-100};
     Third::Clamp(&cfg);
     assert(cfg.length.close == 1200 && cfg.length.distant == 1200 && !cfg.NeedsZoom());

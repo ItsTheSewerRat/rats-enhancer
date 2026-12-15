@@ -28,6 +28,14 @@ struct ThirdPerson : StateModifier {
             return (framing && (height.close != height.distant || side.close != side.distant))
                 || (tilt && pitch.close != pitch.distant);
         }
+        // Tilt and sprint are independent of the installed camera modifiers.
+        // Compare only values the engine receives, including float rounding.
+        bool SameModifier(const Settings& other, double zoom, double previous) const {
+            if (previous < 0 || native_combat != other.native_combat || fov_enabled != other.fov_enabled
+                || distance != other.distance || framing != other.framing || (fov_enabled && fov != other.fov)) return false;
+            if (distance && static_cast<float>(length.At(zoom)) != static_cast<float>(other.length.At(previous))) return false;
+            return !framing || (side.At(zoom) == other.side.At(previous) && height.At(zoom) == other.height.At(previous));
+        }
         bool Tilting() const { return tilt && (pitch.close || pitch.distant); }
         bool Enabled() const { return prevent_sprint || Tilting() || UsesModifier(); }
         bool UsesModifier() const { return fov_enabled || distance || framing; }
@@ -140,7 +148,7 @@ struct ThirdPerson : StateModifier {
         double Sample(double target, Clock::time_point now) {
             const double dt = std::chrono::duration<double>(now - previous).count();
             previous = now;
-            if (position < 0. || dt >= .25) return position = target;
+            if (position == target || position < 0. || dt >= .25) return position = target;
             // Ground ZoomCfg.ZoomInterpSpeed in both exploration profiles.
             // Integrate the remaining distance with the same rate at any frame rate.
             constexpr double speed = 3.;
