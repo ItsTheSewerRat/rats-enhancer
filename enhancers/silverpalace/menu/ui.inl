@@ -154,6 +154,9 @@ void LoadUISettings() {
     rats::config::Get(kConfigSection, "UI.HideAll", whole_ui_hidden);
     rats::config::Get(kConfigSection, "UI.HideAllHotkey", whole_ui_hotkey);
     if (!hotkeys::Valid(whole_ui_hotkey, true)) whole_ui_hotkey = 0;
+    bool labels = false;
+    rats::config::Get(kConfigSection, "HDR.WorldLabelLayer", labels);
+    hdr::add_widgets = labels;
     WidgetConfig(true);
 }
 bool DrawUI(reshade::api::effect_runtime*, const char* search) {
@@ -163,6 +166,7 @@ bool DrawUI(reshade::api::effect_runtime*, const char* search) {
     };
     const bool visibility = matches("UI Visibility Enable UI controls Hide UI Hotkey Reset UI settings");
     const bool widgets = matches("Individual widgets HUD UID Ping separator Minimap Map image Map icons Tracked markers Weather Player marker Battle radar enemy markers Monster radar wave Collection radar wave Quest Log Menu Buttons Tutorials Combat Team List Chat Prompts Story Welcome Screen Walk Run Function Wheel Quest button Transparency Auto-hide Hover Focus Controller Notifications");
+    const bool composite = matches("HDR UI composition NPC speech bubbles icons wall text world labels");
     const bool inspection = matches("Widget inspection Capture active UI widgets read-only UI manager hierarchy");
     const std::lock_guard lock(probe::callback_mutex);
     if (visibility || widgets) {
@@ -189,6 +193,15 @@ bool DrawUI(reshade::api::effect_runtime*, const char* search) {
         rats::ui::DrawVisibilityMenu(controls);
         if (ui_failed && ImGui::Button("Retry UI binding")) { ui_failed = false; ui_next_bind = 0; ui_binding_capture.reset(); }
     }
+    if (composite) {
+        ImGui::SeparatorText("HDR UI composition");
+        bool enabled = hdr::add_widgets;
+        if (ImGui::Checkbox("Add NPC speech bubbles, icons and wall text", &enabled)) {
+            hdr::add_widgets = enabled;
+            rats::config::Set(kConfigSection, "HDR.WorldLabelLayer", enabled);
+        }
+        if (enabled) rats::ui::StatusText(hdr::stage.load());
+    }
     if (inspection && (*search || ImGui::CollapsingHeader("Widget inspection"))) {
         ImGui::BeginDisabled(widget_capture_requested || widget_capture || (ui_enabled && whole_ui_hidden)
             || !dispatch.thread);
@@ -203,5 +216,5 @@ bool DrawUI(reshade::api::effect_runtime*, const char* search) {
                 ? "Native mouse and keyboard focus resolved" : "Hover / keyboard focus: binding incomplete");
         rats::ui::StatusText(widget_controls::navigation_status.c_str());
     }
-    return visibility || widgets || inspection;
+    return visibility || widgets || inspection || composite;
 }

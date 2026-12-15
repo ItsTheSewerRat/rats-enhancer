@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "../hdr/label_order.hpp"
 #include "../camera/third_person.hpp"
 #include "../camera/fade.hpp"
 #include "../ui/target.hpp"
@@ -746,6 +747,29 @@ void CheckPlayerView() {
 }
 
 int main() {
+    {
+        using namespace silverpalace::hdr;
+        Surface ui{1, 7, 1920, 1080, 87};
+        Inputs inputs{{2, 1, 1920, 1080, 24}, {3, 1, 1920, 1080, 21}, {4, 1, 600, 300, 91}};
+        assert(inputs.Label(ui));
+        inputs.t1.w = 2042;
+        assert(!inputs.Label(ui));
+        auto stale = ui;
+        ++stale.serial;
+        assert(!ui.SameResource(stale));
+        Order order;
+        assert(!order.World() && !order.Clear(true) && order.Composite(true));
+        assert(order.World());
+        order.pending = true;
+        assert(order.Clear(true));
+        order.pending = false;
+        assert(order.Composite(true));
+        assert(!order.Clear(true) && !order.World() && !order.Composite(true));
+        assert(!order.World() && !order.Composite(true));
+        assert(!order.World() && !order.Clear(false) && !order.Composite(true));
+        assert(!order.World() && !order.Clear(true) && !order.Composite(false));
+        assert(!order.World() && !order.Clear(true) && !order.Clear(true) && !order.Composite(true));
+    }
     CheckPlayerView();
     CheckFirstPerson(false);
     CheckFirstPerson(true);

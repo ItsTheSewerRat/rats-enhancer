@@ -29,6 +29,7 @@
 #include <vector>
 #include "cvars/console.hpp"
 #include "cvars/ownership.hpp"
+#include "hdr/labels.hpp"
 #include "ui/capture.hpp"
 #include "camera/fade.hpp"
 #include "camera/third_person.hpp"
@@ -136,7 +137,8 @@ void Destroy(reshade::api::effect_runtime* runtime) {
     if (active_runtimes.empty()) sound_controls::Restore();
     runtime_active.store(!active_runtimes.empty());
 }
-void Present(reshade::api::effect_runtime*) {
+void Present(reshade::api::effect_runtime* runtime) {
+    hdr::Finish(runtime);
     std::vector<std::string> lines;
     {
         const std::unique_lock lock(probe::callback_mutex, std::try_to_lock);
@@ -164,6 +166,7 @@ bool Overlay(reshade::api::effect_runtime* runtime, bool open, reshade::api::inp
 
 namespace rats::game {
 void attach(HMODULE) {
+    silverpalace::hdr::Register();
     if (rats::inline_hook::Reserve(reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr))))
         reshade::log::message(reshade::log::level::info, "Engine: startup hook buffer reserved");
     else reshade::log::message(reshade::log::level::warning, "Engine: startup hook buffer unavailable");
@@ -177,6 +180,7 @@ void attach(HMODULE) {
     reshade::register_overlay(addon::name, silverpalace::Draw);
 }
 void detach(HMODULE) {
+    silverpalace::hdr::Unregister();
     silverpalace::runtime_active.store(false);
     if (!silverpalace::hook_installed) rats::inline_hook::ReleaseUnusedReservation();
     reshade::unregister_overlay(addon::name, silverpalace::Draw);
