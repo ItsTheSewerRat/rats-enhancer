@@ -2,6 +2,10 @@
 
 The shared overlay provides the title and version, tab styling, cross-page search and System & About. Register `rats::ui::BaseOverlay` to use it as-is.
 
+## Update notices
+
+`rats::ui::Frame` checks GitHub in the background the first time the menu opens. CMake supplies the game folder name and installed version. A newer stable release tagged `<game>-v<major.minor.patch>` with an uploaded `<game>-enhancer.addon64` adds **Download** and **Release notes** buttons to the header.
+
 ## Add a page
 
 Pass game pages to `rats::ui::PageMenu`. Each draw callback receives the search text and returns whether it displayed a match.

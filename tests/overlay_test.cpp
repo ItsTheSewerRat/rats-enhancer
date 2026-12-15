@@ -23,7 +23,7 @@ int main() {
         ImGui::Begin("Overlay test");
         const auto before = ImGui::GetStyle();
         {
-            rats::ui::Frame frame;
+            rats::ui::Frame frame(pass ? "1.10.0" : nullptr);
             if (pass == 2) std::strcpy(search, "hotkey");
             assert(!rats::ui::Navigation(page, search, pages));
             const auto& tab = pages[pass == 1 ? 2 : 1];

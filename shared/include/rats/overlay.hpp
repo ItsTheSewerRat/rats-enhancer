@@ -1,5 +1,8 @@
 #pragma once
 #include <rats/addon.hpp>
+#include <rats/updates.hpp>
+#include <windows.h>
+#include <shellapi.h>
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -25,13 +28,27 @@ inline constexpr char risk_text[] =
 
 class Frame {
 public:
-    Frame() {
+    explicit Frame(const char* update = updates::Available(addon::slug, addon::version)) {
         ImGui::PushID("RatsEnhancer");
         ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 2.0f);
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6.0f, 2.0f));
         ImGui::TextUnformatted(addon::name);
         ImGui::SameLine();
         ImGui::TextDisabled("v%s", addon::version);
+        if (update) {
+            ImGui::TextWrapped("Update available (v%s)", update);
+            const float width = ImGui::GetContentRegionAvail().x;
+            const float gap = ImGui::GetStyle().ItemSpacing.x;
+            const bool stack = width < 2 * (ImGui::CalcTextSize("Release notes").x + 2 * ImGui::GetStyle().FramePadding.x) + gap;
+            const ImVec2 size{stack ? -FLT_MIN : (width - gap) * .5f, 0};
+            for (bool download : {true, false}) {
+                if (!download && !stack) ImGui::SameLine();
+                if (ImGui::Button(download ? "Download" : "Release notes", size)) {
+                    const auto url = updates::ReleaseUrl(addon::slug, update, download);
+                    ShellExecuteA(nullptr, "open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                }
+            }
+        }
         ImGui::Separator();
     }
     Frame(const Frame&) = delete;
