@@ -31,7 +31,7 @@
 #include "cvars/ownership.hpp"
 #include "ui/capture.hpp"
 #include "camera/fade.hpp"
-#include "camera/method.hpp"
+#include "camera/player_view.hpp"
 #include "ui/native.hpp"
 #include "ui/widgets/catalog.hpp"
 #include "ui/widgets/input.hpp"
@@ -50,8 +50,8 @@ const char* Items(const char* text) { return text; }
 #include "cvars/runtime.inl"
 #include "camera/runtime.inl"
 #include "dispatch.inl"
-#include "menu/camera.inl"
 #include "menu/editor.inl"
+#include "menu/camera.inl"
 #include "menu/ui.inl"
 std::unordered_set<reshade::api::effect_runtime*> active_runtimes;
 void Init(reshade::api::effect_runtime* runtime);
@@ -89,6 +89,7 @@ void Init(reshade::api::effect_runtime* runtime) {
         editor_enabled.store(enabled);
         LoadCVars();
         LoadUISettings();
+        camera_controls::view::Load(kConfigSection);
         char key[128]{}; size_t length = sizeof(key);
         if (rats::config::Get(kConfigSection, "Preset.Current", key, &length)) current_preset_key = key;
     }

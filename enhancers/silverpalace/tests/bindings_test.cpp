@@ -39,6 +39,18 @@ void CheckFile(const wchar_t* path) {
     std::printf("Camera dither registrations=%zu reason=%u\n", result.ignore_dither.size(), result.dither_reason);
     std::fflush(stdout);
     assert(result.ignore_dither.size() >= 1 && result.dither_reason);
+    std::printf("First person add=%zu remove=%zu tag=%u states=%u,%u,%u,%u\n",
+        result.add_view.size(), result.remove_view.size(), result.view_tag, result.view_states[0],
+        result.view_states[1], result.view_states[2], result.view_states[3]);
+    std::fflush(stdout);
+    assert(!result.add_view.empty() && !result.remove_view.empty() && result.view_tag);
+    assert(!result.mesh_part.empty() && !result.mesh_visible.empty() && !result.mesh_visibility.empty() && !result.socket_exists.empty());
+    assert(result.high_priority_view_tag && result.high_priority_view_tag != result.view_tag);
+    assert(result.visual_bone_option && !result.hide_bone.empty() && !result.show_bone.empty() && !result.bone_hidden.empty());
+    assert(!result.bone_index.empty());
+    assert(!result.component_by_class.empty() && !result.socket_location.empty());
+    assert(std::find(result.view_states.begin(), result.view_states.end(), 0) == result.view_states.end());
+    assert(std::set<uint8_t>(result.view_states.begin(), result.view_states.end()).size() == result.view_states.size());
     assert(result.tls_index && result.sinks && tables == 1 && result.predicate && result.release_string);
     assert(!result.in_fight.empty() && result.paint_geometry && result.get_opacity && result.set_opacity && result.visibility && result.hover && result.focus && result.descendants
         && !result.navigation.empty() && result.lua_hover && result.lua_keyboard);

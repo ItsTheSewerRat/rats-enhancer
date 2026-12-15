@@ -60,24 +60,17 @@ inline EventShape EventContract(const unsigned char* bytes, size_t count, uint32
     return shape;
 }
 
-struct DitherMethod {
+struct CameraEvent {
     uintptr_t dispatch = 0;
-    uint8_t reason = 0;
-    const char* Resolve(ui_capture::Session& session) {
+    const char* Bind(uintptr_t system, uintptr_t event, uint32_t flags) {
         dispatch = 0;
-        reason = engine::bindings.dither_reason;
-        if (!reason) return "Camera dither reason unavailable";
-        if (!session.CameraFunctionCurrent()) return "SetIgnoreDither not found on the active camera";
-        if (!session.CameraSignature()) return "SetIgnoreDither parameters not recognized";
-        const auto flags = session.CameraFunctionFlagsOffset(engine::bindings.ignore_dither);
-        if (!flags) return "SetIgnoreDither native registration mismatch";
         std::array<uintptr_t,128> camera{}, function{};
         const auto table = [](uintptr_t object, auto* entries) {
             uintptr_t address = 0;
             return engine::Read(object, &address, sizeof(address)) && engine::bindings.data.Contains(address, sizeof(*entries))
                 && engine::Read(address, entries->data(), sizeof(*entries));
         };
-        if (!table(session.Camera().address, &camera) || !table(session.CameraFunction().address, &function))
+        if (!table(system, &camera) || !table(event, &function))
             return "Camera event table unavailable";
         for (size_t i = 0; i < camera.size(); ++i) {
             const auto method = camera[i];
@@ -89,11 +82,25 @@ struct DitherMethod {
             std::array<unsigned char, 2048+16> bytes{};
             const auto count = (std::min<size_t>)(2048, entry->EndAddress - entry->BeginAddress);
             if (!engine::bindings.code.Contains(method, count) || !engine::Read(method, bytes.data(), count)) continue;
-            if (!EventContract(bytes.data(), count, *flags).Matches()) continue;
+            if (!EventContract(bytes.data(), count, flags).Matches()) continue;
             if (dispatch) { dispatch = 0; return "Ambiguous camera event dispatcher"; }
             dispatch = method;
         }
         return dispatch ? nullptr : "Camera event dispatcher not recognized";
+    }
+};
+
+struct DitherMethod : CameraEvent {
+    uint8_t reason = 0;
+    const char* Resolve(ui_capture::Session& session) {
+        dispatch = 0;
+        reason = engine::bindings.dither_reason;
+        if (!reason) return "Camera dither reason unavailable";
+        if (!session.CameraFunctionCurrent()) return "SetIgnoreDither not found on the active camera";
+        if (!session.CameraSignature()) return "SetIgnoreDither parameters not recognized";
+        const auto flags = session.CameraFunctionFlagsOffset(engine::bindings.ignore_dither);
+        if (!flags) return "SetIgnoreDither native registration mismatch";
+        return Bind(session.Camera().address, session.CameraFunction().address, *flags);
     }
     void operator()(uintptr_t system, uintptr_t function, bool ignore) const {
         struct Parameters { uint8_t ignore, reason; } params{static_cast<uint8_t>(ignore), reason};

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-#include "../ui/capture.hpp"
+#include "../camera/player_view.hpp"
 #include "../camera/fade.hpp"
 #include "../ui/target.hpp"
 #include "../ui/widgets/focus.hpp"
@@ -107,7 +107,458 @@ std::pair<std::string, std::vector<std::string>> Run(Fixture* fixture) {
     assert(session.Done() && before == fixture->data);
     return {session.Status(), session.TakeLines()};
 }
+// Exercise reflected fields at deliberately shifted positions. The view must
+// work with no dither function and only release handles returned by this owner.
+void CheckFirstPerson(bool preserved) {
+    Fixture f(preserved, preserved);
+    active = &f;
+    using Session = capture::Session;
+    using View = silverpalace::camera::FirstPerson;
+    const auto addr = Fixture::Address;
+    const unsigned size_at = preserved ? 0x60 : 0x58;
+    f.Object(20,"SPCameraGameSystem",1,10);
+    f.Object(21,"ScriptStruct",1,0);
+    f.Object(22,"Function",1,0);
+    f.Object(23,"EnableStateEntryPointModify",22,20);
+    f.Object(24,"StopStateEntryPointModify",22,20);
+    f.Object(25,"SPCameraStateOverrideConfig",21,10);
+    f.Object(26,"SPCameraBoneOverrideConfig",21,10);
+    f.Object(154,"Camera",20,140);
+    f.Put(addr(22)+size_at,int32_t{0x100});
+    f.Put(addr(25)+size_at,int32_t{400});
+    f.Put(addr(26)+size_at,int32_t{240});
+    for (int i : {23,24}) {
+        f.Put(addr(i)+size_at,int32_t{i == 23 ? 424 : 16});
+        f.Put(addr(i)+0xc0,uint32_t{0x420401});
+        f.Put(addr(i)+0xc4,static_cast<uint8_t>(i == 23 ? 5 : 2));
+        f.Put(addr(i)+0xc6,static_cast<uint16_t>(i == 23 ? 424 : preserved ? 16 : 9));
+        f.Put(addr(i)+0xc8,static_cast<uint16_t>(i == 23 ? 416 : 8));
+        f.Put(addr(i)+0xf8,addr(i+40));
+    }
+    f.AddFields(23, {{"EPType","EnumProperty",0,1,0x8000182},{"Tag","EnumProperty",1,1,0x8000182},
+        {"ModifyConfig","StructProperty",8,400,0x8000182},{"Priority","ByteProperty",408,1,0x80},
+        {"ReturnValue","StructProperty",416,8,0x580}});
+    f.AddFields(24, {{"ModifyID","StructProperty",0,8,0x8000182},{"ReturnValue","BoolProperty",8,1,0x580}});
+    f.AddFields(25, {{"BoneOverrideConfig","StructProperty",8,240}});
+    f.AddFields(26, {{"bSocketOffsetOverride","BoolProperty",0,1},{"SocketOffset","StructProperty",8,24},
+        {"bTargetOffsetOverride","BoolProperty",32,1},{"TargetOffset","StructProperty",40,24},
+        {"bActorOffsetOverride","BoolProperty",64,1},{"ActorOffset","StructProperty",72,24},
+        {"bCameraFOVOverride","BoolProperty",96,1},{"CameraFOV","FloatProperty",100,4},
+        {"bSpringArmLengthOverride","BoolProperty",104,1},{"SpringArmLength","FloatProperty",108,4},
+        {"bPitchLimitOverride","BoolProperty",112,1},{"PitchLimit","StructProperty",120,16},
+        {"bCollisionProbeSizeOverride","BoolProperty",136,1},{"bDitherProbeSizeOverride","BoolProperty",137,1},
+        {"bEnableHorizontalLagOverride","BoolProperty",140,1},{"HorizontalLagSpeed","FloatProperty",144,4},
+        {"HorizontalLagMaxDistance","FloatProperty",148,4},{"bEnableHorizontalLagDelayOverride","BoolProperty",152,1},
+        {"HorizontalLagDelayTime","FloatProperty",156,4},{"bEnableVerticalLagOverride","BoolProperty",160,1},
+        {"VerticalLagSpeed","FloatProperty",164,4},{"VerticalLagMaxDistance","FloatProperty",168,4},
+        {"bEnableVerticalLagDelayOverride","BoolProperty",172,1},{"VerticalLagDelayTime","FloatProperty",176,4},
+        {"bEnableRotLagOverride","BoolProperty",180,1},{"RotLagSpeed","FloatProperty",184,4},
+        {"bEnableRotLagDelayOverride","BoolProperty",188,1},{"RotLagDelayTime","FloatProperty",192,4}});
+    f.Put(Fixture::base + 0x18c, f.cursor);
+    const std::vector<capture::Range> roots{{Fixture::base + 0x100, 0x100}};
+    Session ui(Read, roots, Fixture::base, f.data.size(), true);
+    for (unsigned i = 0; i < 1000 && !ui.Done(); ++i) ui.Step();
+    Session session(Read, roots, Fixture::base, f.data.size());
+    session.BeginCameraBinding(preserved ? &ui : nullptr, true);
+    assert(session.Done() == preserved);
+    for (unsigned i = 0; i < 1000 && !session.Done(); ++i) session.Step();
+    assert(session.ViewCurrent() && !session.CameraFunctionCurrent());
+    silverpalace::engine::Bindings bindings;
+    bindings.view_states = {3,4,1,2};
+    bindings.view_tag = 30;
+    bindings.high_priority_view_tag = 32;
+    bindings.add_view = {addr(63)};
+    View view;
+    uint32_t flags = 0;
+    assert(view.Prepare(session, bindings, &flags)); // Missing release registration.
+    bindings.remove_view = {addr(64)};
+    assert(!view.Prepare(session, bindings, &flags) && flags == 0xc0);
+    static std::set<uint64_t> owned;
+    static uint8_t reject_state;
+    static View::Settings expected;
+    expected = {};
+    static bool reject_release;
+    view.dispatch = reinterpret_cast<uintptr_t>(+[](uintptr_t camera, uintptr_t fn, void* parameters) {
+        auto* p = static_cast<unsigned char*>(parameters);
+        assert(camera == Fixture::Address(154));
+        if (fn == Fixture::Address(23)) {
+            assert(p[0] && p[0] <= 4);
+            assert(p[1] == 32 && p[408] == 255);
+            const auto* bone = p+16;
+            for (int i : {0,32,64,96,104,112}) assert(bone[i] == 1);
+            assert(capture::At<double>(bone,88) + capture::At<double>(bone,24) == expected.height && capture::At<float>(bone,100) == expected.fov);
+            assert(capture::At<float>(bone,108) == 0 && !bone[136] && !bone[137]);
+            for (int i : {140,152,160,172,180,188}) assert(bone[i] == 1);
+            for (int i : {144,184}) assert(capture::At<float>(bone,i) == 1000.f);
+            assert(capture::At<float>(bone,164) == 1000.f && capture::At<float>(bone,168) == 0.01f);
+            for (int i : {156,176,192}) assert(capture::At<float>(bone,i) == 0);
+            assert(capture::At<double>(bone,120) == -89.9 && capture::At<double>(bone,128) == 89.9);
+            if (p[0] == reject_state) return;
+            const uint64_t id = 1000ull + p[0];
+            assert(owned.insert(id).second);
+            std::memcpy(p+416,&id,sizeof(id));
+        } else {
+            assert(fn == Fixture::Address(24));
+            if (reject_release) return;
+            assert(owned.erase(capture::At<uint64_t>(p,0)) == 1);
+            p[8] = 1;
+        }
+    });
+    reject_state = 1;
+    assert(!view.Apply(session) && owned.empty() && !view.Active());
+    reject_state = 0;
+    assert(view.Apply(session) && owned.size() == 4 && !view.Apply(session));
+    reject_release = true;
+    assert(!view.Release(session) && view.Active());
+    reject_release = false;
+    assert(view.Release(session) && owned.empty() && view.Release(session));
+    view.settings = {105, 24, 10};
+    expected = view.settings;
+    assert(!view.Prepare(session, bindings, &flags) && view.Apply(session) && view.Release(session));
+    assert(!view.Prepare(session, bindings, &flags));
+    const auto* pose = view.parameters.data()+16;
+    const double pivot = capture::At<double>(pose,24);
+    const double trim = capture::At<double>(pose,56);
+    const double forward = capture::At<double>(pose,72);
+    assert(capture::At<double>(pose,88) + pivot == 24);
+    const double lens = capture::At<double>(pose,8);
+    assert(lens == 0 && forward == 6 && pivot == 3 && trim == 0);
+    // Reproduce the measured tall rig and check level and downward views.
+    const View::Settings tall{90, 6.069786, 9.049700};
+    const auto fixed = View::ActorOffset(tall), rotating = View::SocketOffset(tall);
+    assert(std::abs(fixed[2] + rotating[2] - tall.height) < 1e-6 && std::abs(fixed[0] - 5.42982) < 1e-6);
+    for (double pitch : {0., -0.5, -1., -1.569}) {
+        const double depth = fixed[0] - std::sin(pitch)*rotating[2];
+        assert(depth >= fixed[0] && depth < 8.15 && (pitch > -1.5 || depth > 8.14));
+    }
+    assert(capture::At<float>(pose,164) == 1000.f && capture::At<float>(pose,168) == 0.01f);
+    assert(capture::At<double>(pose,16) == 0);
+    view.settings = {150};
+    expected = {120};
+    assert(!view.Prepare(session, bindings, &flags) && view.Apply(session) && view.Release(session));
+    f.Put(Fixture::base + 0x20000 + 154*sizeof(capture::Slot) + offsetof(capture::Slot, serial),int32_t{2});
+    assert(!view.Apply(session) && owned.empty());
+}
+// Simulated runtime profiles have separate storage from the fixture's virtual
+// UObject addresses. Only this owned test buffer may receive socket changes.
+void CheckPlayerView() {
+    using Player = silverpalace::camera::PlayerView;
+    silverpalace::camera::FirstPerson::Settings eyes{96};
+    assert(Player::FitPair({0,0,0}, {0,0,12}, {4,-3,3}, {4,3,3}, &eyes));
+    assert(eyes.height == 3 && eyes.forward == 4 && eyes.fov == 96);
+    // Same dimensions in a rotated pose, translated away from world origin.
+    assert(Player::FitPair({12,18,98}, {24,18,98}, {15,15,94}, {15,21,94}, &eyes));
+    assert(eyes.height == 3 && eyes.forward == 4);
+    assert(Player::FitPair({0,0,0}, {0,0,6}, {2,-1.5,1.5}, {2,1.5,1.5}, &eyes));
+    assert(eyes.height == 1.5 && eyes.forward == 2 && eyes.fov == 96);
+    // Eye spacing and lateral asymmetry must not move the camera forward.
+    assert(Player::FitPair({}, {0,0,12}, {4,-1,3}, {4,3,3}, &eyes));
+    assert(eyes.forward == 4 && eyes.height == 3);
+    assert(Player::FitPair({}, {0,0,16.55}, {2.257,-2.354,5.089}, {2.257,2.354,5.089}, &eyes));
+    assert(std::abs(eyes.forward - 2.257) < 1e-6);
+    assert(!Player::FitPair({}, {}, {}, {}, &eyes));
+    Fixture f;
+    active = &f;
+    const auto addr = Fixture::Address;
+    f.Object(20,"SPCameraGameSystem",1,10);
+    f.Object(21,"ScriptStruct",1,0);
+    f.Object(22,"Function",1,0);
+    f.Object(23,"SPCameraProxyComponent",1,10);
+    f.Object(24,"SP_EntryPointID",21,10);
+    f.Object(25,"SPExploreCameraStateEntryPointConfigStruct",21,10);
+    f.Object(26,"SPInBattleCameraStateEntryPointConfigStruct",21,10);
+    f.Object(27,"SPCameraSystemContext",21,10);
+    f.Object(28,"SPPawnAvatarComponent",1,10);
+    f.Object(29,"SPCharacter",1,10);
+    f.Object(30,"SPCameraGameSystem_0",20,140);
+    f.Object(31,"Hero",29,140);
+    f.Put(addr(29)+0x58,int32_t{256});
+    f.AddFields(29, {{"RootComponent","ObjectProperty",128,8},{"BaseEyeHeight","FloatProperty",136,4}});
+    f.Put(addr(31)+128,addr(36));
+    f.Put(addr(31)+136,64.f);
+    f.Object(32,"LocalCamera",23,31);
+    f.Object(33,"LocalAvatar",28,31);
+    for (int i = 34; i <= 38; ++i) f.Object(i,"Mesh",14,i == 38 ? 140 : 31);
+    for (int i = 39; i <= 41; ++i) f.Object(i,"Method",22,28);
+    for (int i : {20,23,25,26}) f.Put(addr(i)+0x58, int32_t{i <= 23 ? 512 : 32});
+    f.Put(addr(24)+0x58, int32_t{16});
+    f.Put(addr(27)+0x58, int32_t{40});
+    f.Object(45,"SPCameraCoreModule",21,10);
+    f.Object(47,"PlayerCameraManager",1,10);
+    f.Object(48,"Manager",47,31);
+    f.Object(49,"GetSocketLocation",22,14);
+    f.Object(52,"GetComponentByClass",22,29);
+    f.Object(53,"HideBoneByName",22,14);
+    f.Object(54,"UnHideBoneByName",22,14);
+    f.Object(55,"IsBoneHiddenByName",22,14);
+    f.Object(59,"SPCameraCollisionModule",21,10);
+    f.Put(addr(59)+0x58, int32_t{160});
+    f.Put(addr(45)+0x58, int32_t{192});
+    f.AddFields(20, {{"SystemCtx","StructProperty",128,40},{"CoreModule","StructProperty",176,192}});
+    f.AddFields(45, {{"CollisionModule","StructProperty",32,160}});
+    f.AddFields(59, {{"ActorsNeedDitherBody","SetProperty",0,80},{"ActorsNeedDitherArm","SetProperty",80,80}});
+    const auto fade_set = addr(30) + 208;
+    f.Put(fade_set, capture::Array{Fixture::base+0xa8000,2,2});
+    f.Put(fade_set+16,uint32_t{2}); // The first actor slot is vacant.
+    f.Put(fade_set+40,int32_t{2});
+    f.Put(fade_set+44,int32_t{128});
+    f.Put(fade_set+52,int32_t{1});
+    f.Put(Fixture::base+0xa8010,addr(48));
+    f.AddFields(27, {{"CurrentControllerPawn","WeakObjectProperty",16,8}});
+    f.Put(addr(30)+144, int32_t{31}); f.Put(addr(30)+148, int32_t{1});
+    f.AddFields(23, {{"EntryPointConfigMap","MapProperty",128,80},{"OwnerCharacter","ObjectProperty",208,8},
+                     {"CameraSystem","ObjectProperty",216,8}});
+    f.Put(addr(32)+208,addr(31));
+    f.Put(addr(32)+216,addr(30));
+    f.AddFields(24, {{"ID","NameProperty",8,8}});
+    f.AddFields(25, {{"bAttachToSocket","BoolProperty",0,1},{"AttachSocketName","NameProperty",8,8}});
+    f.AddFields(26, {{"bAttachSocket","BoolProperty",0,1},{"AttachSocket","NameProperty",8,8}});
+    f.Object(42,"SPCameraSpeedModifyEntryPointConfigStruct",21,10);
+    f.Object(43,"CameraBasicConfig",21,10);
+    f.Object(44,"SPZoomInputEntryPointExtConfig",21,10);
+    f.Put(addr(42)+0x58,int32_t{312});
+    f.Put(addr(43)+0x58,int32_t{88});
+    f.Put(addr(44)+0x58,int32_t{184});
+    f.AddFields(42, {{"bIsDefaultRunning","BoolProperty",0,1},{"bEnableSpeedModify","BoolProperty",8,1},{"DefaultCamera","StructProperty",16,88},
+                     {"ZoomCfg","StructProperty",104,184},{"bAttachToSocket","BoolProperty",288,1},
+                     {"AttachSocketName","NameProperty",296,8},{"SpeedAccInterpSpeed","FloatProperty",304,4},
+                     {"SpeedDccInterpSpeed","FloatProperty",308,4}});
+    f.AddFields(43, {{"SpringLength","FloatProperty",0,4},{"DefaultFOV","FloatProperty",4,4},
+                     {"SocketOffset","StructProperty",8,24},{"TargetOffset","StructProperty",32,24},
+                     {"ActorOffset","StructProperty",56,24},{"bEnableHorizontalLag","BoolProperty",80,1}});
+    f.AddFields(44, {{"bZoomEnabled","BoolProperty",0,1},{"CloseCamera","StructProperty",8,88},
+                     {"MidCamera","StructProperty",96,88}});
+    static std::vector<uint64_t> profiles(60);
+    const float stock_rates[]{2.f, .5f};
+    std::memcpy(&profiles[58], stock_rates, sizeof(stock_rates));
+    profiles[20] = profiles[21] = profiles[33] = 1;
+    for (int i : {22,34,45}) {
+        const float initial[] = {i == 22 ? 220.f : 150.f, 60.f};
+        std::memcpy(&profiles[i], initial, sizeof(initial));
+        profiles[i+10] = 1;
+    }
+    profiles[4] = 1;
+    profiles[5] = 77; // An existing attachment name belongs to the game.
+    const auto original = profiles;
+    const auto data = Fixture::base+0xa0000;
+    f.Put(addr(32)+128, capture::Array{data,6,6});
+    f.Put(addr(32)+144,uint32_t{31});
+    f.Put(addr(32)+168,int32_t{6}); f.Put(addr(32)+172,int32_t{128});
+    const std::array keys{"EP_EXPLORE_VELOCITY_STATE","EP_EXPLORE_STRAFE_VELOCITY_STATE",
+        "EP_IN_BATTLE_VELOCITY_STATE","EP_IN_BATTLE_STRAFE_STATE","EP_PHOTO_STATE_FIRST_PERSON","EP_EXPLORE_SPEED_MODIFY"};
+    for (size_t i = 0; i < keys.size(); ++i) {
+        Player::Slot slot{};
+        const auto key = f.Name(keys[i]);
+        std::memcpy(slot.key+8,&key,sizeof(key));
+        slot.instance = reinterpret_cast<uintptr_t>(profiles.data()+4*i);
+        slot.type = addr(i == 5 ? 42 : i < 2 ? 25 : 26);
+        f.Put(data + i * sizeof(slot),slot);
+    }
+    for (const auto* key : Player::keys) f.Name(key);
+    f.Put(Fixture::base + 0x18c, f.cursor);
+    capture::Session session(Read, {{Fixture::base + 0x100,0x100}},Fixture::base,f.data.size(),true);
+    for (unsigned i = 0; i < 1000 && !session.Done(); ++i) session.Step();
+    const auto reader = +[](uintptr_t p, void* dest, size_t count) {
+        const auto base = reinterpret_cast<uintptr_t>(profiles.data());
+        if (p >= base && p + count <= base + profiles.size()*sizeof(uint64_t)) {
+            std::memcpy(dest,reinterpret_cast<void*>(p),count); return true;
+        }
+        return Read(p,dest,count);
+    };
+    capture::Session view(reader, {},Fixture::base,f.data.size());
+    // A cold title-screen scan sees neither the local pawn nor its proxy.
+    f.Put(addr(30)+148,int32_t{0});
+    f.Put(addr(32)+8,uint32_t{0x10});
+    view.BeginCameraBinding(&session, true);
+    for (unsigned i = 0; i < 1000 && !view.Done(); ++i) view.Step();
+    Player player;
+    player.Bind(view, {});
+    assert(!player.actor.address && !player.NeedsPlayerRefresh());
+    f.Put(addr(30)+148,int32_t{1});
+    f.Put(addr(32)+8,uint32_t{0});
+    player.Bind(view, {});
+    assert(player.actor.address == addr(31) && player.avatar.address == addr(33) && !player.proxy.address);
+    assert(player.NeedsPlayerRefresh());
+    assert(!player.NeedsPlayerRefresh()); // No continuous scan when unavailable.
+    capture::Session refreshed(Read, {},Fixture::base,f.data.size());
+    refreshed.BeginCameraBinding(&view, true, false);
+    for (unsigned i = 0; i < 1000 && !refreshed.Done(); ++i) refreshed.Step();
+    player.Bind(refreshed, {});
+    assert(player.proxy.address == addr(32) && !player.NeedsPlayerRefresh());
+    player.proxy = {};
+    assert(player.NeedsPlayerRefresh()); // A later loss can recover again.
+    player = {};
+    assert(Player::DitherTargets(view) == "body=1 PlayerCameraManager, arm=0");
+    f.Put(fade_set+52,int32_t{3});
+    assert(Player::DitherTargets(view) == "body=unknown, arm=0");
+    assert(player.FindNames(view) && player.names[Player::Head] == f.Name("head"));
+    player.actor = Player::ControllerPawn(view);
+    assert(player.actor.address == addr(31));
+    player.proxy = Player::Identity(view, addr(32));
+    player.anchor = f.Name("soc_cm_head");
+    assert(!player.Attach(view)); // A camera helper is not the head.
+    player.anchor = player.names[Player::Head];
+    f.Put(addr(32)+144,uint32_t{29}); // An unoccupied slot still contains stale bytes.
+    assert(!player.Attach(view) && player.edits.empty());
+    f.Put(addr(32)+144,uint32_t{63});
+    assert(player.Attach(view) && player.edits.size()==6 && !profiles[20] && !profiles[21]);
+    assert(profiles[56] == 1 && profiles[57] == player.anchor);
+    const auto* rates = reinterpret_cast<const unsigned char*>(&profiles[58]);
+    assert(capture::At<float>(rates,0) == Player::ramp_in
+        && capture::At<float>(rates,4) == Player::ramp_out);
+    assert(!profiles[33] && player.Current(view));
+    for (int i : {22,34,45}) {
+        const auto* values = reinterpret_cast<const unsigned char*>(&profiles[i]);
+        assert(capture::At<float>(values,0)==0 && capture::At<float>(values,4)==90);
+        assert(std::abs(capture::At<double>(values,56)-3.6)<1e-6 && capture::At<double>(values,8)==0 && !profiles[i+10]);
+        assert(capture::At<double>(values,24)>0 && capture::At<double>(values,24)+capture::At<double>(values,72)==4);
+    }
+    profiles[21] = 1;
+    profiles[34] = original[34];
+    assert(player.Current(view));
+    profiles[21] = 0;
+    assert(player.Current(view));
+    profiles[45] = 123; // Preserve a game-side change to the mid profile on detach.
+    for (int i = 0; i < 4; ++i) assert(profiles[i*4] == 1 && profiles[i*4+1] == player.anchor);
+    assert(!profiles[16] && !profiles[17]);
+    profiles[5] = 123; // The game has retargeted one state.
+    assert(player.Detach(view) && profiles[21] == 1 && profiles[5] == 123 && profiles[4] == 1);
+    for (int i : {0,2,3}) assert(!profiles[i*4] && !profiles[i*4+1]);
+    for (int i = 20; i < 59; ++i) assert(profiles[i] == (i == 45 ? 123 : original[i]));
+
+    player.avatar = Player::Identity(view,addr(33));
+    player.body = Player::Identity(view,addr(34));
+    player.socket_location = Player::Identity(view,addr(49));
+    player.exists = Player::Identity(view,addr(53));
+    player.anchor = player.names[Player::Head];
+    player.location_ready = true;
+    static double scale = 1;
+    static bool eyes_present = true, tip_present = true, corners = false, collapsed = false, trailing = false;
+    player.event = +[](uintptr_t object, uintptr_t method, void* args) {
+        assert(object == Fixture::Address(34));
+        auto* p = static_cast<unsigned char*>(args);
+        const auto key = capture::At<uint64_t>(p,0);
+        const bool left = key == active->Name("eyeBall_l"), right = key == active->Name("eyeBall_r");
+        const bool tip = key == active->Name("head_tip_end");
+        const bool inner_left = key == active->Name("insideeye_l"), inner_right = key == active->Name("insideeye_r");
+        if (method == Fixture::Address(53)) {
+            p[8] = (inner_left || inner_right) ? corners : (left || right) ? eyes_present : !tip || tip_present;
+            return;
+        }
+        assert(method == Fixture::Address(49));
+        Player::Vec point{100,200,75};
+        if (corners && (inner_left || inner_right)) {
+            if (!collapsed) point = {108.19,200+(inner_left ? -1.72 : 1.72),80.03};
+        } else if (corners && (left || right)) {
+            point = {104.12,200+(left ? -2.763 : 2.763),81.07};
+        } else if (tip) point[2] += (corners ? 20.894 : 14)*scale;
+        else if (key == active->Name("neck_01")) point[2] -= 9*scale;
+        else if (left || right) {
+            point[0] += 4*scale;
+            point[1] += (left ? -3 : 3)*scale;
+            point[2] += 5*scale;
+        }
+        if (trailing && key == active->Name("head")) point[0] -= 34;
+        std::memcpy(p+8,point.data(),sizeof(point));
+    };
+    // Refit on a character swap without compounding clearance or changing FOV.
+    for (double ratio : {1., .75, 1.25, 1.}) {
+        scale = ratio;
+        player.FitEyes(view,&eyes);
+        assert(eyes.fov == 96 && eyes.forward == 7*ratio && eyes.height == 5*ratio);
+    }
+    // A wide face with recessed eye pivots. Calibration is independent of
+    // motion. Apply only the measured offset above the head, not the capsule height.
+    corners = true;
+    player.FitEyes(view,&eyes);
+    assert(std::abs(eyes.forward - 9.05) < .001 && std::abs(eyes.height - 6.07) < .001 && eyes.fov == 96);
+    profiles = original;
+    assert(player.Attach(view,eyes) && player.Current(view));
+    assert(profiles[57] == player.anchor && profiles[56] == 1);
+    for (int i = 0; i < 4; ++i) assert(profiles[i*4] == 1 && profiles[i*4+1] == player.anchor);
+    collapsed = true;
+    assert(player.Current(view));
+    assert(player.Detach(view) && profiles == original);
+    collapsed = false; // Refit before hiding the head on a new activation.
+    player.FitCamera(view,&eyes);
+    assert(!player.CheckNeck(view) && player.anchor == player.names[Player::Head]);
+    assert(player.Attach(view,eyes));
+    trailing = true;
+    assert(player.CheckNeck(view) && !player.CheckNeck(view));
+    assert(player.anchor == player.names[Player::Head]); // Detach still owns the original socket.
+    assert(player.Detach(view) && profiles == original);
+    player.FitCamera(view,&eyes);
+    assert(player.anchor == player.names[Player::Neck] && std::abs(eyes.height - 15.07) < .001);
+    assert(std::abs(eyes.forward - 9.05) < .001 && eyes.fov == 96);
+    assert(player.Attach(view,eyes) && player.Current(view) && profiles[57] == player.names[Player::Neck]);
+    assert(player.Detach(view) && profiles == original);
+    trailing = false;
+    player.anchor = player.names[Player::Head];
+    ++player.fitted_body.serial;
+    player.FitCamera(view,&eyes);
+    assert(!player.follow_neck);
+    corners = false;
+    tip_present = false;
+    player.FitEyes(view,&eyes);
+    assert(eyes.forward == 7);
+    eyes_present = false;
+    scale = .75;
+    player.FitEyes(view,&eyes);
+    assert(eyes.fov == 96 && eyes.forward == 4.5 && eyes.height == 3);
+    player.component = Player::Identity(view,addr(52));
+    player.component_ready = true;
+    player.anchor = player.names[Player::Head];
+    player.event = +[](uintptr_t object, uintptr_t fn, void* args) {
+        const auto address = Fixture::Address;
+        auto* p = static_cast<unsigned char*>(args);
+        assert(fn == address(52) && object == address(31));
+        const auto part = address(capture::At<uintptr_t>(p,0) == address(28) ? 33 : 32);
+        std::memcpy(p+8, &part, 8);
+    };
+    assert(player.Component(view,"SPPawnAvatarComponent").address == addr(33));
+    assert(player.Component(view,"SPCameraProxyComponent").address == addr(32));
+    player.part = Player::Identity(view,addr(39));
+    player.visible = Player::Identity(view,addr(40));
+    player.visibility = Player::Identity(view,addr(41));
+    player.hide_ready = player.bone_ready = true;
+    player.anchor = player.names[Player::Head];
+    player.hide_bone = Player::Identity(view, addr(53));
+    player.show_bone = Player::Identity(view, addr(54));
+    player.bone_hidden = Player::Identity(view, addr(55));
+    static bool skull = false;
+    static std::map<uintptr_t,bool> shown{{addr(34),true},{addr(35),true},{addr(36),false},{addr(37),true},{addr(38),true}};
+    player.event = +[](uintptr_t mesh, uintptr_t fn, void* args) {
+        auto* p = static_cast<unsigned char*>(args);
+        if (fn == Fixture::Address(53) || fn == Fixture::Address(54) || fn == Fixture::Address(55)) {
+            assert(mesh == Fixture::Address(34) && capture::At<uint64_t>(p,0) == active->Name("head"));
+            if (fn == Fixture::Address(55)) p[8] = skull;
+            else if (fn == Fixture::Address(53)) { assert(!skull && p[8] == 0); skull = true; }
+            else { assert(skull); skull = false; }
+        } else if (fn == Fixture::Address(39)) {
+            const auto part = capture::At<uint64_t>(p,0);
+            const auto target = Fixture::Address(part == active->Name("Face") ? 35 : part == active->Name("Hair") ? 36 :
+                part == active->Name("Hat") ? 37 : part == active->Name("Hair2") ? 38 : 34);
+            std::memcpy(p+8,&target,8);
+        } else if (fn == Fixture::Address(40)) *p = shown.at(mesh);
+        else { assert(fn == Fixture::Address(41) && p[1] == 0); shown.at(mesh) = *p != 0; }
+    };
+    player.anchor = player.names[Player::Neck];
+    player.HideHead(view);
+    assert(skull && player.owns_head);
+    player.HideHead(view);
+    assert(player.hidden.size()==2 && !shown.at(addr(35)) && !shown.at(addr(37)));
+    assert(shown.at(addr(34)) && shown.at(addr(38)));
+    f.Put(Fixture::base + 0x20000 + 37*sizeof(capture::Slot) + offsetof(capture::Slot,serial),int32_t{2});
+    assert(player.RestoreHead(view) && shown.at(addr(35)) && !shown.at(addr(36)) && !shown.at(addr(37)));
+    assert(!skull && !player.owns_head);
+    skull = true; // A game-owned hide is never undone.
+    player.HideHead(view);
+    assert(!player.owns_head && player.RestoreHead(view) && skull);
+}
 int main() {
+    CheckPlayerView();
+    CheckFirstPerson(false);
+    CheckFirstPerson(true);
     for (bool preserved : {false,true}) for (bool compact : {false,true}) {
         Fixture fixture(preserved,compact);
         const auto [status, lines] = Run(&fixture);

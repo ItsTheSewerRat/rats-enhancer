@@ -15,6 +15,8 @@
 #include <unordered_map>
 #include <vector>
 
+namespace silverpalace::camera { struct PlayerView; }
+
 namespace silverpalace::ui_capture {
 using ReadMemory = bool (*)(uintptr_t, void*, size_t);
 struct Range { uintptr_t address; size_t size; };
@@ -68,23 +70,31 @@ public:
         : read_(reader), ranges_(ranges), image_(image), image_size_(image_size), root_only_(root_only) {}
     // Reuse identities from a completed UI scan, never the UI's session lifetime.
     // If gameplay replaced the camera, keep only the validated reflection roots.
-    void BeginCameraBinding(const Session* source = nullptr) {
+    void BeginCameraBinding(const Session* source = nullptr, bool view = false, bool reuse_objects = true) {
+        view_only_ = view;
         binding_only_ = true;
-        if (!source || !source->root_scan_complete_ || source->image_ != image_
+        if (!source || !(source->root_scan_complete_ || source->camera_complete_) || source->image_ != image_
             || !CheckPair(source->array_address_, source->pool_address_, source->case_names_)) return;
         stage_ = Stage::Objects;
-        if (source->camera_count_ != 1 || source->dither_count_ != 1) return;
+        // The layout belongs to the validated reflection tables, even
+        // when all instance identities need to be reacquired.
+        super_offset_ = source->super_offset_;
+        if (!reuse_objects || source->camera_count_ != 1) return;
+        view_objects_ = source->view_objects_;
+        player_ = source->player_;
         camera_ = source->camera_;
         dither_function_ = source->dither_function_;
-        super_offset_ = source->super_offset_;
         camera_complete_ = true;
-        if (CameraFunctionCurrent() && Path(camera_.type) == "/Script/SPGameFramework.SPCameraGameSystem"
-            && ObjectName(dither_function_.address) == "SetIgnoreDither") {
+        if ((view ? ViewCurrent() : CameraFunctionCurrent() && ObjectName(dither_function_.address) == "SetIgnoreDither")
+            && Path(camera_.type) == "/Script/SPGameFramework.SPCameraGameSystem") {
+            camera_count_ = 1;
             Finish("Reused camera identities");
             return;
         }
         camera_complete_ = false;
         camera_ = dither_function_ = {};
+        view_objects_ = {};
+        player_ = {};
     }
     const Identity& Camera() const { return camera_; }
     bool CameraCurrent() {
@@ -95,6 +105,46 @@ public:
         Object function{};
         return CameraCurrent() && dither_function_.address && CurrentCameraObject(dither_function_)
             && Live(dither_function_.address, &function) && function.outer == camera_.type;
+    }
+    enum ViewObject : size_t { Start, Stop, Config, Bone };
+    const Identity& View(ViewObject role) const { return view_objects_[role]; }
+    bool ViewCurrent() {
+        if (!CameraCurrent()) return false;
+        for (size_t i = 0; i < view_objects_.size(); ++i) {
+            const auto& id = view_objects_[i];
+            Object object{};
+            if (!id.address || !CurrentCameraObject(id) || !Live(id.address, &object)
+                || (i <= Stop && object.outer != camera_.type)) return false;
+        }
+        return true;
+    }
+    const auto& ViewProperties(ViewObject role) { return Properties(View(role).address); }
+    bool ViewSize(ViewObject role, int32_t expected) {
+        int32_t size = 0;
+        return Value(View(role).address + super_offset_ + 0x18, &size) && size == expected;
+    }
+    bool ViewSignature(ViewObject role, size_t count) {
+        const auto& fields = ViewProperties(role);
+        if (fields.size() != count) return false;
+        for (const auto& [name, field] : fields) {
+            constexpr uint64_t parameter = 0x80, output = 0x100, result = 0x400, reference = 0x8000000, constant = 0x2;
+            if (field.owner != View(role).address || !(field.flags & parameter)) return false;
+            if (name == "ReturnValue") {
+                if ((field.flags & (result | output | reference)) != (result | output)) return false;
+            } else if ((field.flags & result) || ((field.flags & (output | reference)) && !(field.flags & constant))) return false;
+        }
+        return true;
+    }
+    std::optional<uint32_t> ViewFlags(ViewObject role, const std::vector<uintptr_t>& entries, const Property& result) {
+        const auto end = static_cast<uint16_t>(result.offset + result.size);
+        const auto count = static_cast<uint8_t>(ViewProperties(role).size());
+        // UFunction can exclude tail padding from ParmsSize.
+        constexpr uint32_t has_out = 0x400000;
+        auto flags = FunctionFlags(View(role), entries, count, end, has_out);
+        if (!flags && (end % 8)) flags = FunctionFlags(View(role), entries, count, static_cast<uint16_t>((end+7)&~7), has_out);
+        uint16_t offset = 0;
+        if (!flags || !Value(View(role).address + *flags + 8, &offset) || offset != result.offset) return {};
+        return flags;
     }
     bool CameraSignature() {
         if (!CameraFunctionCurrent()) return false;
@@ -112,20 +162,25 @@ public:
     // Read the UFunction's own reflected extent. Its native entry must be one
     // of the camera registrations, never the same-named metadata constructor.
     std::optional<uint32_t> CameraFunctionFlagsOffset(const std::vector<uintptr_t>& entries) {
+        if (!CameraSignature()) return {};
+        return FunctionFlags(dither_function_, entries, 2, 2, 0x4000000);
+    }
+    std::optional<uint32_t> FunctionFlags(const Identity& fn, const std::vector<uintptr_t>& entries,
+                                          uint8_t count, uint16_t extent, uint32_t extra) {
         int32_t size = 0;
         std::array<unsigned char, 512> bytes{};
-        if (!CameraSignature() || !Value(dither_function_.type + super_offset_ + 0x18, &size)
+        if (!Value(fn.type + super_offset_ + 0x18, &size)
             || size <= 0 || static_cast<size_t>(size) > bytes.size()
-            || !Read(dither_function_.address, bytes.data(), size)) return {};
+            || !Read(fn.address, bytes.data(), size)) return {};
         std::optional<uint32_t> offset;
         bool native = false;
         for (uint32_t i = super_offset_ + 0x20; i + 8 <= static_cast<uint32_t>(size); i += 4) {
-            // FUNC_Native, FUNC_Public, FUNC_BlueprintCallable. Reject static,
-            // networked and event functions even if both parameters match.
-            constexpr uint32_t required = 0x400 | 0x20000 | 0x4000000;
+            // Require public native methods. State modifiers return a handle or bool
+            // and lack the BlueprintCallable flag used by the dither method.
+            const uint32_t required = 0x400 | 0x20000 | extra;
             const auto flags = At<uint32_t>(bytes.data(), i);
             if ((flags & (required | 0x2000 | 0x40 | 0x800)) == required
-                && bytes[i+4] == 2 && At<uint16_t>(bytes.data(), i+6) == 2) {
+                && bytes[i+4] == count && At<uint16_t>(bytes.data(), i+6) == extent) {
                 if (offset) return {};
                 offset = i;
             }
@@ -315,7 +370,14 @@ private:
     bool camera_complete_ = false;
     Identity camera_{}, dither_function_{};
     unsigned camera_count_ = 0, dither_count_ = 0;
-    bool binding_only_ = false;
+    friend struct silverpalace::camera::PlayerView;
+    struct PlayerObjects {
+        std::map<std::string, Identity> types;
+        std::vector<Identity> proxies, avatars;
+    } player_;
+    bool binding_only_ = false, view_only_ = false;
+    std::array<Identity, 4> view_objects_{};
+    std::array<unsigned, 4> view_counts_{};
     uintptr_t camera_class_ = 0;
     bool CurrentCameraObject(const Identity& id) {
         if (!camera_complete_) return false;
@@ -529,15 +591,59 @@ private:
             if (binding_only_ && (object.flags & 0x30)) continue;
             const auto kind = ClassName(object.type);
             if (root_only_ || binding_only_) {
+                if (!(object.flags & 0x30)) {
+                    const Identity id{slot.object, object.index, slot.serial, object.type};
+                    if (kind == "SPCameraProxyComponent") player_.proxies.push_back(id);
+                    if (kind == "SPPawnAvatarComponent") player_.avatars.push_back(id);
+                    if (kind == "ScriptStruct" || kind == "Class") {
+                        const auto name = Name(object.name, object.number);
+                        if ((name == "SPCameraSystemContext" || name == "SPCameraCoreModule"
+                             || name == "SPCameraRoleSlotManageModule" || name == "SP_EntryPointID"
+                             || name == "SPPawnAvatarComponent" || name == "SPCameraProxyComponent"
+                             || name == "CameraBasicConfig" || name == "SPZoomInputEntryPointExtConfig"
+                             || name == "SPCameraCollisionModule")
+                            && ObjectName(object.outer) == "/Script/SPGameFramework") player_.types[name] = id;
+                    }
+                    if (kind == "Function") {
+                        const auto owner = ClassName(object.outer);
+                        if (owner == "SceneComponent" || owner == "SPPawnAvatarComponent" || owner == "Actor"
+                            || owner == "SkinnedMeshComponent") {
+                            const auto name = Name(object.name, object.number);
+                            if ((name == "GetSkeletalMeshPartComponent" && Path(object.outer) == "/Script/SPGameFramework.SPPawnAvatarComponent")
+                                || (name == "GetBoneIndex"
+                                    && Path(object.outer) == "/Script/Engine.SkinnedMeshComponent")
+                                || ((name == "HideBoneByName" || name == "UnHideBoneByName" || name == "IsBoneHiddenByName")
+                                    && Path(object.outer) == "/Script/Engine.SkinnedMeshComponent")
+                                || (name == "GetComponentByClass" && Path(object.outer) == "/Script/Engine.Actor")
+                                || ((name == "IsVisible" || name == "SetVisibility" || name == "DoesSocketExist"
+                                     || name == "GetSocketLocation")
+                                    && Path(object.outer) == "/Script/Engine.SceneComponent")) player_.types[name] = id;
+                        }
+                    }
+                }
                 // Class objects normally precede their functions. Resolve the
                 // owner name lazily if the registration order is reversed.
                 if (kind == "Function") {
                     if ((object.outer == camera_class_ || (!camera_class_ && ClassName(object.outer) == "SPCameraGameSystem"))
-                        && Name(object.name, object.number) == "SetIgnoreDither"
                         && Path(object.outer) == "/Script/SPGameFramework.SPCameraGameSystem") {
-                        dither_function_ = ++dither_count_ == 1 ? Identity{slot.object, object.index, slot.serial, object.type} : Identity{};
+                        const auto name = Name(object.name, object.number);
+                        const Identity id{slot.object, object.index, slot.serial, object.type};
+                        if (name == "SetIgnoreDither") dither_function_ = ++dither_count_ == 1 ? id : Identity{};
+                        if (name == "EnableStateEntryPointModify" || name == "StopStateEntryPointModify") {
+                            const auto role = name == "EnableStateEntryPointModify" ? Start : Stop;
+                            view_objects_[role] = ++view_counts_[role] == 1 ? id : Identity{};
+                        }
                     }
                     continue;
+                }
+                if (kind == "ScriptStruct") {
+                    const auto name = Name(object.name, object.number);
+                    if ((name == "SPCameraStateOverrideConfig" || name == "SPCameraBoneOverrideConfig")
+                        && ObjectName(object.outer) == "/Script/SPGameFramework") {
+                        const auto role = name == "SPCameraStateOverrideConfig" ? Config : Bone;
+                        view_objects_[role] = ++view_counts_[role] == 1
+                            ? Identity{slot.object, object.index, slot.serial, object.type} : Identity{};
+                    }
                 }
                 if (kind == "Class" && Name(object.name, object.number) == "SPCameraGameSystem"
                     && ObjectName(object.outer) == "/Script/SPGameFramework") camera_class_ = slot.object;
@@ -569,12 +675,12 @@ private:
         if (visited_ != static_cast<size_t>(array_.count)) return;
         if (binding_only_) {
             camera_complete_ = true;
-            if (CameraFunctionCurrent()) {
+            if (view_only_ ? ViewCurrent() : CameraFunctionCurrent()) {
                 // Derive the field layout from this function alone, independent of UMG.
                 for (uint32_t offset : {0x40u, 0x48u}) {
                     super_offset_ = offset;
                     properties_.clear();
-                    if (CameraSignature()) break;
+                    if (view_only_ ? ViewProperties(Start).contains("ModifyConfig") : CameraSignature()) break;
                 }
             }
             Finish("Camera lookup complete");

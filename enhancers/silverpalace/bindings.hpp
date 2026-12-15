@@ -59,6 +59,14 @@ struct Bindings {
     uintptr_t hover = 0, focus = 0, descendants = 0;
     uintptr_t paint_geometry = 0;
     std::vector<uintptr_t> navigation, in_fight, ignore_dither;
+    std::vector<uintptr_t> add_view, remove_view, mesh_part, mesh_visible, mesh_visibility, socket_exists;
+    std::vector<uintptr_t> component_by_class, socket_location;
+    std::vector<uintptr_t> hide_bone, show_bone, bone_hidden;
+    std::vector<uintptr_t> bone_index;
+    bool visual_bone_option = false;
+    uint8_t high_priority_view_tag = 0;
+    std::array<uint8_t, 4> view_states{};
+    uint8_t view_tag = 0;
     uint8_t dither_reason = 0;
     uintptr_t lua_hover = 0, lua_keyboard = 0, lua_capture = 0;
 
@@ -91,7 +99,13 @@ struct Bindings {
         };
         unsigned widgets = 0, lua = 0, tables = 0;
         navigation.clear(); in_fight.clear(); ignore_dither.clear();
-        dither_reason = 0;
+        add_view.clear(); remove_view.clear(); view_states = {}; view_tag = 0;
+        mesh_part.clear(); mesh_visible.clear(); mesh_visibility.clear(); socket_exists.clear();
+        component_by_class.clear(); socket_location.clear();
+        hide_bone.clear(); show_bone.clear(); bone_hidden.clear();
+        bone_index.clear();
+        visual_bone_option = false;
+        high_priority_view_tag = dither_reason = 0;
         uintptr_t callback = 0;
         for (size_t i = 0; i + 3 < words.size(); ++i) {
             // The console manager shares one implementation across three
@@ -103,10 +117,23 @@ struct Bindings {
                 && check(words[i+10]))
                 callback = ++tables == 1 ? words[i+10] : 0;
             if (!data.Contains(words[i])) continue;
+            if (named(i, "PBO_None") && !words[i+1] && named(i+2, "PBO_Term") && words[i+3] == 1)
+                visual_bone_option = true;
             // Keep the camera override independent of dialogue and homestead.
             if (words[i+1] && words[i+1] <= 255 && !(words[i+1] & (words[i+1]-1))
                 && named(i, "ECameraIgnoreDitherReason::CameraDebugger"))
                 dither_reason = static_cast<uint8_t>(words[i+1]);
+            if (words[i+1] && words[i+1] <= 255 && data.Contains(words[i])) {
+                constexpr std::array states{
+                    "EModifyCameraStateAvailableEPID::VELOCITY_EXPLORE",
+                    "EModifyCameraStateAvailableEPID::EXPLORE_STRAFE",
+                    "EModifyCameraStateAvailableEPID::VELOCITY_BATTLE",
+                    "EModifyCameraStateAvailableEPID::STRAFE_BATTLE"};
+                for (size_t j = 0; j < states.size(); ++j)
+                    if (named(i, states[j])) view_states[j] = static_cast<uint8_t>(words[i+1]);
+                if (named(i, "EStateModifyTag::PlayerSkillModify")) view_tag = static_cast<uint8_t>(words[i+1]);
+                if (named(i, "EStateModifyTag::PlayerSkillModify_HighPri")) high_priority_view_tag = static_cast<uint8_t>(words[i+1]);
+            }
             if (!code.Contains(words[i+1]) && words[i+1]) continue;
             const auto nearby = [&](std::string_view name) {
                 for (size_t distance = 2; distance <= 32; distance += 2) {
@@ -118,14 +145,30 @@ struct Bindings {
             const bool focus_widget = named(i, "GetCurrentFocusWidget") && nearby("HandleVirtualCursorBeforeTravel");
             const bool dither = named(i, "SetIgnoreDither") && nearby("ResetStrafeCameraOnVehicle")
                 && nearby("StopStateEntryPointModify");
-            if (code.Contains(words[i+1]) && (fight || focus_widget || dither)) {
+            const bool add = named(i, "EnableStateEntryPointModify") && nearby("EnableStateEntryPointModifyByPreset")
+                && nearby("GetArmOrigin");
+            const bool remove = named(i, "StopStateEntryPointModify") && nearby("ResetAllCameraState")
+                && nearby("UnMarkResetCameraRotation");
+            std::vector<uintptr_t>* view_method = nullptr;
+            if (named(i, "GetSkeletalMeshPartComponent") && nearby("HasPawnPartVisibilityGroup")) view_method = &mesh_part;
+            if (named(i, "IsVisible") && nearby("IsSimulatingPhysics")) view_method = &mesh_visible;
+            if (named(i, "SetVisibility") && nearby("SetWorldScale3D")) view_method = &mesh_visibility;
+            if (named(i, "DoesSocketExist") && nearby("GetAllSocketNames")) view_method = &socket_exists;
+            if (named(i, "HideBoneByName") && nearby("IsBoneHiddenByName")) view_method = &hide_bone;
+            if (named(i, "IsBoneHiddenByName") && nearby("HideBoneByName")) view_method = &bone_hidden;
+            if (named(i, "UnHideBoneByName") && nearby("TransformToBoneSpace")) view_method = &show_bone;
+            if (named(i, "GetBoneIndex") && nearby("FindClosestBone_K2")) view_method = &bone_index;
+            if (named(i, "GetComponentByClass") && nearby("GetComponentsByInterface")) view_method = &component_by_class;
+            if (named(i, "GetSocketLocation") && nearby("GetSocketQuaternion")) view_method = &socket_location;
+            if (code.Contains(words[i+1]) && (fight || focus_widget || dither || add || remove || view_method)) {
                 // Constructors and exec methods can share names. Keep the
                 // candidates until their return contracts can be checked.
                 const auto rva = words[i+1] - base;
                 const auto it = std::lower_bound(functions.begin(), functions.end(), rva,
                     [](const auto& entry, uintptr_t key) { return entry.BeginAddress < key; });
                 if (it != functions.end() && it->BeginAddress == rva && it->EndAddress > rva)
-                    (dither ? ignore_dither : fight ? in_fight : navigation).push_back(words[i+1]);
+                    (view_method ? *view_method : add ? add_view : remove ? remove_view : dither ? ignore_dither : fight ? in_fight : navigation)
+                        .push_back(words[i+1]);
             }
             const bool native = named(i, "IsInViewport") && nearby("IsRendered") && nearby("IsVisible")
                 && nearby("K2_AddFieldValueChangedDelegate") && nearby("RemoveFromParent")
