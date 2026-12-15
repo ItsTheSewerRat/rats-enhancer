@@ -9,6 +9,14 @@
 namespace silverpalace::hdr {
 using namespace reshade::api;
 inline std::atomic_bool add_widgets = false, drain = false;
+// A list that started before the toggle has incomplete binding history.
+// Finish any pending HUD copy on disable and resume on a fresh command list.
+inline std::atomic_uint64_t generation{0};
+void Enable(bool enabled) {
+    if (enabled && !add_widgets && !drain) ++generation;
+    add_widgets = enabled;
+}
+bool Tracking() { return add_widgets || drain; }
 inline std::atomic<const char*> stage = "Waiting for HDR10 UI composite";
 enum class Draw { other, world, composite };
 struct Shader {
@@ -62,15 +70,18 @@ struct Layer {
     Microsoft::WRL::ComPtr<ID3D12Resource> texture;
     Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> heap;
     D3D12_CPU_DESCRIPTOR_HANDLE view{};
+    Surface verified{};
     bool Ensure(ID3D12Device* dev, const Surface& ui) {
+        if (texture && ui.SameResource(verified) && ui.SameSize(verified)) return true;
         const auto src = reinterpret_cast<ID3D12Resource*>(ui.handle)->GetDesc();
         if (src.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || src.MipLevels != 1 ||
             src.DepthOrArraySize != 1 || src.SampleDesc.Count != 1 || src.Width != ui.w || src.Height != ui.h ||
             (src.Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET) == 0 ||
             (src.Format != DXGI_FORMAT_B8G8R8A8_UNORM && src.Format != DXGI_FORMAT_B8G8R8A8_TYPELESS)) return false;
         if (texture) {
-            const auto desc = texture->GetDesc();
-            return desc.Width == ui.w && desc.Height == ui.h;
+            if (!verified.SameSize(ui)) return false;
+            verified = ui;
+            return true;
         }
         const D3D12_DESCRIPTOR_HEAP_DESC hd{D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 1, D3D12_DESCRIPTOR_HEAP_FLAG_NONE, 0};
         if (!heap && FAILED(dev->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&heap)))) return false;
@@ -83,9 +94,20 @@ struct Layer {
                 D3D12_RESOURCE_STATE_RENDER_TARGET, &clear, IID_PPV_ARGS(&texture)))) return false;
         view = heap->GetCPUDescriptorHandleForHeapStart();
         dev->CreateRenderTargetView(texture.Get(), nullptr, view);
+        verified = ui;
         return true;
     }
 };
+// Reject unrelated draws before taking the device lock. Never clear a bit
+// on PSO destruction: collisions are resolved by the exact pipeline map.
+inline std::array<std::atomic<uint64_t>, 64> pipeline_mask{};
+constexpr uint32_t PipelineHash(uint64_t handle) {
+    return static_cast<uint32_t>((handle * 0x9E3779B97F4A7C15ull) >> 52);
+}
+bool MayTrack(uint64_t handle) {
+    const auto hash = PipelineHash(handle);
+    return (pipeline_mask[hash >> 6].load(std::memory_order_acquire) & (uint64_t{1} << (hash & 63))) != 0;
+}
 struct __declspec(uuid("bc2318bc-9948-471c-98d9-84d140c73d2b")) Device {
     std::shared_mutex mutex;
     std::unordered_map<uint64_t, Surface> textures, views;
@@ -106,7 +128,9 @@ struct __declspec(uuid("bc2318bc-9948-471c-98d9-84d140c73d2b")) Device {
 struct __declspec(uuid("3b23e3cb-bcda-4021-8123-a7962c63ab41")) Command {
     uint64_t pipeline = 0, target = 0, depth = 0, layout = 0;
     std::array<descriptor_table, 64> tables{};
-    bool pass = false, tracking = add_widgets || drain;
+    uint64_t valid_tables = 0;
+    uint64_t recording = generation.load();
+    bool pass = false;
 };
 void Start(device* dev) {
     if (dev->get_api() == device_api::d3d12)
@@ -129,12 +153,20 @@ void End(command_list* cmd) {
         cmd->destroy_private_data<Command>();
 }
 void Reset(command_list* cmd) {
-    if (auto* c = cmd->get_private_data<Command>())
-        *c = {};
+    if (!Tracking()) return;
+    if (auto* c = cmd->get_private_data<Command>()) {
+        c->recording = generation.load();
+        c->pipeline = c->target = c->depth = c->layout = c->valid_tables = 0;
+        c->pass = false;
+    }
 }
 void AddResource(device* dev, const resource_desc& desc, const subresource_data*, resource_usage, resource r) {
     if (desc.type != resource_type::texture_2d || desc.texture.samples > 1 || desc.texture.depth_or_layers != 1)
         return;
+    // Keep typeless resources too. The final interpretation comes from the view.
+    const auto family = format_to_typeless(desc.texture.format);
+    if (family != format::unknown && family != format::r32_g8_typeless && family != format::r10g10b10a2_typeless
+        && family != format::b8g8r8a8_typeless) return;
     if (auto* d = dev->get_private_data<Device>()) {
         std::unique_lock lock(d->mutex);
         d->textures[r.handle] = {r.handle, ++d->seq, desc.texture.width, desc.texture.height,
@@ -154,9 +186,13 @@ void AddView(device* dev, resource res, resource_usage, const resource_view_desc
             auto s = it->second;
             if (desc.format != format::unknown)
                 s.fmt = static_cast<uint32_t>(desc.format);
-            d->views[view.handle] = s;
-        } else
-            d->views.erase(view.handle);
+            if (s.UsedView()) {
+                d->views[view.handle] = s;
+                return;
+            }
+        }
+        // A descriptor handle may be overwritten with an unrelated format.
+        d->views.erase(view.handle);
     }
 }
 void DropView(device* dev, resource_view v) {
@@ -247,8 +283,11 @@ void AddPso(device* dev, pipeline_layout layout, uint32_t n, const pipeline_subo
     }
     std::unique_lock lock(d->mutex);
     d->pipelines[pso.handle] = tracked;
+    const auto hash = PipelineHash(pso.handle);
+    pipeline_mask[hash >> 6].fetch_or(uint64_t{1} << (hash & 63), std::memory_order_release);
 }
 void DropPso(device* dev, pipeline pso) {
+    if (!MayTrack(pso.handle)) return;
     if (auto* d = dev->get_private_data<Device>()) {
         std::unique_lock lock(d->mutex);
         auto node = d->pipelines.extract(pso.handle);
@@ -258,7 +297,7 @@ void DropPso(device* dev, pipeline pso) {
     }
 }
 void Bind(command_list* cmd, pipeline_stage stages, pipeline pso) {
-    if (!(static_cast<uint32_t>(stages) & static_cast<uint32_t>(pipeline_stage::pixel_shader)))
+    if (!Tracking() || !(static_cast<uint32_t>(stages) & static_cast<uint32_t>(pipeline_stage::pixel_shader)))
         return;
     if (auto* c = cmd->get_private_data<Command>()) {
         c->pipeline = pso.handle;
@@ -266,18 +305,21 @@ void Bind(command_list* cmd, pipeline_stage stages, pipeline pso) {
 }
 
 void Targets(command_list* cmd, uint32_t n, const resource_view* targets, resource_view depth) {
+    if (!Tracking()) return;
     if (auto* c = cmd->get_private_data<Command>()) {
         c->target = n == 1 && targets ? targets[0].handle : 0;
         c->depth = depth.handle;
     }
 }
 void Pass(command_list* cmd, uint32_t, const render_pass_render_target_desc*, const render_pass_depth_stencil_desc*) {
+    if (!Tracking()) return;
     if (auto* c = cmd->get_private_data<Command>()) {
         c->pass = true;
         c->target = 0;
     }
 }
 void EndPass(command_list* cmd) {
+    if (!Tracking()) return;
     if (auto* c = cmd->get_private_data<Command>())
         c->pass = false;
 }
@@ -292,21 +334,38 @@ bool Update(device* dev, uint32_t n, const descriptor_table_update* u) {
     auto* d = dev->get_private_data<Device>();
     if (!d)
         return false;
-    for (uint32_t i = 0; i < n; ++i) {
-        auto dest = Locate(dev, u[i].table, u[i].binding);
-        if (!dest.heap)
-            continue;
-        std::unique_lock lock(d->mutex);
-        for (uint32_t j = 0; j < u[i].count; ++j, ++dest.index) {
-            if (u[i].type == descriptor_type::texture_shader_resource_view && u[i].descriptors) {
-                const auto handle = static_cast<const resource_view*>(u[i].descriptors)[j].handle;
-                if (auto v = d->views.find(handle); v != d->views.end()) {
-                    d->descriptors[dest] = v->second;
-                    continue;
+    // A sampler heap cannot contain an SRV. For other writes keep tracking
+    // invalidations even when routing is off, so a hot toggle sees live data.
+    constexpr uint32_t batch = 32;
+    Entry destinations[batch];
+    while (n) {
+        const auto count = (std::min)(n, batch);
+        bool any = false;
+        for (uint32_t i = 0; i < count; ++i) {
+            destinations[i] = u[i].type == descriptor_type::sampler || !u[i].count ? Entry{} : Locate(dev, u[i].table, u[i].binding);
+            any |= destinations[i].heap != 0;
+        }
+        // Keep all ReShade calls outside the device lock.
+        if (any) {
+            std::unique_lock lock(d->mutex);
+            for (uint32_t i = 0; i < count; ++i) {
+                auto dest = destinations[i];
+                if (!dest.heap) continue;
+                const auto* views = u[i].type == descriptor_type::texture_shader_resource_view ?
+                    static_cast<const resource_view*>(u[i].descriptors) : nullptr;
+                for (uint32_t j = 0; j < u[i].count; ++j, ++dest.index) {
+                    if (views) {
+                        if (auto v = d->views.find(views[j].handle); v != d->views.end()) {
+                            d->descriptors[dest] = v->second;
+                            continue;
+                        }
+                    }
+                    d->descriptors.erase(dest);
                 }
             }
-            d->descriptors.erase(dest);
         }
+        u += count;
+        n -= count;
     }
     return false;
 }
@@ -314,39 +373,47 @@ bool Copy(device* dev, uint32_t n, const descriptor_table_copy* entries) {
     auto* d = dev->get_private_data<Device>();
     if (!d)
         return false;
-    for (uint32_t i = 0; i < n; ++i) {
-        auto src = Locate(dev, entries[i].source_table, entries[i].source_binding);
-        auto dst = Locate(dev, entries[i].dest_table, entries[i].dest_binding);
-        if (!dst.heap)
-            continue;
+    constexpr uint32_t batch = 32;
+    Entry sources[batch], destinations[batch];
+    while (n) {
+        const auto count = (std::min)(n, batch);
+        for (uint32_t i = 0; i < count; ++i) {
+            sources[i] = Locate(dev, entries[i].source_table, entries[i].source_binding);
+            destinations[i] = Locate(dev, entries[i].dest_table, entries[i].dest_binding);
+        }
         std::unique_lock lock(d->mutex);
-        for (uint32_t j = 0; j < entries[i].count; ++j, ++src.index, ++dst.index) {
-            auto v = d->descriptors.find(src);
-            if (v == d->descriptors.end())
-                d->descriptors.erase(dst);
-            else {
-                const auto value = v->second;
-                d->descriptors[dst] = value;
+        for (uint32_t i = 0; i < count; ++i) {
+            auto src = sources[i], dst = destinations[i];
+            if (!dst.heap) continue;
+            for (uint32_t j = 0; j < entries[i].count; ++j, ++src.index, ++dst.index) {
+                auto v = d->descriptors.find(src);
+                if (v == d->descriptors.end())
+                    d->descriptors.erase(dst);
+                else {
+                    const auto value = v->second;
+                    d->descriptors[dst] = value;
+                }
             }
         }
+        entries += count;
+        n -= count;
     }
     return false;
 }
 
 void Tables(command_list* cmd, shader_stage stages, pipeline_layout layout, uint32_t first, uint32_t n,
             const descriptor_table* tables) {
+    if (!Tracking() || (stages & shader_stage::pixel) == 0) return;
     auto* c = cmd->get_private_data<Command>();
-    if (!c)
-        return;
-    if (!c->tracking)
-        return;
-    if ((stages & shader_stage::pixel) == 0)
-        return;
+    if (!c) return;
     if (c->layout != layout.handle || !layout.handle)
-        c->tables = {};
+        c->valid_tables = 0;
     c->layout = layout.handle;
-    if (tables && first < c->tables.size())
-        std::copy_n(tables, (std::min)(size_t(n), c->tables.size() - first), c->tables.begin() + first);
+    if (tables && n && first < c->tables.size()) {
+        const auto count = (std::min)(size_t(n), c->tables.size() - first);
+        std::copy_n(tables, count, c->tables.begin() + first);
+        c->valid_tables |= (UINT64_MAX >> (64 - count)) << first;
+    }
 }
 Inputs BoundInputs(const Device& d, const Command& c, Entry first, Entry second) {
     auto out = d.views.find(c.target);
@@ -360,14 +427,15 @@ Inputs BoundInputs(const Device& d, const Command& c, Entry first, Entry second)
 }
 
 Entry Resolve(device* dev, const Command& c, Slot slot) {
-    return slot.root < c.tables.size() ? Locate(dev, c.tables[slot.root], slot.offset) : Entry{};
+    if (slot.root >= c.tables.size() || !(c.valid_tables & (uint64_t{1} << slot.root))) return {};
+    return Locate(dev, c.tables[slot.root], slot.offset);
 }
 
 bool Clear(command_list* cmd, resource_view view, const float* color, uint32_t count, const rect* rects) {
-    if (!add_widgets && !drain) return false;
+    if (!Tracking()) return false;
     auto* c = cmd->get_private_data<Command>();
     auto* d = cmd->get_device()->get_private_data<Device>();
-    if (!c || !d) return false;
+    if (!c || !d || c->recording != generation.load()) return false;
     std::unique_lock lock(d->mutex);
     auto v = d->views.find(view.handle);
     if (v == d->views.end() || !d->ui.SameResource(v->second) || !d->Current(d->ui)) return false;
@@ -395,10 +463,9 @@ bool Clear(command_list* cmd, resource_view view, const float* color, uint32_t c
     return true;
 }
 template <class Issue> bool Route(command_list* cmd, Issue issue) {
-    if (!add_widgets && !drain)
-        return false;
+    if (!Tracking()) return false;
     auto* c = cmd->get_private_data<Command>();
-    if (!c || c->pass || !c->tracking || !c->pipeline)
+    if (!c || c->pass || !c->pipeline || !c->target || !MayTrack(c->pipeline) || c->recording != generation.load())
         return false;
     auto* dev = cmd->get_device();
     auto* d = dev->get_private_data<Device>();
@@ -408,8 +475,6 @@ template <class Issue> bool Route(command_list* cmd, Issue issue) {
     {
         std::shared_lock lock(d->mutex);
         if (!d->pipelines.contains(c->pipeline))
-            return false;
-        if (!c->target)
             return false;
         auto found = d->layouts.find(c->layout);
         if (found == d->layouts.end())

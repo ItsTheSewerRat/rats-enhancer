@@ -152,7 +152,7 @@ void LoadUISettings() {
     if (!hotkeys::Valid(whole_ui_hotkey, true)) whole_ui_hotkey = 0;
     bool labels = false;
     rats::config::Get(kConfigSection, "HDR.WorldLabelLayer", labels);
-    hdr::add_widgets = labels;
+    hdr::Enable(labels);
     WidgetConfig(true);
 }
 bool DrawUI(reshade::api::effect_runtime*, const char* search) {
@@ -192,7 +192,7 @@ bool DrawUI(reshade::api::effect_runtime*, const char* search) {
         ImGui::SeparatorText("HDR UI composition");
         bool enabled = hdr::add_widgets;
         if (ImGui::Checkbox("Add NPC speech bubbles, icons and wall text", &enabled)) {
-            hdr::add_widgets = enabled;
+            hdr::Enable(enabled);
             rats::config::Set(kConfigSection, "HDR.WorldLabelLayer", enabled);
         }
         if (enabled) rats::ui::StatusText(hdr::stage.load());
