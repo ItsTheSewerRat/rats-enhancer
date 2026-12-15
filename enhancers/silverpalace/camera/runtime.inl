@@ -170,6 +170,7 @@ void Tick() {
     const auto now = GetTickCount64();
     if (requested && now < next_check) return;
     const auto report = [](const char* message) {
+        if (status == message) return;
         status = message;
         runtime_log.push_back("Camera dither: " + status);
     };
@@ -200,7 +201,7 @@ void Tick() {
     }
     const auto pawn = camera::PlayerView::ControllerPawn(*session);
     const bool first_person = view::modifier.Active();
-    if (requested && fade.active && fade.Matches(pawn, first_person)) {
+    if (requested && fade.Matches(pawn, first_person, now)) {
         next_check = now + 500;
         return;
     }
@@ -212,7 +213,7 @@ void Tick() {
             return;
         }
     }
-    if (!fade.Update(*session, requested, setter, pawn, first_person)) {
+    if (!fade.Update(*session, requested, setter, pawn, first_person, now)) {
         report(fade.status);
         fade = {};
         next_check = now + 2000;

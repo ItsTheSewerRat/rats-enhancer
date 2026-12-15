@@ -946,6 +946,19 @@ int main() {
         assert(fade.Update(warm,false,method));
         assert(requests == std::vector<bool>({true,false,true,true,true,false}));
         requests.clear();
+        // A camera mode reset can keep the same pawn, serial and view.
+        assert(fade.Update(warm, true, method, pawn, false, 1000));
+        assert(fade.Update(warm, true, method, pawn, false, 2999));
+        assert(requests.size() == 1);
+        assert(fade.Update(warm, true, method, pawn, false, 3000));
+        assert(requests.size() == 2);
+        auto replacement = pawn;
+        ++replacement.serial;
+        assert(fade.Update(warm, true, method, replacement, false, 3001));
+        assert(fade.Update(warm, false, method, replacement, false, 3002));
+        assert(fade.Update(warm, false, method, replacement, false, 9000));
+        assert(requests == std::vector<bool>({true, true, true, false}));
+        requests.clear();
         f.Put(reason_flags, uint64_t{0x180}); // A mutable output does not match the request.
         capture::Session mismatch(Read, {{Fixture::base + 0x100, 0x100}}, Fixture::base, f.data.size());
         mismatch.BeginCameraBinding();
