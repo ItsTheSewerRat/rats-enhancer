@@ -30,7 +30,7 @@ void CheckSoundExports(const unsigned char* bytes, const IMAGE_NT_HEADERS64& nt)
         return nullptr;
     });
     assert(api.initialized && api.state && api.set_effect);
-    assert(api.load && api.unload);
+    assert(api.load && api.unload && api.post && api.positioning);
     std::puts("Wwise mixer, SoundBank exports verified");
 }
 
@@ -41,10 +41,10 @@ void CheckCombatBank() {
     static unsigned loads = 0;
     api.load = [](const void* data, uint32_t size, uint32_t* bank) {
         ++loads;
-        assert(size == 370 && reinterpret_cast<uintptr_t>(data) % 16 == 0);
+        assert(size == 934 && reinterpret_cast<uintptr_t>(data) % 16 == 0);
         const auto* p = static_cast<const uint8_t*>(data);
         assert(std::memcmp(p, "BKHD", 4) == 0 && std::memcmp(p + 48, "HIRC", 4) == 0);
-        assert(p[8] == 154 && p[56] == 6);
+        assert(p[8] == 154 && p[56] == 30);
         constexpr std::array ids{combat_bank::attack, combat_bank::gunfire, combat_bank::impact, combat_bank::secondary, combat_bank::master};
         constexpr float expected[][5] = {
             {-10.f, 3.f, 0.01f, 0.1f, 3.f},
@@ -74,6 +74,18 @@ void CheckCombatBank() {
             assert(band[0] == (i == 2 ? 5 : 6) && band[16] == 1);
             assert(std::memcmp(band + 4, bands[i], sizeof(bands[i])) == 0);
         }
+        constexpr uint32_t mixers[]{952822212,662633870,323343167,675021192,134559137,666244544};
+        for (size_t i = 0; i < std::size(mixers); ++i) {
+            for (int reset : {0, 1}) {
+                const auto* action = p + 370 + (2*i + reset)*47;
+                assert(action[0] == 3 && action[1] == 28 && action[9] == 2 && action[10] == 14 + reset);
+                assert(std::memcmp(action + 11, &mixers[i], 4) == 0 && action[19] == 1 - reset);
+                for (int j = 20; j < 33; ++j) assert(action[j] == 0);
+                const auto event = combat_bank::FilterEvent(i, reset != 0);
+                assert(action[33] == 4 && std::memcmp(action + 38, &event, 4) == 0);
+                assert(action[42] == 1 && std::memcmp(action + 43, action + 5, 4) == 0);
+            }
+        }
         *bank = combat_bank::bank;
         return 1;
     };
@@ -83,6 +95,36 @@ void CheckCombatBank() {
     api.load = [](const void*, uint32_t, uint32_t*) { return 69; };
     bank_id = 0;
     assert(!api.LoadBank(combat_bank::data, combat_bank::bank, &bank_id) && !bank_id);
+}
+
+void CheckLowPass() {
+    using namespace silverpalace::sound;
+    AudioPreset preset;
+    Engine api;
+    static bool loaded = false, reject = false;
+    static std::vector<uint32_t> events;
+    api.positioning = [](uint32_t id, void*) {
+        return id == combat_bank::mixers[0] && loaded ? Engine::success : 15;
+    };
+    api.post = [](uint32_t event, uint64_t object, uint32_t, void*, void*, uint32_t, void*, uint32_t) -> uint32_t {
+        assert(object == UINT64_MAX);
+        events.push_back(event);
+        return reject ? 0u : 1u;
+    };
+    assert(preset.UpdateFilters(api,true) && events.empty());
+    loaded = true;
+    assert(preset.UpdateFilters(api,true) && preset.UpdateFilters(api,true));
+    assert(events == std::vector<uint32_t>{combat_bank::FilterEvent(0,false)});
+    loaded = false;
+    assert(preset.UpdateFilters(api,true) && preset.filtered.none());
+    loaded = true;
+    assert(preset.UpdateFilters(api,true) && events.size() == 2);
+    reject = true;
+    assert(!preset.UpdateFilters(api,false) && preset.filtered[0]);
+    reject = false;
+    assert(preset.UpdateFilters(api,false) && preset.filtered.none());
+    assert(events.size() == 4 && events.back() == combat_bank::FilterEvent(0,true));
+    assert(preset.UpdateFilters(api,false) && events.size() == 4);
 }
 
 void CheckAudioPreset() {
@@ -181,6 +223,7 @@ void CheckFile(const wchar_t* path) {
 }
 int wmain(int argc, wchar_t** argv) {
     CheckCombatBank();
+    CheckLowPass();
     CheckAudioPreset();
     for (int i = 1; i < argc; ++i) CheckFile(argv[i]);
     // Two common encodings for Unreal's UFunction checks. Changing the

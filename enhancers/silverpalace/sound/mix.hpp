@@ -12,9 +12,13 @@ struct Engine {
     int (*state)(uint32_t, uint32_t*) = nullptr;
     int (*set_effect)(uint32_t, uint32_t, uint32_t) = nullptr;
 
+    int (*positioning)(uint32_t, void*) = nullptr;
+    uint32_t (*post)(uint32_t, uint64_t, uint32_t, void*, void*, uint32_t, void*, uint32_t) = nullptr;
     int (*load)(const void*, uint32_t, uint32_t*) = nullptr;
     int (*unload)(uint32_t, const void*, uint32_t) = nullptr;
     template<class Resolve> void Bind(Resolve resolve) {
+        positioning = std::bit_cast<decltype(positioning)>(resolve("?GetPositioningInfo@Query@SoundEngine@AK@@YA?AW4AKRESULT@@IAEAUAkPositioningInfo@@@Z"));
+        post = std::bit_cast<decltype(post)>(resolve("?PostEvent@SoundEngine@AK@@YAII_KIP6AXW4AkCallbackType@@PEAUAkCallbackInfo@@@ZPEAXIPEAUAkExternalSourceInfo@@I@Z"));
         load = std::bit_cast<decltype(load)>(resolve("?LoadBankMemoryCopy@SoundEngine@AK@@YA?AW4AKRESULT@@PEBXIAEAI@Z"));
         unload = std::bit_cast<decltype(unload)>(resolve("?UnloadBank@SoundEngine@AK@@YA?AW4AKRESULT@@IPEBXI@Z"));
         initialized = std::bit_cast<decltype(initialized)>(resolve("?IsInitialized@SoundEngine@AK@@YA_NXZ"));

@@ -19,7 +19,7 @@ Customize the HUD, switch to first person and adjust combat audio and graphics f
 
 **Sound**
 
-- Enable **Improved Audio Mix** to adjust combat EQ and reduce compression on attacks, gunfire and impacts.
+- Enable **Improved Audio Mix** to remove combat low-pass filtering, adjust EQ and reduce compression on attacks, gunfire and impacts.
 
 **Live CVar editor**
 

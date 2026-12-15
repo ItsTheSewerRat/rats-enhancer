@@ -42,28 +42,32 @@ void ApplyPreset() {
         status = "Wwise rejected the audio mix bank";
         return;
     }
-    if (!mix.Apply(mix.enabled, SubmitEffect)) {
+    const bool restored = mix.enabled || mix.UpdateFilters(api, false);
+    if (!mix.Apply(mix.enabled, SubmitEffect) || !restored) {
         mix.pending = !mix.enabled;
         retry_at = GetTickCount64() + 2000;
         status = mix.enabled ? "Audio mix request failed. Toggle to retry." : "Restoration incomplete. Retrying...";
         return;
     }
-    if (!mix.enabled && api.unload(mix.bank_id, nullptr, 0) == sound::Engine::success) mix.bank_id = 0;
+    if (mix.enabled && !mix.UpdateFilters(api, true)) status = "Combat low-pass removal unavailable";
+    if (!mix.enabled && mix.bank_id && api.unload(mix.bank_id, nullptr, 0) == sound::Engine::success) mix.bank_id = 0;
     widget_capture_log.emplace_back(mix.enabled ? "Sound: improved audio mix requested" : "Sound: original mix requested");
 }
 
 void Restore() {
     const auto& api = Audio();
     if (api.Ready()) {
-        if (!mix.Apply(false, SubmitEffect) ||
+        const bool restored = mix.UpdateFilters(api, false);
+        if (!mix.Apply(false, SubmitEffect) || !restored ||
             (mix.bank_id && api.unload(mix.bank_id, nullptr, 0) != sound::Engine::success))
             widget_capture_log.emplace_back("Sound: audio mix cleanup incomplete");
         else mix.bank_id = 0;
     } else {
+        mix.filtered.reset();
         mix.buses = {};
         mix.bank_id = 0;
     }
-    mix.pending = mix.enabled || mix.buses.requested.any();
+    mix.pending = mix.enabled || mix.buses.requested.any() || mix.filtered.any();
     status = "";
     retry_at = 0;
 }
@@ -74,5 +78,7 @@ void Refresh() {
     if (!mix.bank_id || GetTickCount64() < next_check) return;
     next_check = GetTickCount64() + 1000;
     if (!Audio().Ready()) Restore();
+    else if (mix.enabled && mix.buses.requested.all() && !mix.pending)
+        status = mix.UpdateFilters(Audio(), true) ? "" : "Combat low-pass removal unavailable";
 }
 }
