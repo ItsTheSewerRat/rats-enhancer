@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 bool DrawCamera(reshade::api::effect_runtime*, const char* search) {
-    constexpr std::string_view keywords = "Camera First person first-person view FOV field of view height character head Disable character dithering fade transparency player NPC";
+    constexpr std::string_view keywords = "Camera Third person zoom range distance shoulder prevent sprint zoom view tilt pitch angle framing use game camera in combat exploration First person first-person view FOV field of view height character head Disable character dithering fade transparency player NPC";
     if (*search && std::search(keywords.begin(), keywords.end(), search, search + std::strlen(search),
         [](unsigned char a, unsigned char b) { return std::tolower(a) == std::tolower(b); }) == keywords.end()) return false;
     const std::lock_guard lock(probe::callback_mutex);
@@ -23,6 +23,59 @@ bool DrawCamera(reshade::api::effect_runtime*, const char* search) {
         }
     }
     rats::ui::StatusText(dispatch.thread ? view::status.c_str() : runtime_status.load());
+    ImGui::SeparatorText("Third-person camera");
+    namespace third = camera_controls::third;
+    DrawFeature(ThirdPerson, "Customize the gameplay camera. First person takes precedence while enabled.");
+    if (third::enabled) {
+        auto& cfg = third::settings;
+        ImGui::PushID("ThirdPerson");
+        constexpr camera::ThirdPerson::Settings defaults{};
+        bool released = false;
+        const auto slider = [&](const char* id, int* value, int lower, int upper, const char* format, auto reset) {
+            ImGui::PushID(id);
+            const float reserve = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x;
+            ImGui::SetNextItemWidth((std::max)(1.f, ImGui::GetContentRegionAvail().x - reserve));
+            bool edited = ImGui::SliderInt("##value", value, lower, upper, format, ImGuiSliderFlags_AlwaysClamp);
+            released |= ImGui::IsItemDeactivatedAfterEdit();
+            ImGui::SameLine();
+            if (DrawResetCircle("Reset")) { reset(); edited = released = true; }
+            ImGui::PopID();
+            return edited;
+        };
+        bool changed = ImGui::Checkbox("Use game camera in combat", &cfg.native_combat);
+        ImGui::SetItemTooltip("Apply third-person overrides only during exploration. Combat keeps the game’s camera settings.");
+        changed |= ImGui::Checkbox("Override field of view", &cfg.fov_enabled);
+        if (cfg.fov_enabled)
+            changed |= slider("fov", &cfg.fov, 45, 120, "FOV %d°", [&] { cfg.fov = defaults.fov; });
+        changed |= ImGui::Checkbox("Prevent sprint zoom", &cfg.prevent_sprint);
+        changed |= ImGui::Checkbox("Override zoom range", &cfg.distance);
+        ImGui::SetItemTooltip("Near and Far define the scroll range for all framing controls. Equal distances lock the camera to Near.");
+        changed |= ImGui::Checkbox("Override framing", &cfg.framing);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Replaces the camera socket offset.");
+        changed |= ImGui::Checkbox("Override view tilt", &cfg.tilt);
+        ImGui::SetItemTooltip("Look up (+) or down (-) without moving the camera. Zero keeps the original view.");
+        for (const auto& axis : camera::ThirdPerson::axes) {
+            const bool distance = axis.field == &camera::ThirdPerson::Settings::length;
+            const bool pitch = axis.field == &camera::ThirdPerson::Settings::pitch;
+            if (distance ? !cfg.distance : pitch ? !cfg.tilt : !cfg.framing) continue;
+            auto& range = cfg.*axis.field;
+            ImGui::TextUnformatted(axis.label);
+            ImGui::PushID(axis.label);
+            changed |= slider("near", &range.close, axis.minimum, distance ? range.distant : axis.maximum, "Near  %d",
+                              [&] { range.Reset(true, defaults.*axis.field, distance); });
+            changed |= slider("far", &range.distant, distance ? range.close : axis.minimum, axis.maximum, "Far  %d",
+                              [&] { range.Reset(false, defaults.*axis.field, distance); });
+            ImGui::PopID();
+        }
+        if (ImGui::Button("Reset third-person settings")) { cfg = {}; changed = true; }
+        if (changed) {
+            third::Config(kConfigSection, true);
+            third::next_check = GetTickCount64() + 80;
+        }
+        if (released) third::next_check = 0;
+        ImGui::PopID();
+        rats::ui::StatusText(view::enabled ? "Paused during first person" : !cfg.Enabled() ? "Game defaults" : third::status);
+    }
     ImGui::SeparatorText("Camera fade");
     DrawFeature(CharacterDithering, "Suppress camera dithering for the player and other characters. Camera collision stays enabled.");
     rats::ui::StatusText(dispatch.thread ? camera_controls::status.c_str() : runtime_status.load());

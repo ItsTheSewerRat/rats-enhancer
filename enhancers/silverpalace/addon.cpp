@@ -31,7 +31,7 @@
 #include "cvars/ownership.hpp"
 #include "ui/capture.hpp"
 #include "camera/fade.hpp"
-#include "camera/player_view.hpp"
+#include "camera/third_person.hpp"
 #include "sound/preset.hpp"
 #include "ui/native.hpp"
 #include "ui/widgets/catalog.hpp"
@@ -99,6 +99,7 @@ void Init(reshade::api::effect_runtime* runtime) {
         }
         rats::config::Get(kConfigSection, camera_controls::key, camera_controls::enabled);
         camera_controls::view::Load(kConfigSection);
+        camera_controls::third::Config(kConfigSection, false);
         if (!rats::config::Get(kConfigSection, sound::AudioPreset::key, sound_controls::mix.enabled))
             rats::config::Get(kConfigSection, "Sound.ImprovedCombatMix", sound_controls::mix.enabled);
         sound_controls::mix.pending = sound_controls::mix.enabled;

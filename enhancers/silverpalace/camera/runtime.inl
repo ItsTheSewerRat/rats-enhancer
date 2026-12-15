@@ -5,7 +5,6 @@ bool enabled = false;
 std::unique_ptr<ui_capture::Session> session;
 camera::FadeOverride fade;
 camera::DitherMethod setter;
-bool sample_suppression = false;
 ULONGLONG next_check = 0;
 std::string status = "Off";
 
@@ -151,9 +150,13 @@ void Tick(bool running) {
 }
 }
 
+#include "third_person.inl"
+
 void Tick() {
     const bool running = runtime_active.load();
-    view::Tick(running);
+    if (!running || view::enabled) third::Tick(false);
+    if (!third::Active()) view::Tick(running);
+    if (running && !view::enabled) third::Tick(!view::modifier.Active() && !view::player.HasOverrides());
     // Runtime teardown releases the active override without changing the saved choice.
     const bool requested = running && enabled;
     if (!requested && !fade.active) {
@@ -198,10 +201,6 @@ void Tick() {
     const auto pawn = camera::PlayerView::ControllerPawn(*session);
     const bool first_person = view::modifier.Active();
     if (requested && fade.active && fade.Matches(pawn, first_person)) {
-        if (sample_suppression) {
-            widget_capture_log.push_back("Camera dither after suppression: " + camera::PlayerView::DitherTargets(*session));
-            sample_suppression = false;
-        }
         next_check = now + 500;
         return;
     }
@@ -213,8 +212,6 @@ void Tick() {
             return;
         }
     }
-    const auto targets = camera::PlayerView::DitherTargets(*session);
-    widget_capture_log.push_back(std::string("Camera dither before ") + (requested ? "suppression: " : "release: ") + targets);
     if (!fade.Update(*session, requested, setter, pawn, first_person)) {
         report(fade.status);
         fade = {};
@@ -222,7 +219,6 @@ void Tick() {
         session.reset();
         return;
     }
-    sample_suppression = requested;
     report(fade.status);
     next_check = requested ? now + 500 : 0;
 }

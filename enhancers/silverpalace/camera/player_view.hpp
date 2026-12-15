@@ -39,8 +39,8 @@ struct PlayerView {
     std::vector<Id> hidden;
     static constexpr std::array keys{"head", "Face", "Hair", "Hat", "Hair2",
                                      "HairWorld", "HairFight", "HairInCombat",
-                                     "eyeBall_l", "eyeBall_r", "head_tip_end", "neck_01", "insideeye_l", "insideeye_r", "MainBody"};
-    enum Landmark : size_t { Head, Face, Hair, Hat, Left = 8, Right, Tip, Neck, InnerLeft, InnerRight };
+                                     "eyeBall_l", "eyeBall_r", "head_tip_end", "neck_01", "insideeye_l", "insideeye_r", "Ground", "MainBody"};
+    enum Landmark : size_t { Head, Face, Hair, Hat, Left = 8, Right, Tip, Neck, InnerLeft, InnerRight, Ground };
     bool location_ready = false;
     std::array<Name, keys.size()> names{};
     uint32_t next_block = 0, last_cursor = 0;
@@ -49,13 +49,13 @@ struct PlayerView {
 
     // Look up existing FNames without adding names to the game. A bounded
     // batch runs only while acquiring the character, never on a movement tick.
-    bool FindNames(Session& s) {
+    bool FindNames(Session& s, bool zoom_only = false) {
         if (previous_pool != s.pool_address_) {
             names = {};
             previous_pool = s.pool_address_;
             next_block = last_cursor = 0;
         }
-        if (names[Head] && names[Face] && names[Hair] && names[Hat] && names[Left] && names[Right] && names[Tip] && names[Neck]
+        if (zoom_only ? names[Ground] != 0 : names[Head] && names[Face] && names[Hair] && names[Hat] && names[Left] && names[Right] && names[Tip] && names[Neck]
             && names[InnerLeft] && names[InnerRight] && names.back()) return true;
         // A character can finish loading after the welcome screen scan.
         // Revisit only the final partial block and newly appended blocks.
@@ -82,13 +82,16 @@ struct PlayerView {
                 if (!length || text + bytes > count) break;
                 const auto initial = buffer[text] | 32;
                 if (!(header & 1) && length >= 3 && length <= 12
-                    && (initial == 'h' || initial == 'f' || initial == 'm' || initial == 'e' || initial == 'n' || initial == 'i')) {
+                    && (initial == 'g' || initial == 'h' || initial == 'f' || initial == 'm' || initial == 'e' || initial == 'n' || initial == 'i')) {
                     const auto id = (next_block << 16) | static_cast<uint32_t>(i / s.stride_);
                     for (size_t k = 0; k < keys.size(); ++k) {
                         if (names[k] || length != std::strlen(keys[k])
                             || _strnicmp(reinterpret_cast<const char*>(buffer.data()+text), keys[k], length)) continue;
                         const auto comparison = s.case_names_ ? ui_capture::At<uint32_t>(buffer.data(), i) : id;
-                        if (!_stricmp(s.Name(comparison).c_str(), keys[k])) names[k] = comparison;
+                        if (!_stricmp(s.Name(comparison).c_str(), keys[k])) {
+                            names[k] = comparison;
+                            if (zoom_only && k == Ground) return true;
+                        }
                     }
                 }
                 i = (text + bytes + s.stride_ - 1) / s.stride_ * s.stride_;
@@ -106,6 +109,16 @@ struct PlayerView {
         if (!s.Live(address, &object) || !s.GetObject(object.index, &slot, &object) || slot.object != address
             || (object.flags & 0x30)) return {};
         return {address, object.index, slot.serial, object.type};
+    }
+    static uintptr_t WeakField(Session& s, uintptr_t address, const FirstPerson::Fields& props, const char* child) {
+        auto value = props.find(child);
+        if (value == props.end() || value->second.size != 8 || value->second.type != "WeakObjectProperty") return 0;
+        struct Weak { int32_t index, serial; } weak{};
+        Object object{};
+        ui_capture::Slot slot{};
+        if (!s.Value(address + value->second.offset, &weak) || !weak.serial
+            || !s.GetObject(weak.index, &slot, &object) || slot.serial != weak.serial) return 0;
+        return slot.object;
     }
     static Id ControllerPawn(Session& s) {
         // Refresh on initial acquisition too. The welcome screen's cached
@@ -125,14 +138,7 @@ struct PlayerView {
             int32_t size = 0;
             if (!s.Value(owner + s.super_offset_ + 0x18, &size) || it->second.size != size) return 0;
             const auto& props = s.Properties(owner);
-            auto value = props.find(child);
-            if (value == props.end() || value->second.size != 8 || value->second.type != "WeakObjectProperty") return 0;
-            struct Weak { int32_t index, serial; } weak{};
-            Object object{};
-            ui_capture::Slot slot{};
-            if (!s.Value(address + it->second.offset + value->second.offset, &weak) || !weak.serial
-                || !s.GetObject(weak.index, &slot, &object) || slot.serial != weak.serial) return 0;
-            return slot.object;
+            return WeakField(s, address + it->second.offset, props, child);
         };
         auto pawn = nested(camera.address, fields, "SystemCtx", "SPCameraSystemContext", "CurrentControllerPawn");
         if (fields.contains("CoreModule") && s.player_.types.contains("SPCameraCoreModule")) {
@@ -148,6 +154,101 @@ struct PlayerView {
             }
         }
         return pawn ? Identity(s, pawn) : Id{};
+    }
+    struct PitchEdit {
+        Id owner{}, target{};
+        uintptr_t address = 0, pov = 0, target_field = 0;
+        uint32_t list = 0;
+        double degrees = 0;
+        // Only the local player's live ViewTarget.POV is eligible. A blend's
+        // pending view, a capture or another manager must pass through unchanged.
+        bool Apply(Session& s, uintptr_t manager, uintptr_t output) const {
+            if (!address || manager != owner.address || output != pov || !s.CurrentCameraObject(owner)
+                || !s.CurrentCameraObject(target)) return false;
+            uintptr_t active = 0;
+            double input = 0;
+            if (!s.Value(target_field, &active) || active != target.address || !s.Value(address, &input)
+                || !std::isfinite(input) || std::abs(input) > 360. || !Writable(address, sizeof(input))) return false;
+            const double adjusted = Adjust(input, degrees);
+            if (input == adjusted) return false;
+            std::memcpy(reinterpret_cast<void*>(address), &adjusted, sizeof(adjusted));
+            return true;
+        }
+        static double Adjust(double input, double tilt) {
+            const double degrees = std::remainder(input, 360.);
+            if (std::abs(degrees) >= 90.) return input;
+            return input + (std::clamp(degrees + tilt, -89.99, 89.99) - degrees);
+        }
+    } pitch;
+
+    const char* tilt_route = nullptr;
+    uintptr_t tilt_type = 0;
+    // Apply pitch to the local camera's output only. Controller rotation,
+    // the spring arm, collision origin and previous frame remain game-owned.
+    const char* Tilt(Session& s, const Id& pawn, double degrees) {
+        tilt_route = nullptr;
+        pitch = {};
+        if (!degrees) return nullptr;
+        if (!s.CurrentCameraObject(pawn)) return "Waiting for player view";
+        const auto controller = Identity(s, s.ObjectField(pawn.address, s.Properties(pawn.type), "Controller"));
+        if (!controller.address) return "Waiting for player controller";
+        const auto manager = Identity(s, s.ObjectField(controller.address, s.Properties(controller.type), "PlayerCameraManager"));
+        if (!manager.address) return "Waiting for camera manager";
+        const auto& fields = s.Properties(manager.type);
+        if (s.ObjectField(manager.address, fields, "PCOwner") != controller.address) return "Waiting for local view";
+        const auto* target = Nested(s, fields, 0x100000, "ViewTarget", "TViewTarget");
+        const auto* list = FirstPerson::Field(fields, "ModifierList", "ArrayProperty", sizeof(ui_capture::Array), 0x100000);
+        if (!target || !list) return "View tilt: camera modifier list unavailable";
+        const auto& target_fields = s.Properties(s.player_.types.at("TViewTarget").address);
+        const auto active = Identity(s, s.ObjectField(manager.address + target->offset, target_fields, "Target"));
+        if (!active.address) return "Waiting for camera target";
+        tilt_type = active.type;
+        // The camera system can present a separate actor on behalf of the local
+        // pawn. Match live owners rather than accepting every camera of its class.
+        if (active.address == pawn.address) tilt_route = "Pawn";
+        else if (active.address == s.ObjectField(manager.address, fields, "CameraManagerProxyActor"))
+            tilt_route = "CameraManagerProxyActor";
+        else {
+            const auto& camera = s.Camera();
+            const auto* core = Nested(s, s.Properties(camera.type), 0x100000, "CoreModule", "SPCameraCoreModule");
+            if (core) {
+                const auto& props = s.Properties(s.player_.types.at("SPCameraCoreModule").address);
+                const auto base = camera.address + core->offset;
+                if (WeakField(s, base, props, "CameraActor") == active.address
+                    && WeakField(s, base, props, "PlayerController") == controller.address
+                    && WeakField(s, base, props, "PlayerCameraManager") == manager.address)
+                    tilt_route = "CoreModule.CameraActor";
+            }
+            if (!tilt_route) {
+                tilt_route = "Unmatched";
+                return "View tilt paused outside player camera";
+            }
+        }
+        // Shipping FNames share a comparison index across spellings such as
+        // POV and Pov. Preserve type, size and owner bounds.
+        const auto member = [](const FirstPerson::Fields& properties, const char* name, const char* type,
+                               size_t size, size_t limit) -> const ui_capture::Property* {
+            for (const auto& [key, field] : properties)
+                if (!_stricmp(key.c_str(), name)) return FirstPerson::Field(properties, key.c_str(), type, size, limit);
+            return nullptr;
+        };
+        const auto* target_actor = member(target_fields, "Target", "ObjectProperty", sizeof(uintptr_t), target->size);
+        if (!target_actor) target_actor = member(target_fields, "Target", "ObjectPtrProperty", sizeof(uintptr_t), target->size);
+        const auto* pov = member(target_fields, "POV", "StructProperty", 0, target->size);
+        if (!target_actor || !pov || pov->offset < target_actor->offset + target_actor->size)
+            return "View tilt: camera POV unavailable";
+        const auto info = s.player_.types.find("MinimalViewInfo");
+        if (info == s.player_.types.end() || !s.CurrentCameraObject(info->second)) return "View tilt: view type unavailable";
+        int32_t extent = 0;
+        if (!s.Value(info->second.address + s.super_offset_ + 0x18, &extent) || extent != pov->size)
+            return "View tilt: camera POV size mismatch";
+        const auto& view = s.Properties(info->second.address);
+        const auto* rotation = member(view, "Rotation", "StructProperty", 3 * sizeof(double), pov->size);
+        if (!rotation) return "View rotation unavailable";
+        const auto base = manager.address + target->offset;
+        pitch = {manager, active, base + pov->offset + rotation->offset, base + pov->offset,
+                 base + target_actor->offset, static_cast<uint32_t>(list->offset), degrees};
+        return nullptr;
     }
     bool Current(Session& s) {
         if (!s.CameraCurrent() || ControllerPawn(s).address != actor.address) return false;
@@ -441,45 +542,7 @@ struct PlayerView {
             || !s.Value(it->second.address + s.super_offset_ + 0x18, &extent) || extent <= 0) return nullptr;
         return FirstPerson::Field(fields, field, "StructProperty", extent, size);
     }
-    // Only inspect the active camera's own fade lists. Never enumerate the
-    // world's NPCs or modify their visibility, materials or collision.
-    static std::string DitherTargets(Session& s) {
-        if (!s.CameraCurrent()) return "camera unavailable";
-        const auto* core = Nested(s, s.Properties(s.Camera().type), 0x100000, "CoreModule", "SPCameraCoreModule");
-        if (!core) return "core unavailable";
-        const auto* module = Nested(s, s.Properties(s.player_.types.at("SPCameraCoreModule").address),
-                                    core->size, "CollisionModule", "SPCameraCollisionModule");
-        if (!module) return "collision module unavailable";
-        const auto& fields = s.Properties(s.player_.types.at("SPCameraCollisionModule").address);
-        const auto describe = [&](const char* name) -> std::string {
-            const auto* set = FirstPerson::Field(fields, name, "SetProperty", 80, module->size);
-            struct Header {
-                ui_capture::Array storage;
-                uint32_t bits[4];
-                uintptr_t extra;
-                int32_t count, capacity, first_free, num_free;
-            } h{};
-            if (!set || !s.Value(s.Camera().address + core->offset + module->offset + set->offset, &h)
-                || h.count != h.storage.count || h.count < 0 || h.count > 4096 || h.count > h.storage.capacity
-                || h.num_free < 0 || h.num_free > h.count || h.count > h.capacity) return "unknown";
-            std::string result = std::to_string(h.count - h.num_free);
-            if (h.extra || h.count > 128 || !ui_capture::Pointer(h.storage.data)) return result;
-            // Each occupied set element has an object reference and two hash indices.
-            for (int i = 0; i < h.count; ++i) {
-                if (!(h.bits[i/32] & (1u << (i%32)))) continue;
-                uintptr_t address = 0;
-                Object obj{};
-                if (!s.Value(h.storage.data + i * 16, &address) || !s.Live(address, &obj)) continue;
-                const auto type = s.ClassName(obj.type);
-                if (!type.empty()) result += " " + type;
-                break;
-            }
-            return result;
-        };
-        return "body=" + describe("ActorsNeedDitherBody") + ", arm=" + describe("ActorsNeedDitherArm");
-    }
-
-    void PlanPositions(Session& s, SocketEdit* entry, size_t extent, const FirstPerson::Settings& settings) const {
+    void PlanPositions(Session& s, SocketEdit* entry, size_t extent, const FirstPerson::Settings& settings, bool speed_only = false) const {
         const auto& fields = s.Properties(entry->type);
         const auto stage = [&](uintptr_t address, const auto& value) {
             PositionEdit edit{address, sizeof(value)};
@@ -527,6 +590,7 @@ struct PlayerView {
                 entry->position.resize(start);
             }
         }
+        if (speed_only) return;
         profile(entry->instance, fields, extent, "DefaultCamera");
         const auto* zoom = Nested(s, fields, extent, "ZoomCfg", "SPZoomInputEntryPointExtConfig");
         if (zoom) {
@@ -541,7 +605,17 @@ struct PlayerView {
     bool ReadBack(Session& s) const {
         for (const auto& edit : edits) {
             if (!Owns(edit)) return false;
-            if (!edit.socket) continue;
+            if (!edit.socket) {
+                if (edits.size() != 1) continue;
+                // Both the speed flag and the running layer can be reactivated.
+                uint8_t speed = 0;
+                if (!s.Value(edit.enabled, &speed) || speed != 0) return false;
+                for (const auto& change : edit.position) {
+                    auto value = change.after;
+                    if (!s.Read(change.address, value.data(), change.length) || value != change.after) return false;
+                }
+                continue;
+            }
             Name current = 0;
             uint8_t flag = 0;
             if (!s.Value(edit.enabled, &flag) || flag != 1
@@ -556,26 +630,7 @@ struct PlayerView {
             || key == "EP_EXPLORE_STRAFE_VELOCITY_2_STATE";
     }
     bool Entries(Session& s) {
-        ui_capture::Array array{};
-        if (!table || !s.CurrentCameraObject(proxy) || !s.Value(table, &array) || !ui_capture::Pointer(array.data)
-            || array.count < 1 || array.count > 512 || array.capacity < array.count || array.capacity > 4096) return false;
-        // TSparseArray stores an inline allocation bitmap with four words.
-        // Skip free slots, including stale data from a previous character.
-        struct Allocation { uint32_t bits[4]; uintptr_t extra; int32_t count, capacity; } used{};
-        if (!s.Value(table + sizeof(array), &used) || used.count != array.count
-            || used.capacity < used.count || used.capacity > 65536) return false;
-        uint32_t bits[16]{};
-        if (used.extra) {
-            if (!ui_capture::Pointer(used.extra) || !s.Read(used.extra, bits, (used.count+31)/32 * sizeof(uint32_t))) return false;
-        } else {
-            if (used.count > 128) return false;
-            std::memcpy(bits, used.bits, sizeof(used.bits));
-        }
-        slots.resize(array.count);
-        if (!s.Read(array.data, slots.data(), slots.size()*sizeof(Slot))) return false;
-        for (size_t i = 0; i < slots.size(); ++i)
-            if (!(bits[i/32] & (1u << (i%32)))) slots[i] = {};
-        return true;
+        return s.CurrentCameraObject(proxy) && s.MapEntries(table, &slots, 512) && !slots.empty();
     }
     bool Owns(const SocketEdit& edit) const {
         return std::any_of(slots.begin(), slots.end(), [&](const Slot& slot) {
@@ -590,8 +645,9 @@ struct PlayerView {
             && count <= region.RegionSize - (address - reinterpret_cast<uintptr_t>(region.BaseAddress));
     }
 
-    bool Attach(Session& s, const FirstPerson::Settings& settings = {}) {
-        if (!edits.empty() || !anchor || (anchor != names[Head] && !(follow_neck && anchor == names[Neck]))) return false;
+    bool Attach(Session& s, const FirstPerson::Settings& settings = {}, bool speed_only = false) {
+        if (!edits.empty()) return false;
+        if (!speed_only && (!anchor || (anchor != names[Head] && !(follow_neck && anchor == names[Neck])))) return false;
         if (!proxy.address || !s.CurrentCameraObject(proxy) || !s.player_.types.contains("SP_EntryPointID")) return false;
         const auto key_type = s.player_.types.at("SP_EntryPointID");
         int32_t size = 0;
@@ -612,7 +668,7 @@ struct PlayerView {
             const auto name = s.Name(static_cast<uint32_t>(id));
             const bool battle = Gameplay(name, true);
             const bool sprint = name == "EP_EXPLORE_SPEED_MODIFY";
-            if (!sprint && !battle && !Gameplay(name, false)) continue;
+            if (!sprint && (speed_only || (!battle && !Gameplay(name, false)))) continue;
             if (!seen.insert(name).second || !ui_capture::Pointer(slot.instance) || !ui_capture::Pointer(slot.type)) return false;
             const auto expected = sprint ? "/Script/SPGameFramework.SPCameraSpeedModifyEntryPointConfigStruct"
                                 : battle ? "/Script/SPGameFramework.SPInBattleCameraStateEntryPointConfigStruct"
@@ -628,8 +684,9 @@ struct PlayerView {
                 uint8_t original = 0;
                 if (!speed || !s.Value(slot.instance + speed->offset, &original) || original > 1) continue;
                 SocketEdit edit{slot.instance, slot.type, slot.instance + speed->offset, 0, id, 0, original};
-                PlanPositions(s, &edit, size, settings);
+                PlanPositions(s, &edit, size, settings, speed_only);
                 pending.push_back(std::move(edit));
+                if (speed_only) continue;
                 // Sprint has its own attachment even when speed zoom is off.
                 if (!fields.contains("bAttachToSocket") || !fields.contains("AttachSocketName")) continue;
             }
@@ -643,8 +700,9 @@ struct PlayerView {
             if (!battle && !sprint) PlanPositions(s, &edit, size, settings);
             pending.push_back(std::move(edit));
         }
-        if (!seen.contains("EP_EXPLORE_VELOCITY_STATE") || !seen.contains("EP_EXPLORE_STRAFE_VELOCITY_STATE")
-            || !seen.contains("EP_IN_BATTLE_VELOCITY_STATE") || !seen.contains("EP_IN_BATTLE_STRAFE_STATE")) return false;
+        if (speed_only && pending.size() != 1) return false;
+        if (!speed_only && (!seen.contains("EP_EXPLORE_VELOCITY_STATE") || !seen.contains("EP_EXPLORE_STRAFE_VELOCITY_STATE")
+            || !seen.contains("EP_IN_BATTLE_VELOCITY_STATE") || !seen.contains("EP_IN_BATTLE_STRAFE_STATE"))) return false;
         edits = std::move(pending);
         for (const auto& e : edits) {
             for (const auto& change : e.position)
@@ -691,7 +749,7 @@ struct PlayerView {
         const auto restored = RestoreHead(s);
         return Detach(s) && restored;
     }
-    const char* Bind(Session& s, const FirstPerson& modifier) {
+    const char* Bind(Session& s, const StateModifier& modifier, bool proxy_only = false) {
         event = reinterpret_cast<Event>(modifier.dispatch);
         proxy = avatar = body = {};
         hide_ready = false;
@@ -710,7 +768,6 @@ struct PlayerView {
         }
         const bool has_socket_method = Methods(s, engine::bindings);
         proxy = Component(s, "SPCameraProxyComponent");
-        avatar = Component(s, "SPPawnAvatarComponent");
         const auto local = [&](const Id& id) {
             if (!id.address || !s.CurrentCameraObject(id)) return false;
             const auto& fields = s.Properties(id.type);
@@ -725,6 +782,8 @@ struct PlayerView {
                 proxy = id;
             }
         }
+        if (proxy_only) return proxy.address ? nullptr : "Local camera proxy unavailable";
+        avatar = Component(s, "SPPawnAvatarComponent");
         if (!avatar.address) {
             for (const auto& id : s.player_.avatars) {
                 Object object{};

@@ -207,6 +207,7 @@ void CheckFile(const wchar_t* path) {
         result.view_states[1], result.view_states[2], result.view_states[3]);
     std::fflush(stdout);
     assert(!result.add_view.empty() && !result.remove_view.empty() && result.view_tag);
+    assert(!result.zoom_info.empty());
     assert(!result.mesh_part.empty() && !result.mesh_visible.empty() && !result.mesh_visibility.empty() && !result.socket_exists.empty());
     assert(result.high_priority_view_tag && result.high_priority_view_tag != result.view_tag);
     assert(result.visual_bone_option && !result.hide_bone.empty() && !result.show_bone.empty() && !result.bone_hidden.empty());

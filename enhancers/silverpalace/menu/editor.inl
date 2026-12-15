@@ -34,7 +34,7 @@ void ResetGraphicsControl(size_t index) {
 }
 void SaveUISettings();
 void WidgetConfig(bool load, bool changed_only = false);
-enum Feature { FirstPerson, CharacterDithering, AudioMix };
+enum Feature { FirstPerson, CharacterDithering, AudioMix, ThirdPerson };
 constexpr int kFeatureHotkeyBase = kWholeUiHotkey + 1;
 struct FeatureToggle {
     const char* label;
@@ -62,6 +62,9 @@ FeatureToggle features[]{
         camera_controls::status = camera_controls::enabled || camera_controls::fade.active ? "Queued on GameThread" : "Off";
     }},
     {"Improved Audio Mix", sound::AudioPreset::key, &sound_controls::mix.enabled, sound_controls::ApplyPreset, false},
+    {"Third person", camera::ThirdPerson::key, &camera_controls::third::enabled, [] {
+        camera_controls::third::next_check = 0;
+    }},
 };
 static_assert(kFeatureHotkeyBase + std::size(features) <= kWidgetHotkeyBase);
 

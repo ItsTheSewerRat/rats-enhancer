@@ -59,7 +59,7 @@ struct Bindings {
     uintptr_t hover = 0, focus = 0, descendants = 0;
     uintptr_t paint_geometry = 0;
     std::vector<uintptr_t> navigation, in_fight, ignore_dither;
-    std::vector<uintptr_t> add_view, remove_view, mesh_part, mesh_visible, mesh_visibility, socket_exists;
+    std::vector<uintptr_t> add_view, remove_view, zoom_info, mesh_part, mesh_visible, mesh_visibility, socket_exists;
     std::vector<uintptr_t> component_by_class, socket_location;
     std::vector<uintptr_t> hide_bone, show_bone, bone_hidden;
     std::vector<uintptr_t> bone_index;
@@ -99,7 +99,7 @@ struct Bindings {
         };
         unsigned widgets = 0, lua = 0, tables = 0;
         navigation.clear(); in_fight.clear(); ignore_dither.clear();
-        add_view.clear(); remove_view.clear(); view_states = {}; view_tag = 0;
+        add_view.clear(); remove_view.clear(); zoom_info.clear(); view_states = {}; view_tag = 0;
         mesh_part.clear(); mesh_visible.clear(); mesh_visibility.clear(); socket_exists.clear();
         component_by_class.clear(); socket_location.clear();
         hide_bone.clear(); show_bone.clear(); bone_hidden.clear();
@@ -150,6 +150,7 @@ struct Bindings {
             const bool remove = named(i, "StopStateEntryPointModify") && nearby("ResetAllCameraState")
                 && nearby("UnMarkResetCameraRotation");
             std::vector<uintptr_t>* view_method = nullptr;
+            if (named(i, "GetZoomInfo") && nearby("GetArmOrigin") && nearby("MarkInBattleZoomInput")) view_method = &zoom_info;
             if (named(i, "GetSkeletalMeshPartComponent") && nearby("HasPawnPartVisibilityGroup")) view_method = &mesh_part;
             if (named(i, "IsVisible") && nearby("IsSimulatingPhysics")) view_method = &mesh_visible;
             if (named(i, "SetVisibility") && nearby("SetWorldScale3D")) view_method = &mesh_visibility;

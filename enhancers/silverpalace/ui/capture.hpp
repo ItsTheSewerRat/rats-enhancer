@@ -106,17 +106,29 @@ public:
         return CameraCurrent() && dither_function_.address && CurrentCameraObject(dither_function_)
             && Live(dither_function_.address, &function) && function.outer == camera_.type;
     }
-    enum ViewObject : size_t { Start, Stop, Config, Bone };
+    enum ViewObject : size_t { Start, Stop, Config, Bone, Zoom, ViewCount };
     const Identity& View(ViewObject role) const { return view_objects_[role]; }
     bool ViewCurrent() {
         if (!CameraCurrent()) return false;
-        for (size_t i = 0; i < view_objects_.size(); ++i) {
+        for (size_t i = 0; i < Zoom; ++i) {
             const auto& id = view_objects_[i];
             Object object{};
             if (!id.address || !CurrentCameraObject(id) || !Live(id.address, &object)
                 || (i <= Stop && object.outer != camera_.type)) return false;
         }
         return true;
+    }
+    void RefreshPlayerObjects(Session& fresh) {
+        if (fresh.image_ == image_ && fresh.array_address_ == array_address_ && fresh.pool_address_ == pool_address_
+            && CheckArray(array_address_) && CheckPool(pool_address_)) {
+            player_ = std::move(fresh.player_);
+            properties_.clear();
+        }
+    }
+    bool ZoomCurrent() {
+        Object object{};
+        const auto& id = View(Zoom);
+        return id.address && CurrentCameraObject(id) && Live(id.address, &object) && object.outer == camera_.type;
     }
     const auto& ViewProperties(ViewObject role) { return Properties(View(role).address); }
     bool ViewSize(ViewObject role, int32_t expected) {
@@ -140,7 +152,7 @@ public:
         const auto count = static_cast<uint8_t>(ViewProperties(role).size());
         // UFunction can exclude tail padding from ParmsSize.
         constexpr uint32_t has_out = 0x400000;
-        auto flags = FunctionFlags(View(role), entries, count, end, has_out);
+        auto flags = FunctionFlags(View(role), entries, count, end, role == Zoom ? 0u : has_out);
         if (!flags && (end % 8)) flags = FunctionFlags(View(role), entries, count, static_cast<uint16_t>((end+7)&~7), has_out);
         uint16_t offset = 0;
         if (!flags || !Value(View(role).address + *flags + 8, &offset) || offset != result.offset) return {};
@@ -371,13 +383,38 @@ private:
     Identity camera_{}, dither_function_{};
     unsigned camera_count_ = 0, dither_count_ = 0;
     friend struct silverpalace::camera::PlayerView;
+    template<class Entry> bool MapEntries(uintptr_t table, std::vector<Entry>* out, int32_t limit = 4096) {
+        auto& slots = *out;
+        ui_capture::Array array{};
+        if (!table || !Value(table, &array)
+            || array.count < 0 || array.count > limit || array.capacity < array.count || array.capacity > 4096) return false;
+        if (!array.count) { slots.clear(); return true; }
+        if (!Pointer(array.data)) return false;
+        // TSparseArray stores an inline allocation bitmap with four words.
+        // Skip free slots, including stale data from a previous owner.
+        struct Allocation { uint32_t bits[4]; uintptr_t extra; int32_t count, capacity; } used{};
+        if (!Value(table + sizeof(array), &used) || used.count != array.count
+            || used.capacity < used.count || used.capacity > 65536) return false;
+        uint32_t bits[128]{};
+        if (used.extra) {
+            if (!ui_capture::Pointer(used.extra) || !Read(used.extra, bits, (used.count+31)/32 * sizeof(uint32_t))) return false;
+        } else {
+            if (used.count > 128) return false;
+            std::memcpy(bits, used.bits, sizeof(used.bits));
+        }
+        slots.resize(array.count);
+        if (!Read(array.data, slots.data(), slots.size()*sizeof(Entry))) return false;
+        for (size_t i = 0; i < size_t(array.count); ++i)
+            if (!(bits[i/32] & (1u << (i%32)))) slots[i] = {};
+        return true;
+    }
     struct PlayerObjects {
         std::map<std::string, Identity> types;
         std::vector<Identity> proxies, avatars;
     } player_;
     bool binding_only_ = false, view_only_ = false;
-    std::array<Identity, 4> view_objects_{};
-    std::array<unsigned, 4> view_counts_{};
+    std::array<Identity, ViewCount> view_objects_{};
+    std::array<unsigned, ViewCount> view_counts_{};
     uintptr_t camera_class_ = 0;
     bool CurrentCameraObject(const Identity& id) {
         if (!camera_complete_) return false;
@@ -415,9 +452,6 @@ private:
     bool InImage(uintptr_t address) const { return address >= image_ && address - image_ < image_size_; }
     void Finish(const std::string& message) {
         status_ = message;
-        lines_.push_back(message + "; managers=" + std::to_string(managers_) + " widgets=" + std::to_string(widgets_)
-            + " links=" + std::to_string(tree_links_) + " changed_or_retired=" + std::to_string(changed_)
-            + "; read-only, no native UI calls; snapshot spans multiple frames");
         stage_ = Stage::Done;
     }
     bool RawObject(uintptr_t address, Object* object) {
@@ -563,15 +597,12 @@ private:
         if (range_offset_ == range.size) { ++range_index_; range_offset_ = 0; }
     }
     void ChooseRoots() {
-        lines_.push_back("root_candidates arrays=" + std::to_string(arrays_.size()) + " pools=" + std::to_string(pools_.size()));
         uintptr_t chosen_array = 0, chosen_pool = 0; bool chosen_case = false;
         for (auto array : arrays_) for (auto pool : pools_) for (bool case_names : {false, true}) if (CheckPair(array, pool, case_names)) {
             if (chosen_array) { Finish("Multiple validated reflection layouts; no UI interpretation"); return; }
             chosen_array = array; chosen_pool = pool; chosen_case = case_names;
         }
         if (!chosen_array || !CheckPair(chosen_array, chosen_pool, chosen_case)) { Finish("Reflection roots unavailable; no UI interpretation"); return; }
-        lines_.push_back("roots array_rva=" + Hex(array_address_ - image_) + " pool_rva=" + Hex(pool_address_ - image_)
-            + " objects=" + std::to_string(array_.count) + " case_preserving_names=" + std::to_string(case_names_));
         stage_ = Stage::Objects; status_ = "Enumerating live UI identities";
     }
     void EnumerateBatch() {
@@ -597,11 +628,13 @@ private:
                     if (kind == "SPPawnAvatarComponent") player_.avatars.push_back(id);
                     if (kind == "ScriptStruct" || kind == "Class") {
                         const auto name = Name(object.name, object.number);
+                        if (kind == "ScriptStruct" && (name == "MinimalViewInfo"
+                            || name == "TViewTarget") && ObjectName(object.outer) == "/Script/Engine")
+                            player_.types[name] = id;
                         if ((name == "SPCameraSystemContext" || name == "SPCameraCoreModule"
                              || name == "SPCameraRoleSlotManageModule" || name == "SP_EntryPointID"
                              || name == "SPPawnAvatarComponent" || name == "SPCameraProxyComponent"
-                             || name == "CameraBasicConfig" || name == "SPZoomInputEntryPointExtConfig"
-                             || name == "SPCameraCollisionModule")
+                             || name == "CameraBasicConfig" || name == "SPZoomInputEntryPointExtConfig")
                             && ObjectName(object.outer) == "/Script/SPGameFramework") player_.types[name] = id;
                     }
                     if (kind == "Function") {
@@ -628,6 +661,7 @@ private:
                         && Path(object.outer) == "/Script/SPGameFramework.SPCameraGameSystem") {
                         const auto name = Name(object.name, object.number);
                         const Identity id{slot.object, object.index, slot.serial, object.type};
+                        if (name == "GetZoomInfo") view_objects_[Zoom] = ++view_counts_[Zoom] == 1 ? id : Identity{};
                         if (name == "SetIgnoreDither") dither_function_ = ++dither_count_ == 1 ? id : Identity{};
                         if (name == "EnableStateEntryPointModify" || name == "StopStateEntryPointModify") {
                             const auto role = name == "EnableStateEntryPointModify" ? Start : Stop;
@@ -663,7 +697,6 @@ private:
                     || (package == "/Script/SPGameFramework" && name == "SPGameUIManager")) {
                     if (native_.contains(name) && native_[name] != slot.object) { Finish("Duplicate native UI class identity"); return; }
                     native_[name] = slot.object;
-                    lines_.push_back("native_class " + package + "." + name + " address=" + Hex(slot.object));
                 }
             }
             if (kind == "SPRoleManagerSystem" && !(object.flags & (0x10 | 0x20))
@@ -757,13 +790,6 @@ private:
                 && user_super == native_["Widget"] && panel_super == native_["Widget"]) { ++matches; super_offset_ = offset; }
         }
         if (matches != 1) { Finish("UI inheritance metadata did not validate"); return; }
-        for (const auto& [name, type] : native_) {
-            for (const auto& [field, property] : Properties(type)) {
-                if (field == "RenderOpacity" || field == "Visibility" || field == "Slot" || field == "Slots" || field == "Parent"
-                    || field == "Content" || field == "WidgetTree" || field == "RootWidget" || name == "SPGameUIManager")
-                    lines_.push_back("property " + name + "." + field + " type=" + property.type + " offset=" + Hex(property.offset) + " size=" + std::to_string(property.size));
-            }
-        }
         if (!Properties(native_["Widget"]).contains("RenderOpacity") || !Properties(native_["UserWidget"]).contains("WidgetTree")
             || !Properties(native_["SPGameUIManager"]).contains("SPGameMainWidget")) {
             Finish("UI field metadata incomplete; no widget value reads"); return;
@@ -796,7 +822,7 @@ private:
     void Link(uintptr_t from, const char* field, uintptr_t to) {
         if (!to) return;
         ++tree_links_;
-        lines_.push_back("link from=" + Hex(from) + " field=" + field + " to=" + Hex(to) + " path=" + Path(to));
+        if (!root_only_) lines_.push_back("link from=" + Hex(from) + " field=" + field + " to=" + Hex(to) + " path=" + Path(to));
         if (stage_ == Stage::Hierarchy && (std::strcmp(field, "child") == 0 || std::strcmp(field, "RootWidget") == 0)
             && queued_widgets_.insert(to).second) {
             Object object{}; Slot slot{};
@@ -823,11 +849,8 @@ private:
         const auto path = Path(identity.address);
         if (!path.starts_with("/Engine/Transient.") || path.find("Default__") != std::string::npos) return;
         if (++managers_ > 16) { Finish("Capture incomplete: UI manager limit reached"); return; }
-        lines_.push_back("manager address=" + Hex(identity.address) + " index=" + std::to_string(identity.index)
-            + " serial=" + std::to_string(identity.serial) + " class=" + ClassName(object.type) + " path=" + path);
         const auto binding = BindMainWidget(identity, object);
         if (binding) { root_binding_ = binding; Link(identity.address, "SPGameMainWidget", binding->widget.address); }
-        else lines_.push_back("manager main widget is null, retired or unverified");
     }
     void CaptureWidget() {
         if (hierarchy_.empty()) { Finish("Capture complete; live manager and widgets observed (hidden subtrees omitted)"); return; }
