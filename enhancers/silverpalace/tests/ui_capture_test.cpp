@@ -822,6 +822,17 @@ int main() {
         Surface ui{1, 7, 1920, 1080, 87};
         Inputs inputs{{2, 1, 1920, 1080, 24}, {3, 1, 1920, 1080, 21}, {4, 1, 600, 300, 91}};
         assert(inputs.Label(ui));
+        inputs.t1 = {4, 1, 500, 500, 91};
+        assert(inputs.Label(ui)); // Investigation eye, rendered at 1x.
+        inputs.t1.fmt = 87;
+        assert(!inputs.Label(ui));
+        inputs.t1.fmt = 91;
+        inputs.t1.h = 499;
+        assert(!inputs.Label(ui));
+        inputs.t1.h = 500;
+        inputs.t0.fmt = 24;
+        assert(!inputs.Label(ui));
+        inputs.t0.fmt = 21;
         inputs.t1.w = 2042;
         assert(!inputs.Label(ui));
         auto stale = ui;

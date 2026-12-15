@@ -162,7 +162,7 @@ bool DrawUI(reshade::api::effect_runtime*, const char* search) {
     };
     const bool visibility = matches("UI Visibility Enable UI controls Hide UI Hotkey Reset UI settings");
     const bool widgets = matches("Individual widgets HUD UID Ping separator Minimap Map image Map icons Tracked markers Weather Player marker Battle radar enemy markers Monster radar wave Collection radar wave Quest Log Menu Buttons Tutorials Combat Team List Chat Prompts Story Welcome Screen Walk Run Function Wheel Quest button Transparency Auto-hide Hover Focus Controller Notifications");
-    const bool composite = matches("HDR UI composition NPC speech bubbles icons wall text world labels");
+    const bool composite = matches("HDR UI composition NPC speech bubbles icons investigation eye markers wall text world labels");
     const std::lock_guard lock(probe::callback_mutex);
     if (visibility || widgets) {
         ImGui::SeparatorText("UI Visibility");

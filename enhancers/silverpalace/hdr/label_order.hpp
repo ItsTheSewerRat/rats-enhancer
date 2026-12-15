@@ -19,7 +19,9 @@ struct Inputs {
         if (!out.SameSize(ui) || out.fmt != 24 || t0.fmt != 21 || t1.fmt != 91) return false;
         return (t1.w == 600 && t1.h == 300) || (t1.w == 300 && t1.h == 154)
             || (t1.w == 164 && t1.h == 154) || (t1.w == 128 && t1.h == 128)
-            || (t1.w == 256 && t1.h == 256) || (t1.w == 1600 && t1.h == 600);
+            || (t1.w == 256 && t1.h == 256) || (t1.w == 1600 && t1.h == 600)
+            // C_SceneWidgetStyleTable 28, UMG_BillboardItem (T_Navigation_Hud_Observe).
+            || (t1.w == 500 && t1.h == 500);
     }
 };
 
