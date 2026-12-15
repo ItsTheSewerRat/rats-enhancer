@@ -2,7 +2,6 @@
 #include <imgui.h>
 #include <reshade.hpp>
 #include <MinHook.h>
-#include <Xinput.h>
 #include <rats/page_menu.hpp>
 #include <rats/config.hpp>
 #include <rats/ui_visibility.hpp>
@@ -30,6 +29,7 @@
 #include "cvars/console.hpp"
 #include "cvars/ownership.hpp"
 #include "hdr/labels.hpp"
+#include "menu/controller.hpp"
 #include "ui/capture.hpp"
 #include "camera/fade.hpp"
 #include "camera/third_person.hpp"

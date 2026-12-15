@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "../menu/controller.hpp"
 #include "../ui/widgets/override.hpp"
 #include "../ui/widgets/bool_call.hpp"
 #include "../ui/widgets/events.hpp"
@@ -33,6 +34,44 @@ struct Widget {
     }
 };
 int main() {
+    {
+        silverpalace::ControllerInput pads;
+        unsigned calls = 0;
+        WORD buttons = 1;
+        DWORD result = ERROR_SUCCESS;
+        auto sample = [&](unsigned now, bool allowed = true) {
+            pads.Sample(now, allowed, [&](DWORD i, XINPUT_STATE* state) -> DWORD {
+                ++calls;
+                state->Gamepad.wButtons = buttons;
+                return i == 2 ? result : ERROR_DEVICE_NOT_CONNECTED;
+            });
+        };
+        sample(0);
+        assert(calls == 4 && !pads.Matches(1));
+        buttons = 3;
+        sample(1);
+        assert(calls == 5 && pads.Matches(3) && pads.Matches(2) && !pads.Matches(1));
+        for (unsigned i = 2; i < 120; ++i) sample(i);
+        assert(calls == 123 && !pads.Matches(3));
+        sample(1000);
+        assert(calls == 127);
+        result = ERROR_GEN_FAILURE;
+        sample(1001);
+        result = ERROR_SUCCESS;
+        sample(1002);
+        assert(calls == 129 && !pads.Matches(3));
+        buttons = 7;
+        sample(1003, false);
+        assert(!pads.Matches(4));
+        sample(1004);
+        assert(!pads.Matches(4));
+        result = ERROR_DEVICE_NOT_CONNECTED;
+        sample(1005);
+        result = ERROR_SUCCESS;
+        buttons = 4;
+        sample(2005);
+        assert(!pads.Matches(4));
+    }
     {
         namespace model = silverpalace::ui_widgets;
         model::CandidateIndex index;
