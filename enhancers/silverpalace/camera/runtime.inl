@@ -41,7 +41,7 @@ void Tick(bool running) {
     const auto now = GetTickCount64();
     if (now < next_check && (running || releasing)) return;
     const auto report = [](const std::string& message) {
-        if (status != message) widget_capture_log.push_back("First person: " + message);
+        if (status != message) runtime_log.push_back("First person: " + message);
         status = message;
     };
     const bool retired = session && session->Done() && !session->CameraCurrent();
@@ -171,7 +171,7 @@ void Tick() {
     if (requested && now < next_check) return;
     const auto report = [](const char* message) {
         status = message;
-        widget_capture_log.push_back("Camera dither: " + status);
+        runtime_log.push_back("Camera dither: " + status);
     };
     if (requested && !fade.active && session && session->Done() && !session->CameraFunctionCurrent())
         session.reset();

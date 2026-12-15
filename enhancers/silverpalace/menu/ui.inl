@@ -138,10 +138,6 @@ void DrawWidgetControls() {
             } else controller_capture.Cancel();
         }
     });
-    if (widget_controls::input.attempted && (!widget_controls::input.HoverReady() || !widget_controls::input.FocusReady() || !widget_controls::navigation.Ready())) {
-        rats::ui::StatusText("Unresolved hover / focus options are omitted. Binding details are under Widget inspection.");
-        if (ImGui::Button("Retry widget input binding")) widget_controls::input.attempted = false;
-    }
 }
 void SaveUISettings() {
     rats::config::Set(kConfigSection, "UI.Enabled", ui_enabled);
@@ -167,7 +163,6 @@ bool DrawUI(reshade::api::effect_runtime*, const char* search) {
     const bool visibility = matches("UI Visibility Enable UI controls Hide UI Hotkey Reset UI settings");
     const bool widgets = matches("Individual widgets HUD UID Ping separator Minimap Map image Map icons Tracked markers Weather Player marker Battle radar enemy markers Monster radar wave Collection radar wave Quest Log Menu Buttons Tutorials Combat Team List Chat Prompts Story Welcome Screen Walk Run Function Wheel Quest button Transparency Auto-hide Hover Focus Controller Notifications");
     const bool composite = matches("HDR UI composition NPC speech bubbles icons wall text world labels");
-    const bool inspection = matches("Widget inspection Capture active UI widgets read-only UI manager hierarchy");
     const std::lock_guard lock(probe::callback_mutex);
     if (visibility || widgets) {
         ImGui::SeparatorText("UI Visibility");
@@ -202,19 +197,5 @@ bool DrawUI(reshade::api::effect_runtime*, const char* search) {
         }
         if (enabled) rats::ui::StatusText(hdr::stage.load());
     }
-    if (inspection && (*search || ImGui::CollapsingHeader("Widget inspection"))) {
-        ImGui::BeginDisabled(widget_capture_requested || widget_capture || (ui_enabled && whole_ui_hidden)
-            || !dispatch.thread);
-        if (ImGui::Button("Capture active UI widgets (read-only)")) {
-            widget_capture_requested = true; widget_capture_status = "Queued on GameThread";
-        }
-        ImGui::EndDisabled();
-        ImGui::TextWrapped("Captures the live manager's widget hierarchy to ReShade.log. Hidden subtrees and widget text are omitted. Turn off Hide UI before capturing.");
-        rats::ui::StatusText(widget_capture_status.c_str());
-        rats::ui::StatusText(!widget_controls::input.attempted ? "Hover / keyboard focus: not resolved"
-            : widget_controls::input.HoverReady() && widget_controls::input.FocusReady()
-                ? "Native mouse and keyboard focus resolved" : "Hover / keyboard focus: binding incomplete");
-        rats::ui::StatusText(widget_controls::navigation_status.c_str());
-    }
-    return visibility || widgets || inspection || composite;
+    return visibility || widgets || composite;
 }

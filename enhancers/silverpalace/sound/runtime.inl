@@ -90,7 +90,7 @@ void ApplyPreset() {
 void Restore() {
     if (mix.HasBank() && !Release()) {
         recover = true;
-        widget_capture_log.emplace_back("Sound: audio mix cleanup incomplete");
+        runtime_log.emplace_back("Sound: audio mix cleanup incomplete");
     }
     mix.pending = mix.enabled || mix.HasBank();
     status = "";

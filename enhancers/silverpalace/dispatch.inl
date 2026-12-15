@@ -8,17 +8,9 @@ __declspec(noinline) void EngineCallback(uintptr_t manager) {
                 return engine::ConsoleManager(manager);
             })) {
             dispatch.updating = true;
-            static unsigned calls = 0;
-            static uintptr_t first_site = caller;
-            if (calls < 60 && (++calls == 1 || calls == 60)) {
-                widget_capture_log.push_back(std::string("Engine: GameThread dispatch ")
-                    + (calls == 1 ? "verified" : "recurring")
-                    + (caller == first_site ? "" : " at a different call site"));
-            }
             camera_controls::Tick();
             widget_controls::Tick();
             UIHideTick();
-            if (runtime_active.load(std::memory_order_relaxed)) CaptureWidgetsTick();
             UpdateCVars(manager);
             dispatch.updating = false;
         }

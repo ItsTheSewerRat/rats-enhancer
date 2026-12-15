@@ -22,10 +22,6 @@ std::array<bool, std::size(model::definitions)> hidden{};
 model::Input input;
 model::NavigationInput navigation;
 uintptr_t fight_getter = 0;
-std::optional<bool> combat_state;
-bool combat_requested = false;
-std::string navigation_status = "Not resolved";
-uintptr_t last_navigation_selection = 0;
 std::atomic<bool> input_allowed{false};
 std::atomic<ULONGLONG> input_sample_time{0};
 struct Watch {
@@ -45,7 +41,6 @@ struct Instance {
     uintptr_t focus_root = 0;
     bool quest_pending = false;
     bool failed = false;
-    const char* reported = nullptr;
 };
 std::unordered_map<uintptr_t, Instance> instances;
 std::deque<ui_capture::WidgetNode> queue;
@@ -70,22 +65,13 @@ policy::Rule Effective(size_t index) {
 }
 void Changed(size_t index) {
     for (auto& [address, instance] : instances) if (instance.control == index) {
-        instance.failed = false; instance.reported = nullptr;
+        instance.failed = false;
     }
     interested = true;
     if (!counts[index]) next_scan = 0;
 }
 void Report(Instance* instance) {
     item_status[instance->control] = instance->override.status;
-    if (instance->reported == instance->override.status) return;
-    instance->reported = instance->override.status;
-    char values[320]{};
-    std::snprintf(values, sizeof(values), "; widget=%p serial=%d original_visibility=%u original_opacity=%.9g current_visibility=%u current_opacity=%.9g restored=%s GameThread=%lu",
-        reinterpret_cast<void*>(instance->target->Address()), instance->node.binding.widget.serial,
-        static_cast<unsigned>(instance->override.original.visibility), instance->override.original.opacity,
-        static_cast<unsigned>(instance->override.current.visibility), instance->override.current.opacity,
-        instance->override.restored ? "yes" : "no", GetCurrentThreadId());
-    widget_capture_log.push_back(std::string("UI widget ") + model::definitions[instance->control].id + ": " + instance->override.status + values);
 }
 bool ChildPath(const ui_capture::WidgetNode& node, const char* path) {
     if (!path) return false;
@@ -161,11 +147,9 @@ void PublishSnapshot() {
                 if (icon) binding.edges.insert(binding.edges.end(), icon->edges.begin(), icon->edges.end());
                 instance.target = std::make_unique<ui_hide::NativeTarget>(binding);
                 if (!instance.target->Prepare()) { item_status[i] = instance.target->error; continue; }
-                old = instances.emplace(address, std::move(instance)).first;
-                widget_capture_log.push_back(std::string("UI binding ") + model::definitions[i].id + ": class=" + node.type_path
-                    + " child=" + node.name + " address=" + ui_capture::Hex(address) + " " + old->second.target->BindingStatus());
-            } else if (old->second.target->RefreshMissing()) {
-                widget_capture_log.push_back(std::string("UI widget bindings recovered: ") + model::definitions[i].id);
+                instances.emplace(address, std::move(instance));
+            } else {
+                old->second.target->RefreshMissing();
             }
             break;
         }
@@ -320,22 +304,10 @@ void Tick() {
     // Resolve only after a live native widget has prepared, then retry missing
     // observations at a bounded interval without changing memory protection.
     if (enabled && !instances.empty() && (!input.attempted || (now >= next_input && (!input.bounds.cached || !input.hovered.Ready() || !input.FocusReady() || !navigation.Ready() || !fight_getter)))) {
-        const bool report = !input.attempted;
-        const bool bounds_before = input.bounds.cached != 0, fight_before = fight_getter != 0;
-        const bool hover_before = input.HoverReady(), focus_before = input.FocusReady(), navigation_before = navigation.Ready();
         next_input = now + 2000;
         input.Resolve();
         if (!fight_getter) fight_getter = model::NativeGetter(engine::bindings.in_fight, true);
         if (!navigation.Ready()) navigation.Resolve();
-        if (report || bounds_before != (input.bounds.cached != 0) || fight_before != (fight_getter != 0)
-            || hover_before != input.HoverReady() || focus_before != input.FocusReady() || navigation_before != navigation.Ready()) {
-            widget_capture_log.push_back(std::string("UI input bindings: hover=") + (input.HoverReady() ? "resolved" : "unavailable")
-                + " painted bounds=" + (input.bounds.cached ? "resolved" : "unavailable")
-                + " fight getter=" + (fight_getter ? "resolved" : "unavailable")
-                + " keyboard focus=" + (input.FocusReady() ? "resolved" : "unavailable")
-                + " controller navigation=" + (navigation.Ready() ? "resolved" : "unavailable"));
-            navigation_status = navigation.Ready() ? "Getter resolved; waiting for menu selection" : "Getter unavailable";
-        }
     }
     std::array<policy::Rule, std::size(model::definitions)> rules;
     std::array<bool, model::groups.size()> observe_group_hover{};
@@ -360,28 +332,11 @@ void Tick() {
         if (const auto role = ui_binding_capture->RoleManager())
             fighting = reinterpret_cast<bool (*)(uintptr_t)>(fight_getter)(role->address);
     }
-    if (enabled && observe_combat && (fighting != combat_state || !combat_requested)) {
-        widget_capture_log.push_back(std::string("UI combat reveal: ") + (!fighting ? "waiting for role manager or getter"
-            : *fighting ? "in combat" : "out of combat"));
-    }
-    combat_requested = enabled && observe_combat;
-    combat_state = fighting;
     std::vector<uintptr_t> navigation_path;
     if (observe_input && observe_focus && navigation.Ready() && ui_binding_capture) {
         if (const auto manager = ui_binding_capture->NavigationManager()) {
             const auto selected = navigation.Read(manager->address);
             navigation_path = model::FocusPath(engine::Read, snapshot, selected);
-            navigation_status = !selected ? "Resolved; no menu selection"
-                : navigation_path.empty() ? "Resolved; selected widget outside current hierarchy"
-                : "Selected: " + snapshot.at(selected).name;
-            if (!navigation_path.empty() && selected != last_navigation_selection) {
-                widget_capture_log.push_back("UI controller selection: " + snapshot.at(selected).name + "; widget=" + ui_capture::Hex(selected)
-                    + " manager=" + ui_capture::Hex(manager->address) + " GameThread=" + std::to_string(GetCurrentThreadId()));
-            }
-            last_navigation_selection = selected;
-        } else {
-            navigation_status = "Getter resolved; waiting for live navigation manager";
-            last_navigation_selection = 0;
         }
     }
     std::unordered_map<uintptr_t, policy::Signals> signals;

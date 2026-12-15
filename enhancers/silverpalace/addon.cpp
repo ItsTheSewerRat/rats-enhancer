@@ -146,9 +146,9 @@ void Present(reshade::api::effect_runtime* runtime) {
         InitializeRuntime();
         if (!active_runtimes.empty()) sound_controls::Refresh();
         FlushShortcutSettings();
-        for (size_t i = 0; i < 32 && widget_capture_log_index < widget_capture_log.size(); ++i)
-            lines.push_back(std::move(widget_capture_log[widget_capture_log_index++]));
-        if (widget_capture_log_index == widget_capture_log.size()) { widget_capture_log.clear(); widget_capture_log_index = 0; }
+        for (size_t i = 0; i < 32 && runtime_log_index < runtime_log.size(); ++i)
+            lines.push_back(std::move(runtime_log[runtime_log_index++]));
+        if (runtime_log_index == runtime_log.size()) { runtime_log.clear(); runtime_log_index = 0; }
     }
     // File logging stays off the native engine callback and outside its mutex.
     for (const auto& line : lines) reshade::log::message(reshade::log::level::info, line.c_str());
