@@ -32,13 +32,13 @@ bool DrawCamera(reshade::api::effect_runtime*, const char* search) {
     rats::ui::StatusText(dispatch.thread ? view::status.c_str() : runtime_status.load());
     ImGui::SeparatorText("Camera fade");
     ImGui::BeginDisabled(!dispatch.thread);
-    if (ImGui::Checkbox("Disable character dithering", &camera_controls::requested)) {
+    if (ImGui::Checkbox("Disable character dithering", &camera_controls::enabled)) {
+        rats::config::Set(kConfigSection, camera_controls::key, camera_controls::enabled);
         camera_controls::next_check = 0;
-        camera_controls::status = "Queued on GameThread";
+        camera_controls::status = camera_controls::enabled || camera_controls::fade.active ? "Queued on GameThread" : "Off";
     }
     ImGui::EndDisabled();
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Suppress camera dithering for the player and other characters. Camera collision stays enabled.");
+    ImGui::SetItemTooltip("Suppress camera dithering for the player and other characters. Camera collision stays enabled.");
     rats::ui::StatusText(dispatch.thread ? camera_controls::status.c_str() : runtime_status.load());
     return true;
 }

@@ -89,6 +89,7 @@ void Init(reshade::api::effect_runtime* runtime) {
         editor_enabled.store(enabled);
         LoadCVars();
         LoadUISettings();
+        rats::config::Get(kConfigSection, camera_controls::key, camera_controls::enabled);
         camera_controls::view::Load(kConfigSection);
         char key[128]{}; size_t length = sizeof(key);
         if (rats::config::Get(kConfigSection, "Preset.Current", key, &length)) current_preset_key = key;

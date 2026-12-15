@@ -653,15 +653,24 @@ int main() {
         f.Put(method_serial, int32_t{1});
         assert(fade.Update(warm,false,method) && !fade.active);
         assert(requests == std::vector<bool>({true,false}) && before == f.data);
+        const capture::Identity pawn{Fixture::Address(31),31,1,0};
+        assert(fade.Update(warm,true,method));
+        assert(fade.Update(warm,true,method,pawn));
+        assert(fade.Update(warm,true,method,pawn));
+        assert(fade.Update(warm,true,method,pawn,true));
+        assert(fade.Update(warm,true,method,pawn,true));
+        assert(fade.Update(warm,false,method));
+        assert(requests == std::vector<bool>({true,false,true,true,true,false}));
+        requests.clear();
         f.Put(reason_flags, uint64_t{0x180}); // A mutable output does not match the request.
         capture::Session mismatch(Read, {{Fixture::base + 0x100, 0x100}}, Fixture::base, f.data.size());
         mismatch.BeginCameraBinding();
         for (unsigned i = 0; i < 1000 && !mismatch.Done(); ++i) mismatch.Step();
-        assert(mismatch.CameraCurrent() && !fade.Update(mismatch,true,method) && !fade.active && requests.size() == 2);
+        assert(mismatch.CameraCurrent() && !fade.Update(mismatch,true,method) && !fade.active && requests.empty());
         f.Put(reason_flags, uint64_t{0x10000008000182ULL});
         assert(fade.Update(warm,true,method));
         f.Put(Fixture::base + 0x20000 + 154*sizeof(capture::Slot) + offsetof(capture::Slot, serial), int32_t{2});
-        assert(!fade.Update(warm,false,method) && !fade.active && requests.size() == 3);
+        assert(!fade.Update(warm,false,method) && !fade.active && requests.size() == 1);
     }
     Fixture bad_link;
     bad_link.Put(Fixture::Address(149) + 0x40, Fixture::Address(145));
