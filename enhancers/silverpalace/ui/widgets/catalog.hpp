@@ -2,6 +2,10 @@
 #pragma once
 #include <rats/widget_visibility.hpp>
 #include <array>
+#include <cstdint>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
 #include <string_view>
 namespace silverpalace::ui_widgets {
 namespace widgets = rats::ui::widgets;
@@ -17,23 +21,39 @@ struct Definition {
     bool notification_self = false;
 };
 enum QuestSource : unsigned { MainQuest = 1, PointOfInterest = 2, Dungeon = 4 };
-inline constexpr unsigned visual = widgets::Transparency;
-inline constexpr unsigned automatic = visual | widgets::AutoHide;
-inline constexpr unsigned basic = widgets::Hover | widgets::GroupHover | widgets::Focus | widgets::AutoHide | widgets::Transparency;
+inline constexpr unsigned visual = widgets::Transparency | widgets::AutoHide | widgets::Hover | widgets::GroupHover;
+inline constexpr unsigned combat = visual | widgets::Combat;
+inline constexpr unsigned basic = visual | widgets::Focus;
+inline constexpr char minimap_owner[] = "/Game/UI/Common/UIBP_P/MainModule_BigWorld/SM_BW_SmallMap/UMG_MiniMap.UMG_MiniMap_C";
+inline constexpr char radar_owner[] = "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_BattleRadarUI/UMG_BattleRadarUI_MiniMap.UMG_BattleRadarUI_MiniMap_C";
+inline constexpr unsigned map_visual = visual | widgets::Quest;
 // Asset classes and exact child names from the installed UI JSON, SMC widget
 // registrations and Lua controllers. Resolve only below the live manager root.
 inline constexpr Definition definitions[]{
     {"uid", "UID", 0, "/Game/StartUpDev/UI/UIBP_P/CommonUI/UMG_Common_BottomPlayerInfo.UMG_Common_BottomPlayerInfo_C", "Txt_UIDContent", visual, "Txt_UIDDesc"},
+    {"uid-ping-separator", "UID / Ping separator", 0, "/Game/StartUpDev/UI/UIBP_P/CommonUI/UMG_Common_BottomPlayerInfo.UMG_Common_BottomPlayerInfo_C", "Img_Line", visual},
     {"ping", "Ping", 0, "/Game/StartUpDev/UI/UIBP_P/CommonUI/UMG_Common_BottomPlayerInfo.UMG_Common_BottomPlayerInfo_C", "WidgetSwitcher_Signal", visual},
     {"test-label", "Test build label", 0, "/Game/StartUpDev/UI/UIBP_P/CommonUI/UMG_Common_BottomPlayerInfo.UMG_Common_BottomPlayerInfo_C", "Txt_TestTips", visual},
-    {"minimap", "Minimap", 1, "/Game/UI/Common/UIBP_P/MainModule_BigWorld/SM_BW_SmallMap/UMG_MiniMap.UMG_MiniMap_C", "UMG_MapView", automatic | widgets::Hover | widgets::GroupHover | widgets::Quest, nullptr, nullptr, nullptr, nullptr, "Button_MiniMap", MainQuest | PointOfInterest},
-    {"minimap-player", "Minimap player marker", 1, "/Game/UI/Common/UIBP_P/MainModule_BigWorld/SM_BW_SmallMap/UMG_MiniMap.UMG_MiniMap_C", "Hero", automatic | widgets::Hover | widgets::GroupHover | widgets::Quest, nullptr, nullptr, nullptr, nullptr, "Button_MiniMap", MainQuest | PointOfInterest},
-    {"weather", "Weather button", 1, "/Game/UI/Common/UIBP_P/MainModule_BigWorld/SM_BW_SmallMap/UMG_MiniMap.UMG_MiniMap_C", "Btn_Weather", basic | 0},
-    {"radar", "Battle radar", 1, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_BattleRadarUI/UMG_BattleRadarUI_MiniMap.UMG_BattleRadarUI_MiniMap_C", "", visual},
+    // The map view, tag pools, frame, weather and radar effects are siblings.
+    // Keep containers shared with the weather button visible.
+    {"minimap", "Minimap", 1, minimap_owner, "", basic | widgets::Quest, nullptr, nullptr, nullptr, nullptr, "Button_MiniMap", MainQuest | PointOfInterest},
+    {"minimap-image", "Map image", 1, minimap_owner, "UMG_MapView", map_visual, nullptr, nullptr, nullptr, nullptr, nullptr, MainQuest | PointOfInterest},
+    {"minimap-icons", "Map icons", 1, minimap_owner, "CanvasPanel_TagPool", map_visual, nullptr, nullptr, nullptr, nullptr, nullptr, MainQuest | PointOfInterest},
+    {"minimap-tracked", "Tracked markers", 1, minimap_owner, "CanvasPanel_TrackTagPool", map_visual, nullptr, nullptr, nullptr, nullptr, nullptr, MainQuest | PointOfInterest},
+    {"minimap-player", "Minimap player marker", 1, minimap_owner, "Hero", map_visual, nullptr, nullptr, nullptr, nullptr, nullptr, MainQuest | PointOfInterest},
+    {"weather", "Weather button", 1, minimap_owner, "Btn_Weather", basic, "Weather"},
+    {"radar", "Battle radar", 1, radar_owner, "", combat},
+    {"radar-image", "Battle radar map", 1, radar_owner, "UMG_MapView", combat},
+    {"radar-enemies", "Battle radar enemy markers", 1, radar_owner, "CanvasPanel_EnemyPool", combat},
+    {"radar-tracked", "Battle radar tracked markers", 1, radar_owner, "CanvasPanel_TagPool", combat},
+    {"radar-player", "Battle radar player marker", 1, radar_owner, "Hero", combat},
+    {"monster-radar", "Monster radar wave", 1, minimap_owner, "FX_SilverRadar_MainWave", combat},
+    {"collection-radar", "Collection radar wave", 1, minimap_owner, "FX_SilverRadar_ViceWave", visual},
+    {"quest-button", "Quest button", 2, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_TaskSystem/UMG_TaskDisplay_area_New.UMG_TaskDisplay_area_New_C", "TaskIcon", basic | widgets::Quest | widgets::Notification, nullptr, nullptr, nullptr, nullptr, "Task_Button", MainQuest | PointOfInterest},
     {"quest", "Quest log", 2, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_TaskSystem/UMG_TaskDisplay_area_New.UMG_TaskDisplay_area_New_C", "Task_QuestMain", basic | widgets::Quest, nullptr, nullptr, nullptr, nullptr, nullptr, MainQuest, MainQuest},
     {"poi", "Point-of-interest objectives", 2, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_TaskSystem/UMG_TaskDisplay_area_New.UMG_TaskDisplay_area_New_C", "Task_POI", basic | widgets::Quest, nullptr, nullptr, nullptr, nullptr, nullptr, PointOfInterest, PointOfInterest},
-    {"quest-new", "New quest notice", 2, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_TaskSystem/UMG_TaskDisplay_area_New.UMG_TaskDisplay_area_New_C", "Panel_Task_New", automatic | widgets::GroupHover | widgets::Quest, nullptr, nullptr, nullptr, nullptr, nullptr, MainQuest, 0},
-    {"dungeon-objectives", "Dungeon objectives", 2, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_GameDungeonUI/UMG_Dungeon_Task.UMG_Dungeon_Task_C", "", automatic | widgets::GroupHover | widgets::Quest, nullptr, nullptr, nullptr, nullptr, nullptr, Dungeon, Dungeon},
+    {"quest-new", "New quest notice", 2, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_TaskSystem/UMG_TaskDisplay_area_New.UMG_TaskDisplay_area_New_C", "Panel_Task_New", visual | widgets::Quest, nullptr, nullptr, nullptr, nullptr, nullptr, MainQuest, 0},
+    {"dungeon-objectives", "Dungeon objectives", 2, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_GameDungeonUI/UMG_Dungeon_Task.UMG_Dungeon_Task_C", "", visual | widgets::Quest, nullptr, nullptr, nullptr, nullptr, nullptr, Dungeon, Dungeon},
     // C_ActivityListTable / C_ActivityListLeftTable and c_UMG_ActivityButtonList
     // assign these Image brushes. Recycled entries use icon identity, not order.
     {"activity-1", "Main menu", 3, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UIController/UMG_Activity_Button_2K.UMG_Activity_Button_2K_C", "", basic | widgets::Notification, nullptr, nullptr, "/Game/UI/Common/Atlas/Sprites/CommonSubModule/UIController/WorldHUD_Icon/icon_hud_lukou_caidan.icon_hud_lukou_caidan", "activity-expanded"},
@@ -49,23 +69,25 @@ inline constexpr Definition definitions[]{
     {"activity-11", "Team characters", 3, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UIController/UMG_Activity_Button_2K.UMG_Activity_Button_2K_C", "", basic, nullptr, nullptr, "/Game/UI/Common/Atlas/Sprites/CommonSubModule/UIController/WorldHUD_Icon/icon_hud_Character.icon_hud_Character", "activity"},
     {"activity-12", "Build browser", 3, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UIController/UMG_Activity_Button_2K.UMG_Activity_Button_2K_C", "", basic, nullptr, nullptr, "/Game/UI/Common/Atlas/Sprites/CommonSubModule/UIController/WorldHUD_Icon/icon_hud_Build_Browsing.icon_hud_Build_Browsing", "activity"},
     {"activity-13", "Activators", 3, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UIController/UMG_Activity_Button_2K.UMG_Activity_Button_2K_C", "", basic, nullptr, nullptr, "/Game/UI/Common/Atlas/Sprites/CommonSubModule/UIController/WorldHUD_Icon/icon_hud_Catalyst.icon_hud_Catalyst", "activity"},
-    {"activity-left-1", "Tutorials", 3, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UIController/UMG_Activity_Button_Left.UMG_Activity_Button_Left_C", "", basic, nullptr, nullptr, "/Game/UI/Common/Atlas/Sprites/CommonSubModule/UIController/WorldHUD_Icon/icon_hud_Tutorial.icon_hud_Tutorial", "activity-left"},
+    // C_ActivityListLeftTable contains only Tutorials. Its dedicated list
+    // owns both the asynchronously loaded icon and the input-device prompt.
+    {"activity-left-1", "Tutorials", 3, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UIController/UMG_ActivityButtonList_Left.UMG_ActivityButtonList_Left_C", "", basic | widgets::Notification, nullptr, nullptr, nullptr, "activity-left"},
     {"payment-due", "Payment due notice", 3, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UIController/UMG_ActivityButtonList_2K.UMG_ActivityButtonList_2K_C", "PaymentDue", basic | widgets::Notification, nullptr, nullptr, nullptr, nullptr, nullptr, 0, 0, true},
     {"menu-toggle", "Expand / collapse menu button", 3, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UIController/UMG_ActivityButtonList_2K.UMG_ActivityButtonList_2K_C", "Btn_Toggle", basic | widgets::Notification},
     {"menu-quit", "Main menu button", 3, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UIController/UMG_Controller_Quit.UMG_Controller_Quit_C", "", basic | 0},
-    {"health", "Health bar", 4, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UIController/UMG_HealthBar.UMG_HealthBar_C", "", visual},
-    {"buffs", "Buff icons", 4, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UIController/UMG_CharacterBuff.UMG_CharacterBuff_C", "", visual},
-    {"status", "Character status bar", 4, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UIController/UMG_StatusBar.UMG_StatusBar_C", "", visual},
-    {"stamina", "Stamina bar", 4, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_CharacterSkillsUI/Common/UMG_Skills_StaminaBar.UMG_Skills_StaminaBar_C", "", visual},
-    {"reactor", "Reactor gauge", 4, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UIController/UMG_ReactorWidget_Character.UMG_ReactorWidget_Character_C", "", visual},
-    {"party-1", "Party member 1", 5, "/Game/UI/PC/UIBP_P/CommonSubModule/SubModule_UIController/UMG_MainHeadList_PC.UMG_MainHeadList_PC_C", "HeadListItem01", visual},
-    {"party-2", "Party member 2", 5, "/Game/UI/PC/UIBP_P/CommonSubModule/SubModule_UIController/UMG_MainHeadList_PC.UMG_MainHeadList_PC_C", "HeadListItem02", visual},
-    {"party-3", "Party member 3", 5, "/Game/UI/PC/UIBP_P/CommonSubModule/SubModule_UIController/UMG_MainHeadList_PC.UMG_MainHeadList_PC_C", "HeadListItem03", visual},
-    {"party-4", "Party member 4", 5, "/Game/UI/PC/UIBP_P/CommonSubModule/SubModule_UIController/UMG_MainHeadList_PC.UMG_MainHeadList_PC_C", "HeadListItem04", visual},
-    {"party-activator", "Activator", 5, "/Game/UI/PC/UIBP_P/CommonSubModule/SubModule_UIController/UMG_MainHeadList_PC.UMG_MainHeadList_PC_C", "ActivatorItem", visual},
+    {"health", "Health bar", 4, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UIController/UMG_HealthBar.UMG_HealthBar_C", "", combat},
+    {"buffs", "Buff icons", 4, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UIController/UMG_CharacterBuff.UMG_CharacterBuff_C", "", combat},
+    {"status", "Character status bar", 4, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UIController/UMG_StatusBar.UMG_StatusBar_C", "", combat},
+    {"stamina", "Stamina bar", 4, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_CharacterSkillsUI/Common/UMG_Skills_StaminaBar.UMG_Skills_StaminaBar_C", "", combat},
+    {"reactor", "Reactor gauge", 4, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UIController/UMG_ReactorWidget_Character.UMG_ReactorWidget_Character_C", "", combat},
+    {"party-1", "Party member 1", 5, "/Game/UI/PC/UIBP_P/CommonSubModule/SubModule_UIController/UMG_MainHeadList_PC.UMG_MainHeadList_PC_C", "HeadListItem01", combat},
+    {"party-2", "Party member 2", 5, "/Game/UI/PC/UIBP_P/CommonSubModule/SubModule_UIController/UMG_MainHeadList_PC.UMG_MainHeadList_PC_C", "HeadListItem02", combat},
+    {"party-3", "Party member 3", 5, "/Game/UI/PC/UIBP_P/CommonSubModule/SubModule_UIController/UMG_MainHeadList_PC.UMG_MainHeadList_PC_C", "HeadListItem03", combat},
+    {"party-4", "Party member 4", 5, "/Game/UI/PC/UIBP_P/CommonSubModule/SubModule_UIController/UMG_MainHeadList_PC.UMG_MainHeadList_PC_C", "HeadListItem04", combat},
+    {"party-activator", "Activator", 5, "/Game/UI/PC/UIBP_P/CommonSubModule/SubModule_UIController/UMG_MainHeadList_PC.UMG_MainHeadList_PC_C", "ActivatorItem", combat},
     {"chat", "Chat entry", 6, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UIController/UMG_Chat_Entry.UMG_Chat_Entry_C", "", basic | widgets::Notification},
-    {"operation-1", "Operation prompt 1", 7, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UIController/UMG_Common_Operation.UMG_Common_Operation_C", "UMG_CommonActionEntry_Operation1", visual},
-    {"operation-2", "Operation prompt 2", 7, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UIController/UMG_Common_Operation.UMG_Common_Operation_C", "UMG_CommonActionEntry_Operation2", visual},
+    {"operation-1", "Function wheel (prompt 1)", 7, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UIController/UMG_Common_Operation.UMG_Common_Operation_C", "UMG_CommonActionEntry_Operation1", visual},
+    {"operation-2", "Walk / Run (prompt 2)", 7, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UIController/UMG_Common_Operation.UMG_Common_Operation_C", "UMG_CommonActionEntry_Operation2", visual},
     {"operation-3", "Operation prompt 3", 7, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UIController/UMG_Common_Operation.UMG_Common_Operation_C", "UMG_CommonActionEntry_Operation3", visual},
     {"operation-4", "Operation prompt 4", 7, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UIController/UMG_Common_Operation.UMG_Common_Operation_C", "UMG_CommonActionEntry_Operation4", visual},
     {"operation-5", "Operation prompt 5", 7, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UIController/UMG_Common_Operation.UMG_Common_Operation_C", "UMG_CommonActionEntry_Operation5", visual},
@@ -89,9 +111,116 @@ inline constexpr Definition definitions[]{
     {"welcome-Btn_Notice", "Bulletins", 9, "/Game/UI/Common/UIBP_P/MainModule_LoginV1/SM_LV1_UserLogin/UMG_UserLogin_Main.UMG_UserLogin_Main_C", "Panel_Notice", basic | widgets::Notification},
     {"welcome-Btn_Setting", "Settings", 9, "/Game/UI/Common/UIBP_P/MainModule_LoginV1/SM_LV1_UserLogin/UMG_UserLogin_Main.UMG_UserLogin_Main_C", "Btn_Setting", basic},
     {"welcome-Btn_ResRestore", "Repair resources", 9, "/Game/UI/Common/UIBP_P/MainModule_LoginV1/SM_LV1_UserLogin/UMG_UserLogin_Main.UMG_UserLogin_Main_C", "Btn_ResRestore", basic},
-    {"welcome-background", "Controller side bar", 9, "/Game/UI/Common/UIBP_P/MainModule_LoginV1/SM_LV1_UserLogin/UMG_UserLogin_Main.UMG_UserLogin_Main_C", "Overlay_ButtonList/Img_Right_BG", widgets::GroupHover | widgets::Focus | widgets::AutoHide | widgets::Transparency, "Overlay_ButtonList/FrameFocus", "Overlay_ButtonList"},
+    {"welcome-background", "Controller side bar", 9, "/Game/UI/Common/UIBP_P/MainModule_LoginV1/SM_LV1_UserLogin/UMG_UserLogin_Main.UMG_UserLogin_Main_C", "Overlay_ButtonList/Img_Right_BG", basic, "Overlay_ButtonList/FrameFocus", "Overlay_ButtonList"},
     {"welcome-server", "Server selector", 9, "/Game/UI/Common/UIBP_P/MainModule_LoginV1/SM_LV1_UserLogin/UMG_UserLogin_login.UMG_UserLogin_login_C", "Panel_Server", basic},
-    {"welcome-start-prompt", "Start prompt", 9, "/Game/UI/Common/UIBP_P/MainModule_LoginV1/SM_LV1_UserLogin/UMG_UserLogin_login.UMG_UserLogin_login_C", "TextBlock_Start", widgets::GroupHover | widgets::AutoHide | widgets::Transparency, "InputPrompt_GameStart"},
+    {"welcome-start-prompt", "Start prompt", 9, "/Game/UI/Common/UIBP_P/MainModule_LoginV1/SM_LV1_UserLogin/UMG_UserLogin_login.UMG_UserLogin_login_C", "TextBlock_Start", visual, "InputPrompt_GameStart"},
     {"controller-action-bar", "Controller action bar", 7, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UINavigationActionBar/UMG_ActionBar_Gamepad.UMG_ActionBar_Gamepad_C", "", visual},
 };
+
+inline constexpr size_t no_control = std::size(definitions);
+inline constexpr size_t MapOwner(std::string_view type) {
+    if (type != minimap_owner && type != radar_owner) return no_control;
+    for (size_t i = 0; i < no_control; ++i)
+        if (!*definitions[i].child && type == definitions[i].owner) return i;
+    return no_control;
+}
+inline constexpr size_t minimap_index = MapOwner(minimap_owner);
+inline constexpr size_t radar_index = MapOwner(radar_owner);
+static_assert(minimap_index != no_control && radar_index != no_control);
+
+// Weather and the two wave effects have their own rules even when the map is hidden.
+inline constexpr size_t MapParent(const Definition& entry) {
+    const std::string_view id(entry.id);
+    if (id.starts_with("minimap-")) return minimap_index;
+    if (id.starts_with("radar-")) return radar_index;
+    return no_control;
+}
+
+// Split at shared containers so opacity is applied once and an independently
+// visible button never sits inside a hidden map. Both maps reuse child names.
+template<class Tree>
+std::unordered_map<uintptr_t, size_t> MapTargets(const Tree& tree) {
+    static const auto layers = [] {
+        std::unordered_multimap<std::string_view, size_t> names;
+        for (size_t i = 0; i < no_control; ++i) {
+            const auto& d = definitions[i];
+            if (!*d.child || MapOwner(d.owner) == no_control) continue;
+            names.emplace(d.child, i);
+            if (std::string_view(d.id) == "weather") names.emplace("Img_TimePointer", i);
+            if (d.additional_child) names.emplace(d.additional_child, i);
+        }
+        return names;
+    }();
+    std::unordered_map<uintptr_t, size_t> containers, targets;
+    // Bind the entire clock panel, including artwork painted by the panel
+    // itself. Never promote Weather to an ancestor shared with other controls.
+    std::unordered_set<uintptr_t> shared, weather_panels;
+    std::vector<std::pair<uintptr_t, std::vector<uintptr_t>>> weather_paths;
+    std::vector<uintptr_t> path;
+    for (const auto& [address, node] : tree) {
+        const auto root = MapOwner(node.type_path);
+        const auto [first, last] = layers.equal_range(node.name);
+        const bool map_button = node.name == "Button_MiniMap";
+        if (root != no_control) targets[address] = root;
+        else if (first == last && !map_button) continue;
+        path.clear();
+        auto parent = node.parent;
+        while (parent && path.size() < 128) {
+            const auto it = tree.find(parent);
+            if (it == tree.end()) break;
+            path.push_back(parent);
+            const auto owner = MapOwner(it->second.type_path);
+            if (owner != no_control) {
+                if (root == no_control && !map_button) {
+                    for (auto layer = first; layer != last; ++layer) {
+                        if (it->second.type_path == definitions[layer->second].owner) {
+                            targets[address] = layer->second;
+                            break;
+                        }
+                    }
+                    if (!targets.contains(address)) break;
+                }
+                if (owner == minimap_index && !map_button && root == no_control
+                    && std::string_view(definitions[targets.at(address)].id) == "weather") {
+                    if (node.name != "Img_TimePointer") weather_panels.insert(path.begin(), path.end());
+                    weather_paths.emplace_back(address, path);
+                } else {
+                    if (!map_button) for (auto part : path) containers[part] = owner;
+                    shared.insert(path.begin(), path.end());
+                }
+                break;
+            }
+            if ((node.name == "Weather" || node.name == "Img_TimePointer") && it->second.name == "Btn_Weather") break;
+            parent = it->second.parent;
+        }
+    }
+    std::unordered_set<uintptr_t> clocks;
+    for (const auto& [address, ancestors] : weather_paths) {
+        if (tree.at(address).name != "Img_TimePointer") continue;
+        for (auto panel : ancestors) {
+            if (panel == ancestors.back() || shared.contains(panel)) break;
+            if (weather_panels.contains(panel)) {
+                clocks.insert(panel);
+                break;
+            }
+        }
+    }
+    for (const auto& [address, ancestors] : weather_paths) {
+        auto target = address;
+        for (auto it = ancestors.rbegin(); it != ancestors.rend(); ++it) {
+            if (clocks.contains(*it)) { target = *it; break; }
+            containers[*it] = minimap_index;
+        }
+        if (target != address) {
+            targets[target] = targets.at(address);
+            targets.erase(address);
+        }
+    }
+    for (const auto& [address, node] : tree) {
+        if (containers.contains(address)) targets.erase(address);
+        else if (auto parent = containers.find(node.parent); parent != containers.end())
+            targets.try_emplace(address, parent->second);
+    }
+    return targets;
+}
 }

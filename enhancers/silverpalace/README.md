@@ -1,15 +1,25 @@
 # Silver Palace Enhancer
 
-Customize Silver Palace’s HUD and fine-tune graphics in real time from the ReShade overlay.
+Customize the HUD, switch to first person and adjust combat audio and graphics from the ReShade overlay.
 
 ## Features
 
 **HUD and menus**
 
 - Hide the entire UI or individual elements like the UID, ping indicator and minimap.
+- Control the UID separator, weather button, minimap layers and battle radar markers separately.
 - Set transparency and auto-hide delays for groups or individual elements.
 - Reveal hidden buttons by hovering over them or navigating to them with a keyboard or controller.
-- Show the quest log on updates and reveal menu buttons with new notifications.
+- Show the quest log on updates, menu buttons on notifications and combat HUD elements during fights.
+
+**Camera**
+
+- Switch to first person in exploration and combat. Adjust the horizontal field of view from 60 to 120 degrees.
+- Disable close-up fading for your character and NPCs while keeping camera collision enabled.
+
+**Sound**
+
+- Enable **Improved Audio Mix** to adjust combat EQ and reduce compression on attacks, gunfire and impacts.
 
 **Live CVar editor**
 
@@ -19,7 +29,7 @@ Customize Silver Palace’s HUD and fine-tune graphics in real time from the ReS
 
 **Shortcuts**
 
-- Assign keyboard or mouse shortcuts to individual UI elements and CVar overrides. You can also share a shortcut across actions.
+- Assign keyboard or mouse shortcuts to individual UI elements, camera toggles, Improved Audio Mix and CVar overrides. You can also share a shortcut across actions.
 - Bind controller button combinations to individual UI elements.
 
 ## Installation
@@ -29,6 +39,12 @@ Customize Silver Palace’s HUD and fine-tune graphics in real time from the ReS
 3. Place `silverpalace-enhancer.addon64` beside `d3d12.dll` and start the game.
 
 The addon saves its settings in `enhancer.ini` beside `ReShade.ini`.
+
+## Changelog
+
+**[1.0.2](releases/1.0.2.md)** adds first person, character fade control, Improved Audio Mix and separate map controls. It also improves HUD reveals and lets the UI and CVar editor initialize independently.
+
+[Previous releases](https://github.com/ItsTheSewerRat/rats-enhancer/releases?q=silverpalace)
 
 ## Build
 

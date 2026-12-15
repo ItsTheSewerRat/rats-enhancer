@@ -5,7 +5,9 @@ constexpr char kCVarWaitingStatus[] = "Waiting for engine callback";
 
 std::atomic<bool> editor_enabled{true}, runtime_active{false};
 std::atomic<const char*> runtime_status{"Waiting for ReShade"};
-std::atomic<DWORD> game_thread{0};
+engine::Dispatch dispatch;
+bool lookup_ready = false;
+ULONGLONG next_lookup = 0;
 bool hook_installed = false, hook_attempted = false;
 ULONGLONG next_validation = 0;
 unsigned validation_attempts = 0;
@@ -72,81 +74,18 @@ void ConsoleTick() {
     }
 }
 
-__declspec(noinline) void EngineCallback(uintptr_t manager) {
-    const auto caller = reinterpret_cast<uintptr_t>(_ReturnAddress());
-    const auto known_thread = game_thread.load(std::memory_order_relaxed);
-    if (manager == console::manager && caller == console::image + 0x45f574c
-        && (known_thread ? known_thread == GetCurrentThreadId() && reinterpret_cast<bool (*)()>(console::image + 0x12f8510)() : console::IsGameThread())) {
-        const auto thread = GetCurrentThreadId();
-        DWORD known = game_thread.load(std::memory_order_relaxed);
-        if (!known) {
-            game_thread.store(thread, std::memory_order_relaxed);
-            const auto saturation = console::Find(L"r.Color.OutputSaturation");
-            const auto contrast = console::Find(L"r.Color.OutputContrast");
-            uintptr_t registered_saturation = 0, registered_contrast = 0;
-            if (console::Read(console::image + 0xc6f2858, &registered_saturation, sizeof(registered_saturation))
-                && console::Read(console::image + 0xc6f2870, &registered_contrast, sizeof(registered_contrast))
-                && saturation && contrast && saturation == registered_saturation && contrast == registered_contrast
-                && !console::Find(L"rats.silverpalace.unregistered")) {
-                runtime_status.store("Ready on GameThread", std::memory_order_release);
-                reshade::log::message(reshade::log::level::info, "Live CVars: named lookup and native GameThread callback verified");
-            } else runtime_status.store("Native lookup verification failed", std::memory_order_release);
-        }
-        if ((!known || known == thread) && std::strcmp(runtime_status.load(std::memory_order_acquire), "Ready on GameThread") == 0) {
-            const std::unique_lock lock(probe::callback_mutex, std::try_to_lock);
-            if (lock.owns_lock()) {
-                ConsoleTick();
-                widget_controls::Tick();
-                UIHideTick();
-                if (runtime_active.load(std::memory_order_relaxed)) CaptureWidgetsTick();
-            }
-        }
+void UpdateCVars(uintptr_t manager) {
+    if (manager != console::manager || (lookup_ready && !console::LookupValid())) {
+        lookup_ready = false;
+        next_lookup = 0;
     }
-    original_sinks(manager);
-}
-
-void InitializeRuntime() {
-    if (hook_attempted || GetTickCount64() < next_validation) return;
-    if (!validation_attempts)
-        reshade::log::message(reshade::log::level::info, "Live CVars: checking the registered console interface");
-    next_validation = GetTickCount64() + 1000;
-    if (!console::ValidateEngine()) {
-        if (runtime_status.load() != console::error) reshade::log::message(reshade::log::level::warning, console::error);
-        runtime_status.store(console::error);
-        if (++validation_attempts >= 30) hook_attempted = true;
-        return;
+    if (!lookup_ready && GetTickCount64() >= next_lookup) {
+        next_lookup = GetTickCount64() + 5000;
+        lookup_ready = console::ResolveLookup(manager);
+        const auto status = lookup_ready ? "Ready on GameThread" : "Native lookup unavailable";
+        if (runtime_status.exchange(status) != status)
+            reshade::log::message(lookup_ready ? reshade::log::level::info : reshade::log::level::warning,
+                lookup_ready ? "Live CVars: typed lookup verified" : "Live CVars: lookup failed, UI remains active");
     }
-    hook_attempted = true;
-    const auto initialized = rats::inline_hook::startup_slot ? MH_OK : MH_Initialize();
-    if (initialized != MH_OK) { runtime_status.store(MH_StatusToString(initialized)); return; }
-    void* trampoline = nullptr;
-    char message[192]{};
-    SetLastError(ERROR_SUCCESS);
-    auto status = MH_CreateHook(reinterpret_cast<void*>(console::image + 0x12b36c0), reinterpret_cast<void*>(&EngineCallback), &trampoline);
-    const auto create_error = GetLastError();
-    std::snprintf(message, sizeof(message), "Live CVars: create callback %s; Win32=%lu trampoline=%p", MH_StatusToString(status), create_error, trampoline);
-    reshade::log::message(status == MH_OK ? reshade::log::level::info : reshade::log::level::warning, message);
-    if (status == MH_OK) {
-        // Like WuWa, native callbacks retain their code/storage until process exit.
-        HMODULE pinned = nullptr;
-        if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
-                reinterpret_cast<LPCWSTR>(&EngineCallback), &pinned)) status = MH_ERROR_NOT_EXECUTABLE;
-        else {
-            original_sinks = reinterpret_cast<EngineSinks>(trampoline);
-            runtime_status.store("Waiting for GameThread");
-            SetLastError(ERROR_SUCCESS);
-            status = MH_EnableHook(reinterpret_cast<void*>(console::image + 0x12b36c0));
-            const auto enable_error = GetLastError();
-            std::snprintf(message, sizeof(message), "Live CVars: activate callback %s; Win32=%lu", MH_StatusToString(status), enable_error);
-            reshade::log::message(status == MH_OK ? reshade::log::level::info : reshade::log::level::warning, message);
-        }
-    }
-    hook_installed = status == MH_OK;
-    if (!hook_installed) runtime_status.store(MH_StatusToString(status));
-    std::snprintf(message, sizeof(message), "Live CVars: callback installation %s", MH_StatusToString(status));
-    reshade::log::message(hook_installed ? reshade::log::level::info : reshade::log::level::warning, message);
-    if (!hook_installed) {
-        MH_RemoveHook(reinterpret_cast<void*>(console::image + 0x12b36c0));
-        if (!rats::inline_hook::startup_slot) MH_Uninitialize();
-    }
+    if (lookup_ready) ConsoleTick();
 }

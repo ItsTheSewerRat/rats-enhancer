@@ -21,6 +21,9 @@ std::array<size_t, std::size(model::definitions)> counts{};
 std::array<bool, std::size(model::definitions)> hidden{};
 model::Input input;
 model::NavigationInput navigation;
+uintptr_t fight_getter = 0;
+std::optional<bool> combat_state;
+bool combat_requested = false;
 std::string navigation_status = "Not resolved";
 uintptr_t last_navigation_selection = 0;
 std::atomic<bool> input_allowed{false};
@@ -52,12 +55,15 @@ std::optional<ui_capture::RootBinding> scanning_root;
 ULONGLONG next_scan = 0, next_input = 0;
 
 policy::Rule Effective(size_t index) {
-    auto rule = config[index].independent ? config[index].rule : group_config[model::definitions[index].group].rule;
+    const auto parent = model::MapParent(model::definitions[index]);
+    auto rule = config[index].independent ? config[index].rule
+        : parent != model::no_control && config[parent].independent ? config[parent].rule : group_config[model::definitions[index].group].rule;
     const auto capabilities = model::definitions[index].capabilities;
     rule.reveal_hover &= (capabilities & policy::Hover) != 0;
     rule.reveal_group_hover &= (capabilities & policy::GroupHover) != 0;
     rule.reveal_focus &= (capabilities & policy::Focus) != 0;
     rule.reveal_notification &= (capabilities & policy::Notification) != 0;
+    rule.reveal_combat &= (capabilities & policy::Combat) != 0;
     rule.reveal_quest &= (capabilities & policy::Quest) != 0;
     if (!(capabilities & policy::AutoHide) && rule.mode == 2) rule.mode = 0;
     return rule;
@@ -120,16 +126,24 @@ uintptr_t Owner(const ui_capture::WidgetNode& node, const char* type) {
 }
 void PublishSnapshot() {
     counts.fill(0);
+    const auto map_targets = model::MapTargets(snapshot);
+    std::unordered_set<uintptr_t> matched;
     for (const auto& [address, node] : snapshot) {
         std::optional<ui_capture::ImageResource> icon;
         bool icon_read = false;
         for (size_t i = 0; i < config.size(); ++i) {
-            if (!Matches(node, model::definitions[i])) continue;
+            const auto& definition = model::definitions[i];
+            if (definition.group == 1) {
+                const auto target = map_targets.find(address);
+                if (target == map_targets.end() || target->second != i) continue;
+            } else if (!Matches(node, definition)) continue;
             if (const auto* expected = model::definitions[i].icon_resource) {
                 if (!icon_read) { icon = ui_binding_capture->WidgetImageResource(node, "Image"); icon_read = true; }
                 if (!icon || icon->path != expected) continue;
             }
+            matched.insert(address);
             ++counts[i];
+            if (const auto parent = model::MapParent(definition); parent != model::no_control) ++counts[parent];
             auto old = instances.find(address);
             if (old != instances.end() && (old->second.node.binding.widget.serial != node.binding.widget.serial
                 || old->second.node.binding.widget.index != node.binding.widget.index || old->second.control != i || !old->second.target->OwnsRoot())) {
@@ -149,13 +163,15 @@ void PublishSnapshot() {
                 if (!instance.target->Prepare()) { item_status[i] = instance.target->error; continue; }
                 old = instances.emplace(address, std::move(instance)).first;
                 widget_capture_log.push_back(std::string("UI binding ") + model::definitions[i].id + ": class=" + node.type_path
-                    + " child=" + node.name + " address=" + ui_capture::Hex(address));
+                    + " child=" + node.name + " address=" + ui_capture::Hex(address) + " " + old->second.target->BindingStatus());
+            } else if (old->second.target->RefreshMissing()) {
+                widget_capture_log.push_back(std::string("UI widget bindings recovered: ") + model::definitions[i].id);
             }
             break;
         }
     }
     for (auto it = instances.begin(); it != instances.end();) {
-        if (snapshot.contains(it->first) && it->second.target->OwnsRoot()) { ++it; continue; }
+        if (matched.contains(it->first) && it->second.target->OwnsRoot()) { ++it; continue; }
         if (it->second.override.started || it->second.override.PendingRestore()) {
             if (!it->second.override.Restore(it->second.target.get())) { Report(&it->second); ++it; continue; }
             Report(&it->second);
@@ -261,7 +277,7 @@ void Discover() {
             ui_binding_capture.reset(); next_scan = GetTickCount64() + 1000; return;
         }
         const auto previous = snapshot.find(scanning_root->widget.address);
-        if (previous == snapshot.end() || !ui_hide::Target(console::Read, previous->second.binding).OwnsRoot()) hierarchy_resolved = false;
+        if (previous == snapshot.end() || !ui_hide::Target(engine::Read, previous->second.binding).OwnsRoot()) hierarchy_resolved = false;
         queue.clear(); building.clear(); visited.clear();
         if (auto root = ui_binding_capture->DescribeWidget(*scanning_root, scanning_root->widget.address, 0, {})) queue.push_back(std::move(*root));
         else {
@@ -286,7 +302,7 @@ void Discover() {
         if (!hierarchy_resolved) status = "Resolving individual UI widgets";
         return;
     }
-    ui_hide::Target root(console::Read, *scanning_root);
+    ui_hide::Target root(engine::Read, *scanning_root);
     if (root.OwnsRoot()) {
         snapshot = std::move(building); PublishSnapshot(); next_scan = GetTickCount64() + 2000;
     } else {
@@ -303,14 +319,19 @@ void Tick() {
     // The UI's methods may not be readable at the first manager capture.
     // Resolve only after a live native widget has prepared, then retry missing
     // observations at a bounded interval without changing memory protection.
-    if (enabled && !instances.empty() && (!input.attempted || (now >= next_input && (!input.HoverReady() || !input.FocusReady() || !navigation.Ready())))) {
+    if (enabled && !instances.empty() && (!input.attempted || (now >= next_input && (!input.bounds.cached || !input.hovered.Ready() || !input.FocusReady() || !navigation.Ready() || !fight_getter)))) {
         const bool report = !input.attempted;
+        const bool bounds_before = input.bounds.cached != 0, fight_before = fight_getter != 0;
         const bool hover_before = input.HoverReady(), focus_before = input.FocusReady(), navigation_before = navigation.Ready();
         next_input = now + 2000;
         input.Resolve();
+        if (!fight_getter) fight_getter = model::NativeGetter(engine::bindings.in_fight, true);
         if (!navigation.Ready()) navigation.Resolve();
-        if (report || hover_before != input.HoverReady() || focus_before != input.FocusReady() || navigation_before != navigation.Ready()) {
+        if (report || bounds_before != (input.bounds.cached != 0) || fight_before != (fight_getter != 0)
+            || hover_before != input.HoverReady() || focus_before != input.FocusReady() || navigation_before != navigation.Ready()) {
             widget_capture_log.push_back(std::string("UI input bindings: hover=") + (input.HoverReady() ? "resolved" : "unavailable")
+                + " painted bounds=" + (input.bounds.cached ? "resolved" : "unavailable")
+                + " fight getter=" + (fight_getter ? "resolved" : "unavailable")
                 + " keyboard focus=" + (input.FocusReady() ? "resolved" : "unavailable")
                 + " controller navigation=" + (navigation.Ready() ? "resolved" : "unavailable"));
             navigation_status = navigation.Ready() ? "Getter resolved; waiting for menu selection" : "Getter unavailable";
@@ -319,20 +340,37 @@ void Tick() {
     std::array<policy::Rule, std::size(model::definitions)> rules;
     std::array<bool, model::groups.size()> observe_group_hover{};
     unsigned observe_quests = 0;
-    bool observe_focus = false;
+    bool observe_focus = false, observe_combat = false, want_cursor = false;
     for (size_t i = 0; i < rules.size(); ++i) {
         rules[i] = Effective(i);
         if (rules[i].mode != 2) continue;
         observe_group_hover[model::definitions[i].group] |= rules[i].reveal_group_hover;
+        observe_combat |= rules[i].reveal_combat;
+        want_cursor |= rules[i].reveal_hover || rules[i].reveal_group_hover;
         observe_focus |= rules[i].reveal_focus;
         if (rules[i].reveal_quest) observe_quests |= model::definitions[i].quest_sources;
     }
     const bool observe_input = enabled && input_allowed.load() && now - input_sample_time.load() < 250;
+    CURSORINFO cursor{};
+    cursor.cbSize = sizeof(cursor);
+    const bool pointer = observe_input && want_cursor && input.bounds.cached
+        && GetCursorInfo(&cursor) && (cursor.flags & CURSOR_SHOWING);
+    std::optional<bool> fighting;
+    if (enabled && observe_combat && fight_getter && ui_binding_capture) {
+        if (const auto role = ui_binding_capture->RoleManager())
+            fighting = reinterpret_cast<bool (*)(uintptr_t)>(fight_getter)(role->address);
+    }
+    if (enabled && observe_combat && (fighting != combat_state || !combat_requested)) {
+        widget_capture_log.push_back(std::string("UI combat reveal: ") + (!fighting ? "waiting for role manager or getter"
+            : *fighting ? "in combat" : "out of combat"));
+    }
+    combat_requested = enabled && observe_combat;
+    combat_state = fighting;
     std::vector<uintptr_t> navigation_path;
     if (observe_input && observe_focus && navigation.Ready() && ui_binding_capture) {
         if (const auto manager = ui_binding_capture->NavigationManager()) {
             const auto selected = navigation.Read(manager->address);
-            navigation_path = model::FocusPath(console::Read, snapshot, selected);
+            navigation_path = model::FocusPath(engine::Read, snapshot, selected);
             navigation_status = !selected ? "Resolved; no menu selection"
                 : navigation_path.empty() ? "Resolved; selected widget outside current hierarchy"
                 : "Selected: " + snapshot.at(selected).name;
@@ -348,6 +386,10 @@ void Tick() {
     }
     std::unordered_map<uintptr_t, policy::Signals> signals;
     std::array<bool, model::groups.size()> group_hover{};
+    std::array<bool, std::size(model::definitions)> element_hover{}, element_focus{};
+    const auto hovered = [&](uintptr_t widget) {
+        return input.hovered.Read(widget) || (pointer && input.bounds.Contains(widget, cursor.ptScreenPos));
+    };
     unsigned quest_changes = 0;
     std::unordered_map<uintptr_t, bool> game_visible;
     for (auto& [address, instance] : instances) {
@@ -366,37 +408,42 @@ void Tick() {
 
         if (observe_input && state.visibility != 1 && state.visibility != 2) {
             if (observe_hover && input.HoverReady()) {
-                signal.hover = input.hovered.Read(address);
+                signal.hover = hovered(address);
                 for (const auto& child : instance.hover_children) {
-                    ui_hide::Target target(console::Read, child);
-                    if (!signal.hover && target.OwnsRoot() && target.Read(&state) == ui_hide::Access::Live
+                    if (signal.hover) break;
+                    ui_hide::Target target(engine::Read, child);
+                    if (target.OwnsRoot() && target.Read(&state) == ui_hide::Access::Live
                         && state.visibility != 1 && state.visibility != 2)
-                        signal.hover = input.hovered.Read(child.widget.address);
+                        signal.hover = hovered(child.widget.address);
                 }
+                // A label and its value can be separate widgets of one control.
+                // Keep that control distinct from all other rows in its group.
+                if (definition.additional_child || instance.control == model::minimap_index || instance.control == model::radar_index) element_hover[instance.control] |= signal.hover;
             }
             if (observe_selection) {
                 signal.focus = std::find(navigation_path.begin(), navigation_path.end(), instance.focus_root) != navigation_path.end();
                 if (!signal.focus && input.FocusReady()) signal.focus = input.Focus(address);
                 for (const auto& child : instance.hover_children) {
-                    ui_hide::Target target(console::Read, child);
+                    ui_hide::Target target(engine::Read, child);
                     if (!signal.focus && input.FocusReady() && target.OwnsRoot() && target.Read(&state) == ui_hide::Access::Live
                         && state.visibility != 1 && state.visibility != 2) signal.focus = input.Focus(child.widget.address);
                 }
+                if (definition.additional_child) element_focus[instance.control] |= signal.focus;
             }
         }
         group_hover[model::definitions[instance.control].group] |= signal.hover;
         for (auto& watch : instance.watches) {
             if (watch.notification ? !observe_notification : !observe_quest) continue;
-            const bool shown = model::GameVisible(console::Read, snapshot, watch.node.binding.widget.address, &game_visible,
+            const bool shown = model::GameVisible(engine::Read, snapshot, watch.node.binding.widget.address, &game_visible,
                 [](uintptr_t widget, ui_hide::State live) {
                     const auto control = instances.find(widget);
                     return control == instances.end() ? live : control->second.override.GameState(live);
                 });
             if (watch.notification) { if (rule.reveal_notification) signal.notification |= shown; continue; }
-            ui_hide::Target target(console::Read, watch.node.binding); std::array<uintptr_t, 2> text{};
+            ui_hide::Target target(engine::Read, watch.node.binding); std::array<uintptr_t, 2> text{};
             if (!target.OwnsRoot() || target.Read(&state) != ui_hide::Access::Live) { watch.event.visible = false; continue; }
             if (watch.text) {
-                if (!console::Read(watch.node.binding.widget.address + watch.text->offset, text.data(), sizeof(text))) { watch.event.visible = false; continue; }
+                if (!engine::Read(watch.node.binding.widget.address + watch.text->offset, text.data(), sizeof(text))) { watch.event.visible = false; continue; }
             } else {
                 // Dungeon star conditions signal failure through opacity, even
                 // when the requirement text is unchanged.
@@ -424,17 +471,31 @@ void Tick() {
         const bool needs_hover = rule.mode == 2 && (rule.reveal_hover || rule.reveal_group_hover);
         const bool needs_focus = rule.mode == 2 && rule.reveal_focus;
         auto signal = signals[address];
+        signal.hover |= element_hover[instance.control];
+        signal.focus |= element_focus[instance.control];
         signal.group_hover = group_hover[model::definitions[instance.control].group];
+        // Keep vital HUD elements visible when the requested state cannot
+        // be read. A missing combat binding must not affect other rules.
+        signal.combat = fighting.value_or(true);
         signal.quest = (quest_changes & model::definitions[instance.control].quest_sources) != 0;
         const bool hide = instance.timer.Hidden(rule, now, signal);
         const float opacity = hide ? 0.f : 1.f - static_cast<float>(std::clamp(rule.transparency, 0, 100)) / 100.f;
-        if (!instance.override.Apply(instance.target.get(), rule.mode == 1, opacity)) {
+        const bool hard_hide = rule.mode == 1;
+        const bool opacity_available = instance.target->HasOpacity();
+        if ((hard_hide && !instance.target->VisibilitySetter()) || (!opacity_available && !hard_hide && opacity != 1.f)) {
+            if (instance.override.PendingRestore()) instance.override.Restore(instance.target.get());
+            item_status[instance.control] = hard_hide ? "Visibility control unavailable" : "Opacity control unavailable";
+            continue;
+        }
+        if (!instance.override.Apply(instance.target.get(), hard_hide, opacity_available ? opacity : 1.f)) {
             instance.failed = true; Report(&instance); instance.override.Restore(instance.target.get());
         }
         hidden[instance.control] |= hide;
         Report(&instance);
         if (!instance.failed && ((needs_hover && !input.HoverReady()) || (needs_focus && (!input.FocusReady() || !navigation.Ready()))))
             item_status[instance.control] = "Auto-hide active; some input reveal bindings unavailable";
+        if (!instance.failed && rule.mode == 2 && rule.reveal_combat && !fighting)
+            item_status[instance.control] = "Shown while combat state is unavailable";
     }
     if (enabled && interested) Discover();
 }

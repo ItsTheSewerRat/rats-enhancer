@@ -34,8 +34,45 @@ void ResetGraphicsControl(size_t index) {
 }
 void SaveUISettings();
 void WidgetConfig(bool load, bool changed_only = false);
+enum Feature { FirstPerson, CharacterDithering, AudioMix };
+constexpr int kFeatureHotkeyBase = kWholeUiHotkey + 1;
+struct FeatureToggle {
+    const char* label;
+    const char* key;
+    bool* enabled;
+    void (*apply)();
+    bool needs_thread = true;
+    uint32_t chord = 0;
+    std::string shortcut_key = std::string(key) + ".Hotkey";
+
+    bool Available() const { return !needs_thread || dispatch.thread; }
+    void Toggle() const {
+        *enabled = !*enabled;
+        rats::config::Set(kConfigSection, key, *enabled);
+        apply();
+    }
+};
+FeatureToggle features[]{
+    {"First person", camera::FirstPerson::key, &camera_controls::view::enabled, [] {
+        camera_controls::view::next_check = 0;
+        camera_controls::view::status = "Queued on GameThread";
+    }},
+    {"Disable character dithering", camera_controls::key, &camera_controls::enabled, [] {
+        camera_controls::next_check = 0;
+        camera_controls::status = camera_controls::enabled || camera_controls::fade.active ? "Queued on GameThread" : "Off";
+    }},
+    {"Improved Audio Mix", sound::AudioPreset::key, &sound_controls::mix.enabled, sound_controls::ApplyPreset, false},
+};
+static_assert(kFeatureHotkeyBase + std::size(features) <= kWidgetHotkeyBase);
+
 void SetControlHotkey(int index, uint32_t chord) {
     if (index == kWholeUiHotkey) { whole_ui_hotkey = chord; SaveUISettings(); return; }
+    if (index >= kFeatureHotkeyBase && index < kFeatureHotkeyBase + static_cast<int>(std::size(features))) {
+        auto& feature = features[index - kFeatureHotkeyBase];
+        feature.chord = chord;
+        rats::config::Set(kConfigSection, feature.shortcut_key.c_str(), chord);
+        return;
+    }
     if (index >= kWidgetHotkeyBase && index < kWidgetHotkeyBase + static_cast<int>(widget_controls::group_config.size() + widget_controls::config.size())) {
         const auto item = static_cast<size_t>(index - kWidgetHotkeyBase);
         (item < widget_controls::group_config.size() ? widget_controls::group_config[item]
@@ -46,8 +83,11 @@ void SetControlHotkey(int index, uint32_t chord) {
     graphics_controls[index - kGraphicsHotkeyBase].hotkey = chord;
     SaveCVars();
 }
-hotkeys::Bindings GameHotkeys(bool controller = false) {
+hotkeys::Bindings GameHotkeys(bool controller = false, bool include_ui = true) {
     hotkeys::Bindings bindings;
+    if (!controller) for (int i = 0; i < static_cast<int>(std::size(features)); ++i)
+        if (features[i].chord) bindings.push_back({kFeatureHotkeyBase + i, features[i].chord, features[i].label});
+    if (!include_ui) return bindings;
     if (!controller && whole_ui_hotkey) bindings.push_back({kWholeUiHotkey, whole_ui_hotkey, "Hide UI"});
     const auto groups = widget_controls::group_config.size();
     for (size_t i = 0; i < groups + widget_controls::config.size(); ++i) {
@@ -60,6 +100,23 @@ hotkeys::Bindings GameHotkeys(bool controller = false) {
     return bindings;
 }
 #include <rats/cvars/hotkey_widgets.inl>
+void DrawFeature(Feature id, const char* tooltip) {
+    const auto& feature = features[id];
+    const float width = ImGui::GetContentRegionAvail().x;
+    const float bind_width = ImGui::GetFontSize() * 7.f;
+    const float row_width = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x
+        + ImGui::CalcTextSize(feature.label).x + ImGui::GetStyle().ItemSpacing.x + bind_width;
+    ImGui::PushID(feature.key);
+    bool enabled = *feature.enabled;
+    ImGui::BeginDisabled(!feature.Available());
+    if (ImGui::Checkbox(feature.label, &enabled)) feature.Toggle();
+    ImGui::EndDisabled();
+    ImGui::SetItemTooltip("%s", tooltip);
+    if (width >= row_width) ImGui::SameLine(ImGui::GetCursorPosX() + width - bind_width);
+    DrawHotkeyBinding(kFeatureHotkeyBase + id, feature.chord);
+    ImGui::PopID();
+}
+
 void DrawPresetDescription(size_t) {} // No game-specific preset collection.
 #include <rats/cvars/share.inl>
 #include "presets.inl"
@@ -74,7 +131,7 @@ bool dirty_whole_ui = false, dirty_cvars = false;
 void ConfigureShortcuts() {
     shortcut_bindings = {};
     controller_bound.store(ui_enabled && !GameHotkeys(true).empty());
-    if (ui_enabled) for (const auto& binding : GameHotkeys()) shortcut_bindings.Add(binding.chord, true);
+    for (const auto& binding : GameHotkeys(false, ui_enabled)) shortcut_bindings.Add(binding.chord, true);
     for (const auto& control : graphics_controls) shortcut_bindings.Add(control.hotkey);
 }
 
@@ -155,6 +212,9 @@ void PollHotkeys(reshade::api::effect_runtime* runtime) {
 
     const std::lock_guard lock(probe::callback_mutex);
     if (runtime != shortcut_runtime.load() || overlay_open.load()) return;
+    for (const auto& feature : features)
+        if (pressed[feature.chord] && feature.Available())
+            feature.Toggle();
     if (ui_enabled && pressed[whole_ui_hotkey]) {
         whole_ui_hidden = !whole_ui_hidden;
         ui_failed = false;
@@ -178,11 +238,12 @@ bool DrawCVars(reshade::api::effect_runtime*, const char* search) {
     bool can_retry = false;
     {
         const std::lock_guard lock(probe::callback_mutex);
-        can_retry = hook_attempted && !hook_installed;
+        can_retry = hook_attempted && (!hook_installed || (dispatch.thread && !lookup_ready));
     }
     if (can_retry && ImGui::Button("Retry interface")) {
         const std::lock_guard lock(probe::callback_mutex);
-        hook_attempted = false; validation_attempts = 0; next_validation = 0;
+        if (hook_installed) next_lookup = 0;
+        else { hook_attempted = false; validation_attempts = 0; next_validation = 0; }
     }
     bool enabled = editor_enabled.load();
     if (ImGui::Checkbox("Enable live CVar editing", &enabled)) {

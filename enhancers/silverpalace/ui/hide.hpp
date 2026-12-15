@@ -20,55 +20,66 @@ public:
     const char* status = "Ready";
     bool PendingRestore() const { return own_visibility_ || own_opacity_; }
 
-    template<class Backend> bool Begin(Backend* backend) {
+    template<class Backend> bool Begin(Backend* backend, bool visibility = true, bool opacity = true) {
         if (started || PendingRestore()) return false;
+        if (!visibility && !opacity) { status = "Neither visibility nor opacity available"; return false; }
+        use_visibility_ = visibility;
+        use_opacity_ = opacity;
         if (!backend->OwnsRoot() || backend->Read(&current) != Access::Live
             || current.visibility > 4 || !std::isfinite(current.opacity) || current.opacity < 0.f || current.opacity > 1.f) {
             status = "Main-widget identity or original state unavailable"; return false;
         }
         original = current;
         started = true;
-        // Hidden retains layout, unlike Collapsed. Both fields are restored
-        // through their native setters when ownership ends.
-        own_opacity_ = original.opacity != 0.f;
-        if ((own_opacity_ && !backend->SetOpacity(0.f)) || backend->Read(&current) != Access::Live || current.opacity != 0.f) {
-            status = "Opacity setter failed; restoration required"; return false;
+        // Acquire only the fields supported by this widget for this transaction.
+        if (use_opacity_) {
+            own_opacity_ = original.opacity != 0.f;
+            if ((own_opacity_ && !backend->SetOpacity(0.f)) || backend->Read(&current) != Access::Live || current.opacity != 0.f) {
+                status = "Opacity setter failed; restoration required"; return false;
+            }
         }
         if (!backend->OwnsRoot()) { status = "Main widget replaced; restoration required"; return false; }
-        own_visibility_ = original.visibility != 2;
-        if ((own_visibility_ && !backend->SetVisibility(2))
-            || backend->Read(&current) != Access::Live || current.visibility != 2 || current.opacity != 0.f) {
-            status = "Visibility setter failed; restoration required"; return false;
+        own_visibility_ = use_visibility_ && original.visibility != 2;
+        if ((own_visibility_ && !backend->SetVisibility(2)) || backend->Read(&current) != Access::Live || !Hidden()) {
+            status = "Hide UI readback failed; restoration required"; return false;
         }
         active = true;
-        status = "Hidden; native state readback verified";
+        status = !use_visibility_ ? "Hidden by opacity only; input remains active"
+            : !use_opacity_ ? "Hidden by visibility only; readback verified" : "Hidden; native state readback verified";
         return true;
     }
 
-    template<class Backend> bool Maintain(Backend* backend) {
+    template<class Backend> bool Maintain(Backend* backend, bool both_resolved = false) {
         if (!active) return false;
         if (!backend->OwnsRoot()) { status = "Main widget replaced; restoring the previous widget"; return false; }
         if (backend->Read(&current) != Access::Live) { status = "Widget state unavailable; restoration pending"; return false; }
         if (current.visibility > 4 || !std::isfinite(current.opacity) || current.opacity < 0.f || current.opacity > 1.f) {
             status = "Widget state outside supported range; restoration pending"; return false;
         }
-        if (current.visibility == 2 && current.opacity == 0.f) return true;
+        if (both_resolved) {
+            // Snapshot the newly acquired field now. The game may have
+            // changed it since Begin. Keep the owned field's baseline.
+            if (!use_visibility_) original.visibility = current.visibility;
+            if (!use_opacity_) original.opacity = current.opacity;
+            use_visibility_ = use_opacity_ = true;
+            status = "Hidden; native state readback verified";
+        }
+        if (Hidden()) return true;
         // Keep the latest observed game intent for release, then maintain the
         // requested hide. Unchanged frames invoke no setters.
-        if (current.opacity != 0.f) {
+        if (use_opacity_ && current.opacity != 0.f) {
             original.opacity = current.opacity;
             own_opacity_ = true;
             if (!backend->SetOpacity(0.f)) { status = "Opacity update failed; restoration pending"; return false; }
         }
-        if (current.visibility != 2) {
+        if (use_visibility_ && current.visibility != 2) {
             original.visibility = current.visibility;
             own_visibility_ = true;
             if (!backend->SetVisibility(2)) { status = "Visibility update failed; restoration pending"; return false; }
         }
-        if (backend->Read(&current) != Access::Live || current.visibility != 2 || current.opacity != 0.f) {
+        if (backend->Read(&current) != Access::Live || !Hidden()) {
             status = "Hide UI readback failed; restoration pending"; return false;
         }
-        status = "Hidden; native state readback verified";
         return true;
     }
 
@@ -107,6 +118,10 @@ public:
         return true;
     }
 private:
+    bool use_visibility_ = false, use_opacity_ = false;
+    bool Hidden() const {
+        return (!use_visibility_ || current.visibility == 2) && (!use_opacity_ || current.opacity == 0.f);
+    }
     bool own_visibility_ = false, own_opacity_ = false, conflict_ = false;
 };
 }

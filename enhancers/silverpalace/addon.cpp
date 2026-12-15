@@ -30,6 +30,9 @@
 #include "cvars/console.hpp"
 #include "cvars/ownership.hpp"
 #include "ui/capture.hpp"
+#include "camera/fade.hpp"
+#include "camera/player_view.hpp"
+#include "sound/preset.hpp"
 #include "ui/native.hpp"
 #include "ui/widgets/catalog.hpp"
 #include "ui/widgets/input.hpp"
@@ -46,7 +49,12 @@ const char* Label(const char* text) { return text; }
 const char* Items(const char* text) { return text; }
 }
 #include "cvars/runtime.inl"
+#include "camera/runtime.inl"
+#include "sound/runtime.inl"
+#include "dispatch.inl"
 #include "menu/editor.inl"
+#include "menu/camera.inl"
+#include "menu/sound.inl"
 #include "menu/ui.inl"
 std::unordered_set<reshade::api::effect_runtime*> active_runtimes;
 void Init(reshade::api::effect_runtime* runtime);
@@ -62,8 +70,10 @@ void Draw(reshade::api::effect_runtime* runtime) {
         InitializeRuntime();
     }
     static rats::ui::PageMenu menu;
-    static constexpr std::array<rats::ui::GamePage, 2> pages{{
+    static constexpr std::array<rats::ui::GamePage, 4> pages{{
         {{"UI", 0x27B5AE, true}, DrawUI},
+        {{"Camera", 0xA58CEB, true}, DrawCamera},
+        {{"Sound", 0xE77D71, true}, DrawSound},
         {{"CVars", 0xF5A524, true}, DrawCVars},
     }};
     rats::ui::SystemExtensions extensions{};
@@ -83,6 +93,15 @@ void Init(reshade::api::effect_runtime* runtime) {
         editor_enabled.store(enabled);
         LoadCVars();
         LoadUISettings();
+        for (auto& feature : features) {
+            rats::config::Get(kConfigSection, feature.shortcut_key.c_str(), feature.chord);
+            if (!hotkeys::Valid(feature.chord, true)) feature.chord = 0;
+        }
+        rats::config::Get(kConfigSection, camera_controls::key, camera_controls::enabled);
+        camera_controls::view::Load(kConfigSection);
+        if (!rats::config::Get(kConfigSection, sound::AudioPreset::key, sound_controls::mix.enabled))
+            rats::config::Get(kConfigSection, "Sound.ImprovedCombatMix", sound_controls::mix.enabled);
+        sound_controls::mix.pending = sound_controls::mix.enabled;
         char key[128]{}; size_t length = sizeof(key);
         if (rats::config::Get(kConfigSection, "Preset.Current", key, &length)) current_preset_key = key;
     }
@@ -94,7 +113,7 @@ void Init(reshade::api::effect_runtime* runtime) {
     }
 }
 void Destroy(reshade::api::effect_runtime* runtime) {
-    // The engine callback performs restoration; never call a game setter on the RHI thread.
+    // Unreal overrides restore on the game thread. Wwise accepts queued bus changes directly.
     const std::lock_guard lock(probe::callback_mutex);
     active_runtimes.erase(runtime);
     if (shortcut_runtime.load() == runtime) {
@@ -104,6 +123,7 @@ void Destroy(reshade::api::effect_runtime* runtime) {
         hotkey_capture.Cancel();
         widget_controls::input_allowed.store(false);
     }
+    if (active_runtimes.empty()) sound_controls::Restore();
     runtime_active.store(!active_runtimes.empty());
 }
 void Present(reshade::api::effect_runtime*) {
@@ -112,6 +132,7 @@ void Present(reshade::api::effect_runtime*) {
         const std::unique_lock lock(probe::callback_mutex, std::try_to_lock);
         if (!lock.owns_lock()) return;
         InitializeRuntime();
+        if (!active_runtimes.empty()) sound_controls::Refresh();
         FlushShortcutSettings();
         for (size_t i = 0; i < 32 && widget_capture_log_index < widget_capture_log.size(); ++i)
             lines.push_back(std::move(widget_capture_log[widget_capture_log_index++]));
@@ -134,8 +155,8 @@ bool Overlay(reshade::api::effect_runtime* runtime, bool open, reshade::api::inp
 namespace rats::game {
 void attach(HMODULE) {
     if (rats::inline_hook::Reserve(reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr))))
-        reshade::log::message(reshade::log::level::info, "Live CVars: startup hook buffer reserved");
-    else reshade::log::message(reshade::log::level::warning, "Live CVars: startup hook buffer unavailable");
+        reshade::log::message(reshade::log::level::info, "Engine: startup hook buffer reserved");
+    else reshade::log::message(reshade::log::level::warning, "Engine: startup hook buffer unavailable");
     rats::config::UseEnhancerIni(silverpalace::kProfileSections);
     reshade::register_event<reshade::addon_event::init_effect_runtime>(silverpalace::Init);
     reshade::register_event<reshade::addon_event::destroy_effect_runtime>(silverpalace::Destroy);

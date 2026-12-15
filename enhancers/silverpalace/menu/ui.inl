@@ -37,6 +37,13 @@ void WidgetConfig(bool load, bool changed_only) {
         }
         field(prefix, "Notification", &control.rule.reveal_notification);
         field(prefix, "Quest", &control.rule.reveal_quest);
+        const bool supports_combat = group
+            ? std::any_of(std::begin(ui_widgets::definitions), std::end(ui_widgets::definitions), [index](const auto& entry) {
+                return entry.group == static_cast<int>(index) && (entry.capabilities & rats::ui::widgets::Combat);
+            })
+            : (ui_widgets::definitions[index].capabilities & rats::ui::widgets::Combat) != 0;
+        if (supports_combat)
+            field(prefix, "Combat", &control.rule.reveal_combat);
         field(prefix, "Hotkey", &control.hotkey);
         field(prefix, "Controller", &control.controller);
         field(prefix, "PreviousMode", &control.previous_mode);
@@ -155,15 +162,21 @@ bool DrawUI(reshade::api::effect_runtime*, const char* search) {
             [](unsigned char a, unsigned char b) { return std::tolower(a) == std::tolower(b); }) != keywords + std::strlen(keywords);
     };
     const bool visibility = matches("UI Visibility Enable UI controls Hide UI Hotkey Reset UI settings");
-    const bool widgets = matches("Individual widgets HUD Minimap Quest Log Menu Buttons Combat Team List Chat Prompts Story Welcome Screen UID Ping Transparency Auto-hide Hover Focus Controller Notifications");
+    const bool widgets = matches("Individual widgets HUD UID Ping separator Minimap Map image Map icons Tracked markers Weather Player marker Battle radar enemy markers Monster radar wave Collection radar wave Quest Log Menu Buttons Tutorials Combat Team List Chat Prompts Story Welcome Screen Walk Run Function Wheel Quest button Transparency Auto-hide Hover Focus Controller Notifications");
     const bool inspection = matches("Widget inspection Capture active UI widgets read-only UI manager hierarchy");
     const std::lock_guard lock(probe::callback_mutex);
     if (visibility || widgets) {
         ImGui::SeparatorText("UI Visibility");
+        if (!dispatch.thread) {
+            rats::ui::StatusText(runtime_status.load());
+            if (hook_attempted && !hook_installed && ImGui::Button("Retry game thread")) {
+                hook_attempted = false; validation_attempts = 0; next_validation = 0;
+            }
+        }
         rats::ui::VisibilityMenu controls;
         controls.enabled = ui_enabled; controls.hidden = whole_ui_hidden;
         controls.status = ui_restoring ? "Restoring UI..." : ui_enabled && whole_ui_hidden
-            ? (ui_target && ui_override.active ? "Hidden" : ui_hide_status.c_str()) : nullptr;
+            ? (ui_target && ui_override.active && ui_target->HasOpacity() && ui_target->VisibilitySetter() ? "Hidden" : ui_hide_status.c_str()) : nullptr;
         controls.set_enabled = [](bool enabled) { ui_enabled = enabled; SaveUISettings(); };
         controls.set_hidden = [](bool hidden) { whole_ui_hidden = hidden; ui_failed = false; ui_next_bind = 0; SaveUISettings(); };
         controls.draw_hotkey = [] { DrawHotkeyBinding(kWholeUiHotkey, whole_ui_hotkey); };
@@ -178,7 +191,7 @@ bool DrawUI(reshade::api::effect_runtime*, const char* search) {
     }
     if (inspection && (*search || ImGui::CollapsingHeader("Widget inspection"))) {
         ImGui::BeginDisabled(widget_capture_requested || widget_capture || (ui_enabled && whole_ui_hidden)
-            || std::strcmp(runtime_status.load(), "Ready on GameThread") != 0);
+            || !dispatch.thread);
         if (ImGui::Button("Capture active UI widgets (read-only)")) {
             widget_capture_requested = true; widget_capture_status = "Queued on GameThread";
         }

@@ -2,11 +2,13 @@
 #include "../ui/widgets/override.hpp"
 #include "../ui/widgets/bool_call.hpp"
 #include "../ui/widgets/events.hpp"
+#include "../ui/widgets/geometry.hpp"
 #include <rats/widget_visibility.hpp>
 #include <cassert>
 #include <iostream>
 #include <set>
 #include <vector>
+#include <unordered_map>
 
 namespace ui = silverpalace::ui_hide;
 namespace policy = rats::ui::widgets;
@@ -36,9 +38,28 @@ int main() {
         std::set<std::string_view> ids, icons;
         for (const auto& definition : model::definitions) {
             assert(ids.insert(definition.id).second);
+            assert((definition.capabilities & model::visual) == model::visual);
+            const std::string_view id = definition.id;
+            assert(bool(definition.capabilities & policy::Combat) ==
+                   (definition.group == 4 || definition.group == 5 || id == "radar" || id.starts_with("radar-") || id == "monster-radar"));
+            if (id == "activity-left-1") {
+                assert(definition.group == 3 && !*definition.child && !definition.icon_resource);
+                assert(std::string_view(definition.owner).ends_with("/UMG_ActivityButtonList_Left.UMG_ActivityButtonList_Left_C"));
+                assert(std::string_view(definition.legacy_settings) == "activity-left");
+                assert(definition.capabilities & policy::Notification);
+            }
+            if (id == "quest-button") {
+                assert(std::string_view(definition.child) == "TaskIcon");
+                assert(std::string_view(definition.input_peer) == "Task_Button");
+            }
             if (std::string_view(definition.id) == "uid") {
                 assert(std::string_view(definition.child) == "Txt_UIDContent");
                 assert(definition.additional_child && std::string_view(definition.additional_child) == "Txt_UIDDesc");
+            }
+            if (std::string_view(definition.id) == "uid-ping-separator") {
+                assert(definition.group == 0 && definition.capabilities == model::visual);
+                assert(std::string_view(definition.owner).ends_with(".UMG_Common_BottomPlayerInfo_C"));
+                assert(std::string_view(definition.child) == "Img_Line" && !definition.additional_child);
             }
             if (definition.icon_resource) assert(icons.insert(definition.icon_resource).second);
             assert(std::string_view(definition.child) != "Next_Button");
@@ -47,8 +68,95 @@ int main() {
             if (definition.capabilities & (policy::Hover | policy::Focus | policy::Quest | policy::Notification))
                 assert(definition.capabilities & policy::AutoHide);
         }
-        assert(ids.contains("uid"));
-        assert(icons.size() == 14);
+        assert(ids.contains("uid") && ids.contains("uid-ping-separator") && ids.contains("ping"));
+        assert(ids.contains("quest-button"));
+        const auto& map = model::definitions[model::minimap_index];
+        assert(!*map.child && std::string_view(map.owner).ends_with("/UMG_MiniMap.UMG_MiniMap_C"));
+        assert(std::string_view(map.input_peer) == "Button_MiniMap");
+        assert(ids.contains("minimap-image") && ids.contains("minimap-icons") && ids.contains("minimap-tracked"));
+        for (const auto& entry : model::definitions) {
+            const std::string_view id = entry.id;
+            assert((model::MapParent(entry) == model::minimap_index) == id.starts_with("minimap-"));
+            assert((model::MapParent(entry) == model::radar_index) == id.starts_with("radar-"));
+            if (model::MapParent(entry) != model::no_control) assert(!entry.input_peer);
+            if (id == "weather") {
+                assert(model::MapParent(entry) == model::no_control);
+                assert(std::string_view(entry.additional_child) == "Weather");
+            }
+            if (id == "minimap-icons") assert(std::string_view(entry.child) == "CanvasPanel_TagPool");
+            if (id == "minimap-tracked") assert(std::string_view(entry.child) == "CanvasPanel_TrackTagPool");
+        }
+        struct Node { std::string_view name, type_path; uintptr_t parent; };
+        std::unordered_map<uintptr_t, Node> tree{
+            {1, {"Map",model::minimap_owner,0}}, {2, {"Canvas","",1}},
+            {3, {"Frame","",2}}, {4, {"Btn_Weather","",2}}, {5, {"Weather","",4}},
+            {6, {"UMG_MapView","",2}}, {7, {"Hero","",8}}, {8, {"Other","",0}}};
+        tree[10] = {"Battle",model::radar_owner,2};
+        tree[11] = {"Canvas","",10};
+        tree[12] = {"UMG_MapView","",11};
+        tree[13] = {"CanvasPanel_EnemyPool","",11};
+        tree[14] = {"CanvasPanel_TagPool","",11};
+        tree[15] = {"Hero","",11};
+        tree[16] = {"Frame","",11};
+        tree[17] = {"CanvasPanel_TagPool","",2};
+        tree[18] = {"Hero","",2};
+        tree[19] = {"FX_SilverRadar_MainWave","",2};
+        tree[20] = {"FX_SilverRadar_ViceWave","",2};
+        auto targets = model::MapTargets(tree);
+        auto id_at = [&](uintptr_t address) { return std::string_view(model::definitions[targets.at(address)].id); };
+        assert(!targets.contains(1) && !targets.contains(2) && !targets.contains(10) && !targets.contains(11));
+        assert(id_at(3) == "minimap" && id_at(4) == "weather" && !targets.contains(5));
+        assert(id_at(6) == "minimap-image" && !targets.contains(7));
+        assert(id_at(12) == "radar-image" && id_at(13) == "radar-enemies");
+        assert(id_at(14) == "radar-tracked" && id_at(15) == "radar-player" && id_at(16) == "radar");
+        assert(id_at(17) == "minimap-icons" && id_at(18) == "minimap-player");
+        assert(id_at(19) == "monster-radar" && id_at(20) == "collection-radar");
+        tree[5] = {"Weather","",9}; tree[9] = {"WeatherWrapper","",2};
+        targets = model::MapTargets(tree);
+        assert(!targets.contains(9) && id_at(4) == "weather" && id_at(5) == "weather");
+        tree[21] = {"Clock","",2};
+        tree[22] = {"Face","",21};
+        tree[23] = {"Ring","",21};
+        tree[24] = {"Hands","",21};
+        tree[25] = {"Img_TimePointer","",24};
+        tree[26] = {"Button_MiniMap","",2};
+        tree[4].parent = tree[9].parent = 21;
+        targets = model::MapTargets(tree);
+        assert(id_at(21) == "weather" && !targets.contains(4) && !targets.contains(5));
+        assert(!targets.contains(22) && !targets.contains(23) && !targets.contains(25) && id_at(3) == "minimap");
+        assert(id_at(26) == "minimap" && id_at(12) == "radar-image");
+        tree[25].parent = 2;
+        targets = model::MapTargets(tree);
+        assert(id_at(25) == "weather" && id_at(3) == "minimap");
+        model::PaintGeometry rect{20,10,1,0,0,0,0,2,0,0,2,100,50};
+        assert(rect.Contains(100,50) && rect.Contains(139,69));
+        assert(!rect.Contains(140,50) && !rect.Contains(99,60));
+        rect.xx = rect.yy = 0;
+        assert(!rect.Contains(100,50));
+        rect.xy = 1; rect.yx = -1;
+        assert(rect.Contains(91,69) && !rect.Contains(90,69));
+
+        policy::Timer button{}, log{};
+        policy::Rule hover_rule{};
+        hover_rule.mode = 2; hover_rule.delay_seconds = 3; hover_rule.reveal_hover = true;
+        assert(!button.Hidden(hover_rule, 0, {}) && !log.Hidden(hover_rule, 0, {}));
+        assert(!button.Hidden(hover_rule, 4000, {.hover = true, .group_hover = true}));
+        assert(log.Hidden(hover_rule, 4000, {.group_hover = true}));
+        assert(button.Hidden(hover_rule, 7100, {.group_hover = true}));
+        assert(!log.Hidden(hover_rule, 7100, {.hover = true, .group_hover = true}));
+        hover_rule.reveal_group_hover = true;
+        assert(!button.Hidden(hover_rule, 7200, {.group_hover = true}));
+
+        policy::Timer timer{};
+        policy::Rule rule{};
+        rule.mode = 2; rule.delay_seconds = 3; rule.reveal_combat = true;
+        assert(!timer.Hidden(rule, 0, {}) && timer.Hidden(rule, 3000, {}));
+        assert(!timer.Hidden(rule, 4000, {.combat = true}));
+        assert(!timer.Hidden(rule, 10000, {.combat = true}));
+        assert(!timer.Hidden(rule, 12999, {}) && timer.Hidden(rule, 13000, {}));
+        rule.mode = 1;
+        assert(timer.Hidden(rule, 14000, {.combat = true}));
+        assert(ids.contains("activity-left-1") && icons.size() == 13);
         assert(model::QuestText(model::MainQuest, "Text_ActionName"));
         assert(model::QuestText(model::PointOfInterest, "RichText_Operation"));
         assert(model::QuestText(model::Dungeon, "SPRichTextBlock_Tip"));
@@ -107,16 +215,36 @@ int main() {
         bytes(0x73, {0x8b,0x4f,0x08,0xc1,0xe9,0x1e,0xf6,0xd1,0xf6,0xc1,0x01,0x74});
         bytes(0x80, {0x48,0x8b,0x17,0x48,0x8b,0xcf,0xff,0x92,0xd0,0x02,0,0,0x0f,0xb6,0xd0,0x48,0x8b,0xcb});
         call(0x92, image + 0x8d62f70);
-        const auto hover = silverpalace::ui_widgets::FindLuaBoolCall(code, wrapper, image);
+        auto peer = code;
+        for (size_t i : {9, 0x46, 0x53}) {
+            int32_t delta = 0;
+            std::memcpy(&delta, peer.data()+i+1, 4);
+            delta -= 0x1000;
+            std::memcpy(peer.data()+i+1, &delta, 4);
+        }
+        const auto decode = [&](std::span<const unsigned char> bytes) {
+            return silverpalace::ui_widgets::FindLuaBoolCall(bytes, wrapper, peer, wrapper+0x1000, image, image+0x10000000);
+        };
+        const auto hover = decode(code);
         assert(hover && hover->slot == 0x2d0 && !hover->address);
+        std::vector<unsigned char> shifted(code.begin(), code.end());
+        shifted.insert(shifted.begin()+20, 7, 0x90);
+        for (size_t i : {0x46, 0x53, 0x92}) {
+            int32_t delta = 0;
+            std::memcpy(&delta, shifted.data()+i+8, 4);
+            delta -= 7;
+            std::memcpy(shifted.data()+i+8, &delta, 4);
+        }
+        const auto moved = decode(shifted);
+        assert(moved && moved->slot == hover->slot);
         auto wrong = code; wrong[0x8e] = 0xc8; // Return register is not AL -> EDX.
-        assert(!silverpalace::ui_widgets::FindLuaBoolCall(wrong, wrapper, image));
+        assert(!decode(wrong));
         wrong = code; wrong[0x54] ^= 0x10; // Wrong declaring UObject class.
-        assert(!silverpalace::ui_widgets::FindLuaBoolCall(wrong, wrapper, image));
-        assert(!silverpalace::ui_widgets::FindLuaBoolCall(std::span(code.data(), 0x8c), wrapper, image));
+        assert(!decode(wrong));
+        assert(!decode(std::span(code.data(), 0x8c)));
         bytes(0x80, {0x48,0x8b,0xcf}); call(0x83, image + 0x36de4d0);
         bytes(0x88, {0x0f,0xb6,0xd0,0x48,0x8b,0xcb}); call(0x8e, image + 0x8d62f70);
-        const auto focus = silverpalace::ui_widgets::FindLuaBoolCall(code, wrapper, image);
+        const auto focus = decode(code);
         assert(focus && !focus->slot && focus->address == image + 0x36de4d0);
     }
     for (uint8_t visibility = 0; visibility < 5; ++visibility) for (float opacity : {0.f, .625f, 1.f}) {

@@ -20,6 +20,31 @@ struct Widget {
     bool SetVisibility(uint8_t value) { ++writes; if (reject_visibility || access != ui::Access::Live) return false; state.visibility = value; return true; }
 };
 int main() {
+    for (bool visibility : {false, true}) {
+        Widget widget; ui::Override test;
+        widget.reject_opacity = visibility;
+        widget.reject_visibility = !visibility;
+        assert(!test.Begin(&widget, false, false) && !test.started && !widget.writes);
+        assert(test.Begin(&widget, visibility, !visibility));
+        assert(widget.writes == 1 && test.Maintain(&widget) && widget.writes == 1);
+        assert(widget.state.visibility == (visibility ? 2 : 4));
+        assert(widget.state.opacity == (visibility ? .625f : 0.f));
+        widget.state = {3, .375f};
+        assert(test.Maintain(&widget) && widget.writes == 2);
+        assert(test.Restore(&widget) && widget.writes == 3 && !test.PendingRestore());
+        assert((widget.state == ui::State{3, .375f}));
+    }
+    // A delayed setter must restore the live baseline at acquisition.
+    for (bool visibility : {false, true}) {
+        Widget widget; ui::Override test;
+        assert(test.Begin(&widget, visibility, !visibility));
+        if (visibility) widget.state.opacity = .3f;
+        else widget.state.visibility = 3;
+        assert(test.Maintain(&widget, true) && (widget.state == ui::State{2, 0.f}));
+        assert(test.Restore(&widget) && test.restored);
+        assert(widget.state.visibility == (visibility ? 4 : 3));
+        assert(widget.state.opacity == (visibility ? .3f : .625f));
+    }
     // Non-default original values and already-hidden states survive round trips.
     for (uint8_t visibility = 0; visibility < 5; ++visibility) for (float opacity : {0.f, 0.625f, 1.f}) {
         Widget widget; widget.state = {visibility, opacity}; const auto original = widget.state;

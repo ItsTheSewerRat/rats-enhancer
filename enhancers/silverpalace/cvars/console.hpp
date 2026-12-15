@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 #pragma once
-#include <Windows.h>
-#include <intrin.h>
+#include "../engine.hpp"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -14,86 +13,23 @@ namespace silverpalace::console {
 enum class Kind {Integer, Float, String, Boolean};
 inline constexpr uint32_t priority_mask = 0xff000000;
 inline constexpr uint32_t code_priority = 0x0d000000;
-inline uintptr_t image = 0, image_end = 0, manager = 0;
-inline const char* error = "Waiting for the engine";
-
-inline bool Read(uintptr_t address, void* output, size_t count) {
-    MEMORY_BASIC_INFORMATION region{};
-    if (!address || !VirtualQuery(reinterpret_cast<const void*>(address), &region, sizeof(region))
-        || region.State != MEM_COMMIT || (region.Protect & (PAGE_GUARD | PAGE_NOACCESS))
-        || !(region.Protect & (PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY))
-        || count > region.RegionSize - (address - reinterpret_cast<uintptr_t>(region.BaseAddress))) return false;
-    SIZE_T copied = 0;
-    return ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<const void*>(address), output, count, &copied) && copied == count;
-}
-inline bool Matches(uintptr_t address, std::initializer_list<unsigned char> expected) {
-    std::array<unsigned char, 96> actual{};
-    return expected.size() <= actual.size() && Read(address, actual.data(), expected.size())
-        && std::equal(expected.begin(), expected.end(), actual.begin());
-}
-inline uintptr_t Slot(uintptr_t object, size_t offset) {
-    uintptr_t table = 0, method = 0;
-    MEMORY_BASIC_INFORMATION region{};
-    if (!Read(object, &table, sizeof(table)) || table < image + 0x9158000 || table >= image_end
-        || !Read(table + offset, &method, sizeof(method)) || method < image + 0x1000 || method >= image + 0x915726c
-        || !VirtualQuery(reinterpret_cast<void*>(method), &region, sizeof(region)) || region.State != MEM_COMMIT
-        || (region.Protect & (PAGE_GUARD | PAGE_NOACCESS))
-        || !(region.Protect & (PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY))) return 0;
-    return method;
-}
-
-inline bool ValidateEngine() {
-    error = "Live CVars: executable mapping unavailable";
-    image = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
-    IMAGE_DOS_HEADER dos{};
-    IMAGE_NT_HEADERS64 nt{};
-    if (!Read(image, &dos, sizeof(dos)) || dos.e_magic != IMAGE_DOS_SIGNATURE || dos.e_lfanew < 0 || dos.e_lfanew > 0x100000
-        || !Read(image + dos.e_lfanew, &nt, sizeof(nt)) || nt.Signature != IMAGE_NT_SIGNATURE) return false;
-    image_end = image + nt.OptionalHeader.SizeOfImage;
-    error = "Live CVars: console manager pointer unavailable";
-    uintptr_t table = 0;
-    if (!Read(image + 0xc4d6dd0, &manager, sizeof(manager)) || !Read(manager, &table, sizeof(table))) return false;
-    error = "Live CVars: console manager vtable mismatch";
-    if (table != image + 0x91e0070) return false;
-    error = "Live CVars: console lookup slot unavailable";
-    if (Slot(manager, 0xb8) != image + 0x12b8910) return false;
-    error = "Live CVars: engine callback slot unavailable";
-    if (Slot(manager, 0x50) != image + 0x12b36c0) return false;
-    // Named registration and the verified FEngineLoop::Tick call, rather than a render callback.
-    wchar_t name[25]{};
-    error = "Live CVars: saturation name unavailable";
-    if (!Read(image + 0x96822e8, name, sizeof(name)) || std::wcscmp(name, L"r.Color.OutputSaturation") != 0) return false;
-    error = "Live CVars: engine callback instructions unavailable";
-    if (!Matches(image + 0x12b36c0, {0x40,0x57,0x48,0x83,0xec,0x20,0x80,0xb9,0x70,0x01,0,0,0,0x48,0x8b,0xf9})) return false;
-    error = "Live CVars: console lookup instructions unavailable";
-    if (!Matches(image + 0x12b8910, {0x40,0x53,0x48,0x83,0xec,0x20,0x48,0x8b,0x01,0xff,0x90,0xc0,0,0,0})) return false;
-    error = "Live CVars: engine tick call unavailable";
-    if (!Matches(image + 0x45f5746, {0x48,0x8b,0x01,0xff,0x50,0x50})) return false;
-    error = "Live CVars: game-thread predicate unavailable";
-    if (!Matches(image + 0x12f8510, {0x48,0x83,0xec,0x28,0x80,0x3d,0x59,0xef,0x1f,0x0b,0,0x74,0x2c})) return false;
-    error = "Waiting for GameThread";
-    return true;
-}
-inline bool IsGameThread() {
-    DWORD index = 0;
-    uintptr_t block = 0;
-    uint32_t tag = 0;
-    return Read(image + 0xcd1c384, &index, sizeof(index)) && index < 4096
-        && Read(__readgsqword(0x58) + index * sizeof(uintptr_t), &block, sizeof(block))
-        && Read(block + 0xb00, &tag, sizeof(tag)) && tag == 2
-        && reinterpret_cast<bool (*)()>(image + 0x12f8510)();
+using engine::Matches;
+using engine::Read;
+using engine::Slot;
+inline uintptr_t manager = 0, lookup = 0;
+inline size_t lookup_slot = 0;
+inline bool LookupValid() {
+    return lookup && lookup_slot && Slot(manager, lookup_slot) == lookup;
 }
 inline uintptr_t Find(const wchar_t* name) {
-    uintptr_t current = 0;
-    if (!Read(image + 0xc4d6dd0, &current, sizeof(current)) || current != manager
-        || Slot(manager, 0xb8) != image + 0x12b8910) return 0;
-    return reinterpret_cast<uintptr_t (*)(uintptr_t, const wchar_t*)>(image + 0x12b8910)(manager, name);
+    if (!LookupValid()) return 0;
+    return reinterpret_cast<uintptr_t (*)(uintptr_t, const wchar_t*)>(lookup)(manager, name);
 }
 struct Variable { uintptr_t address = 0, table = 0, setter = 0, unsetter = 0, getter = 0; Kind kind = Kind::Float; };
 inline bool Bind(uintptr_t address, Variable* out) {
     Variable value;
     value.address = address;
-    if (!address || !Read(address, &value.table, sizeof(value.table)) || Slot(address, 0x18) != image + 0x12bb530) return false;
+    if (!address || !Read(address, &value.table, sizeof(value.table)) || !Slot(address, 0x18)) return false;
     int types = 0;
     constexpr Kind kinds[]{Kind::Boolean, Kind::Integer, Kind::Float, Kind::String};
     for (size_t i = 0; i < std::size(kinds); ++i) {
@@ -102,13 +38,39 @@ inline bool Bind(uintptr_t address, Variable* out) {
         else if (!Matches(method, {0x32,0xc0,0xc3})) return false;
     }
     if (types != 1) return false;
-    if (value.kind == Kind::String && !Matches(image + 0x12ed9a0, {0x48,0x85,0xc9,0x74,0x2e,0x53,0x48,0x83,0xec,0x20,0x48,0x8b,0xd9})) return false;
+    if (value.kind == Kind::String && !Matches(engine::bindings.release_string, {0x48,0x85,0xc9,0x74,0x2e,0x53,0x48,0x83,0xec,0x20,0x48,0x8b,0xd9})) return false;
     value.setter = Slot(address, 0x88);
     value.unsetter = Slot(address, 0x90);
     value.getter = Slot(address, value.kind == Kind::Boolean ? 0x98 : value.kind == Kind::Integer ? 0xa0 : value.kind == Kind::Float ? 0xa8 : 0xb0);
     if (!value.setter || !value.unsetter || !value.getter) return false;
     *out = value;
     return true;
+}
+// Only borrow the instance delivered by this dispatch. Confirm named lookup
+// with distinct typed variables and a negative control before accepting edits.
+inline bool ResolveLookup(uintptr_t instance) {
+    manager = instance;
+    std::array<uintptr_t, 64> table{};
+    for (size_t i = 0; i < table.size(); ++i) {
+        table[i] = Slot(instance, i*sizeof(uintptr_t));
+        if (!table[i]) break;
+    }
+    lookup_slot = engine::ConsoleLookupSlot(table, engine::bindings.sinks, [](uintptr_t method) {
+        uint32_t next = 0;
+        if (Matches(method, {0x40,0x53,0x48,0x83,0xec,0x20,0x48,0x8b,0x01,0xff,0x90}))
+            Read(method+11, &next, sizeof(next));
+        return next;
+    });
+    lookup = lookup_slot ? table[lookup_slot / sizeof(uintptr_t)] : 0;
+    if (!LookupValid() || Find(L"rats.silverpalace.unregistered")) return false;
+    uintptr_t first = 0;
+    for (auto name : {L"r.Color.OutputSaturation", L"r.Color.OutputContrast", L"r.ScreenPercentage", L"r.Tonemapper.Sharpen"}) {
+        Variable variable;
+        if (!Bind(Find(name), &variable) || variable.kind != Kind::Float) continue;
+        if (first && first != variable.address) return true;
+        first = variable.address;
+    }
+    return false;
 }
 inline bool Validate(const Variable& variable, uint32_t* flags) {
     uintptr_t table = 0;
@@ -144,7 +106,7 @@ inline bool ReadValue(const Variable& variable, std::string* value, uint32_t* fl
             && Utf8(text.data(), string.count - 1, value);
     } else value->clear();
     // Matching engine allocator, also used to destroy the registration's FString.
-    if (string.data) reinterpret_cast<void (*)(uintptr_t)>(image + 0x12ed9a0)(string.data);
+    if (string.data) reinterpret_cast<void (*)(uintptr_t)>(engine::bindings.release_string)(string.data);
     return valid;
 }
 inline void Set(const Variable& variable, const std::string& value, uint32_t priority) {
