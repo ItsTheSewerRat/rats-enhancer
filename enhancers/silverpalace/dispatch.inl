@@ -2,9 +2,10 @@
 __declspec(noinline) void EngineCallback(uintptr_t manager) {
     const auto caller = reinterpret_cast<uintptr_t>(_ReturnAddress());
     const auto thread = GetCurrentThreadId();
-    if (engine::bindings.code.Contains(caller) && engine::IsGameThread()) {
-        const std::unique_lock lock(probe::callback_mutex, std::try_to_lock);
-        if (lock.owns_lock() && dispatch.Accept(thread, caller, manager, [&] {
+    if (engine::bindings.code.Contains(caller)) {
+        engine::ReadScope reads;
+        std::unique_lock lock(probe::callback_mutex, std::defer_lock);
+        if (engine::IsGameThread() && lock.try_lock() && dispatch.Accept(thread, caller, manager, [&] {
                 return engine::ConsoleManager(manager);
             })) {
             dispatch.updating = true;

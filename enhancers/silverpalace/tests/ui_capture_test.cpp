@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "../hdr/label_order.hpp"
+#include "../engine.hpp"
 #include "../camera/third_person.hpp"
 #include "../camera/fade.hpp"
 #include "../ui/target.hpp"
@@ -747,6 +748,52 @@ void CheckPlayerView() {
 }
 
 int main() {
+    {
+        using namespace silverpalace::engine;
+        auto* page = static_cast<unsigned char*>(VirtualAlloc(nullptr, 8192, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
+        assert(page);
+        const auto address = reinterpret_cast<uintptr_t>(page);
+        unsigned char value[2]{};
+        DWORD previous = 0;
+        {
+            ReadScope reads;
+            assert(silverpalace::engine::Read(address, value, 1));
+            page[0] = 45;
+            assert(silverpalace::engine::Read(address, value, 1) && value[0] == 45);
+            assert(VirtualProtect(page + 4096, 4096, PAGE_NOACCESS, &previous));
+            assert(!silverpalace::engine::Read(address + 4095, value, 2));
+            assert(VirtualProtect(page, 4096, PAGE_NOACCESS, &previous));
+            assert(!silverpalace::engine::Read(address, value, 1));
+        }
+        assert(VirtualProtect(page, 4096, PAGE_READWRITE | PAGE_GUARD, &previous));
+        {
+            ReadScope reads;
+            assert(!silverpalace::engine::Read(address, value, 1));
+            MEMORY_BASIC_INFORMATION info{};
+            assert(VirtualQuery(page, &info, sizeof(info)) && (info.Protect & PAGE_GUARD));
+        }
+        assert(VirtualFree(page, 0, MEM_RELEASE));
+    }
+    {
+        using namespace silverpalace::engine;
+        const auto method = reinterpret_cast<uintptr_t>(&silverpalace::engine::Read);
+        uintptr_t entry = method;
+        const auto table = reinterpret_cast<uintptr_t>(&entry);
+        const auto widget = reinterpret_cast<uintptr_t>(&table);
+        bindings.data = {table, table + sizeof(entry)};
+        bindings.code = {method, method + 1};
+        {
+            ReadScope reads;
+            assert(Slot(widget, 0, true) == method);
+            assert(Slot(widget, 0, true) == method);
+            entry = table; // A changed virtual slot must never reuse the previous method.
+            assert(!Slot(widget, 0, true));
+            bindings.code = {table, table + sizeof(entry)};
+            assert(!Slot(widget, 0, true)); // Non-executable even when inside the candidate range.
+        }
+        assert(!ReadScope::GetterEntry(method));
+        bindings = {};
+    }
     {
         using namespace silverpalace::hdr;
         Surface ui{1, 7, 1920, 1080, 87};
