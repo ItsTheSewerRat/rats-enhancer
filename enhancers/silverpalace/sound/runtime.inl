@@ -2,7 +2,7 @@
 namespace sound_controls {
 sound::AudioPreset mix;
 const char* status = "";
-ULONGLONG retry_at = 0;
+ULONGLONG retry_at = 0, next_check = 0;
 
 const sound::Engine& Audio() {
     static const sound::Engine audio = [] {
@@ -82,6 +82,7 @@ void ApplyPreset() {
             return;
         }
     }
+    next_check = GetTickCount64() + 1000;
     if (!mix.UpdateFilters(api,true)) { status = "Waiting for combat filters"; return; }
     if (!Unload(1-mix.page)) { status = "Waiting for previous sound bank"; return; }
     mix.pending = false;
@@ -98,9 +99,9 @@ void Restore() {
 }
 
 void Refresh() {
+    if (!mix.pending && !mix.HasBank()) return;
     const auto now = GetTickCount64();
     if (mix.pending && now >= retry_at) ApplyPreset();
-    static ULONGLONG next_check = 0;
     if (!mix.HasBank() || now < next_check) return;
     next_check = now + 1000;
     if (!Audio().Ready()) Restore();
