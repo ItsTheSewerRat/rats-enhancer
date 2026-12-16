@@ -6,76 +6,68 @@
 namespace silverpalace::sound {
 struct AudioPreset {
     static constexpr char key[] = "Sound.ImprovedAudioMix";
-    bool enabled = false;
-    bool pending = false;
-    Mix settings = improved;
-    Mix loaded = vanilla;
-    unsigned page = 0;
-    std::array<uint32_t,2> banks{};
-    std::array<uint32_t,slots.size()> assigned{};
-    std::array<int,2*combat_bank::mixers.size()> applied_filters = [] {
-        std::array<int,2*combat_bank::mixers.size()> values{};
-        values.fill(-1);
-        return values;
-    }();
-    bool HasBank() const { return banks[0] || banks[1]; }
+    bool enabled=false, pending=false;
+    Mix settings;
+    Plan loaded;
+    control_bank::PageData active;
+    unsigned page=0;
+    std::array<Id,2> banks{};
+    Routes applied;
+    std::map<Key,Id> assigned;
+    bool HasBank() const { return banks[0] || banks[1] || !assigned.empty() || !active.assignments.empty(); }
 
-    // Only override properties whose values differ from their authored defaults.
-    // These actor-mixers may arrive later with streamed gameplay banks.
-    bool UpdateFilters(const Engine& api, bool enable) {
-        using namespace combat_bank;
-        bool accepted = true;
-        for (size_t i = 0; i < mixers.size(); ++i) {
-            const int low = enable && loaded.low[i] != vanilla.low[i] ? loaded.low[i] : -1;
-            const int high = enable && loaded.high[i] != vanilla.high[i] ? loaded.high[i] : -1;
-            if (low < 0 && high < 0 && applied_filters[i] < 0 && applied_filters[i+mixers.size()] < 0) continue;
-            if (!api.post || !api.positioning) return false;
-            alignas(16) unsigned char positioning[256]{};
-            const int result = api.positioning(mixers[i], positioning);
-            if (result == 15) {
-                applied_filters[i] = applied_filters[i+mixers.size()] = -1;
-                continue;
-            }
-            if (result != Engine::success && result != 4) { accepted = false; continue; }
-            for (const auto j : {i, i+mixers.size()}) {
-                const int target = i == j ? low : high;
-                if (applied_filters[j] == target) continue;
-                if (api.post(FilterEvent(j,target < 0,page), UINT64_MAX, 0, nullptr, nullptr, 0, nullptr, 0))
-                    applied_filters[j] = target;
-                else accepted = false;
-            }
+    // Only touch edited nodes. Streamed sounds may disappear and return with
+    // authored defaults. Treat those independently of always-resident buses.
+    bool Apply(const Catalog& catalog, const Engine& api, bool enable, bool streaming=false) {
+        bool ok=true;
+        const auto available=[&](Id id) {
+            alignas(16) unsigned char position[256]{};
+            const int result=api.positioning ? api.positioning(id,position) : 0;
+            if (result==15) return 0;
+            if (result==Engine::success || result==4) return 1;
+            ok=false;
+            return -1;
+        };
+        if (enable) {
+            for (const auto& [id,v]:loaded.levels) applied.try_emplace(id,inherited_levels);
+            for (const auto& [key,id]:active.assignments) assigned.try_emplace(key,0);
         }
-        return accepted;
-    }
-
-    bool Apply(bool on, auto submit) {
-        const auto previous = assigned;
-        bool ok = true;
-        for (size_t i = 0; i < slots.size(); ++i) {
-            const auto& slot = slots[i];
-            bool custom = false;
-            if (slot.replacement == combat_bank::presence) custom = loaded.eq[0];
-            else if (slot.replacement - combat_bank::eq_base < loaded.eq.size())
-                custom = loaded.eq[slot.replacement - combat_bank::eq_base];
-            else if (slot.replacement - combat_bank::trim < loaded.trim.size()) {
-                const size_t index = slot.replacement - combat_bank::trim;
-                custom = loaded.trim[index] != trim_defaults[index];
+        for (auto it=applied.begin();it!=applied.end();) {
+            const auto id=it->first;
+            const bool bus=catalog.IsBus(id);
+            if (streaming && bus) { ++it; continue; }
+            auto& current=it->second;
+            const auto edit=loaded.levels.find(id);
+            const auto& target=enable && edit!=loaded.levels.end() ? edit->second : inherited_levels;
+            if (const auto state=bus ? 1 : available(id); state!=1) {
+                if (state==0) current=inherited_levels;
+            } else {
+                for (size_t p=0;p<3;++p) {
+                    if (current[p]==target[p]) continue;
+                    const auto event=control_bank::Event(active.indices.at(id)*3+p,target[p]==inherit,page);
+                    if (api.post && api.post(event,UINT64_MAX,0,nullptr,nullptr,0,nullptr,0)) current[p]=target[p];
+                    else ok=false;
+                }
             }
-            else if (slot.replacement == combat_bank::gain) custom = loaded.gain != vanilla.gain;
-            else {
-                // Both impact buses use the same dynamics settings.
-                const size_t channel = slot.replacement == combat_bank::master ? 4 : (std::min)(i,size_t{3});
-                custom = loaded.dynamics[channel] != vanilla.dynamics[channel];
+            if (target==inherited_levels && current==target) it=applied.erase(it);
+            else ++it;
+        }
+        for (auto it=assigned.begin();it!=assigned.end();) {
+            const auto& key=it->first;
+            const bool bus=catalog.nodes.at(key.owner).Bus();
+            if (streaming && bus) { ++it; continue; }
+            const auto edit=active.assignments.find(key);
+            const auto target=enable && edit!=active.assignments.end() ? edit->second : 0;
+            if (const auto state=bus ? 1 : available(key.owner); state!=1) {
+                if (state==0) it->second=0;
+            } else if (it->second!=target) {
+                const auto submit=bus ? api.set_effect : api.set_actor_effect;
+                const auto value=target==UINT32_MAX ? 0u : target ? target : key.effect;
+                if (submit && submit(key.owner,key.slot,value)==Engine::success) it->second=target;
+                else ok=false;
             }
-            const uint32_t target = on && custom ? combat_bank::Id(slot.replacement,page) : 0;
-            if (assigned[i] == target) continue;
-            if (submit(slot, target ? target : slot.original)) assigned[i] = target;
-            else if (on) {
-                for (size_t j = 0; j < i; ++j)
-                    if (assigned[j] != previous[j] && submit(slots[j], previous[j] ? previous[j] : slots[j].original))
-                        assigned[j] = previous[j];
-                return false;
-            } else ok = false;
+            if (!target && !it->second) it=assigned.erase(it);
+            else ++it;
         }
         return ok;
     }

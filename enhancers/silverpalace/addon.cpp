@@ -14,8 +14,10 @@
 #include <cfloat>
 #include <climits>
 #include <cmath>
+#include <deque>
 #include <cstdio>
 #include <iomanip>
+#include <fstream>
 #include <locale>
 #include <memory>
 #include <mutex>
@@ -34,6 +36,8 @@
 #include "camera/fade.hpp"
 #include "camera/third_person.hpp"
 #include "sound/preset.hpp"
+#include "sound/browser.hpp"
+#include "sound/bundle.hpp"
 #include "ui/native.hpp"
 #include "ui/widgets/catalog.hpp"
 #include "ui/widgets/input.hpp"
@@ -92,6 +96,7 @@ void InitSound(reshade::api::device*) {
         sound_controls::startup_mix::Start();
         sound_controls::mix.pending = sound_controls::mix.enabled;
     });
+    sound_controls::startup_mix::Listen(true);
 }
 void Init(reshade::api::effect_runtime* runtime) {
     const std::lock_guard lock(probe::callback_mutex);

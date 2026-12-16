@@ -4,16 +4,17 @@ struct Preset {
     std::string name;
     sound::Mix settings;
 };
-std::vector<Preset> presets{{"Vanilla",sound::vanilla},{"Improved",sound::improved}};
+std::vector<Preset> presets{{"Vanilla",sound::Mix{}},{"Improved",sound::Legacy{}.Convert()}};
 int selected = 1;
 
 void LoadPresets() {
     unsigned count = 0;
     rats::config::Get(kConfigSection,"Sound.Preset.Count",count);
     const auto read = [](const std::string& key, sound::Mix* values) {
-        char data[4096]{};
-        size_t length = sizeof(data);
-        return rats::config::Get(kConfigSection,key.c_str(),data,&length) && values->Decode(data);
+        size_t length = 0;
+        if (!rats::config::Get(kConfigSection,key.c_str(),nullptr,&length) || !length || length > 1024*1024) return false;
+        std::string data(length,'\0');
+        return rats::config::Get(kConfigSection,key.c_str(),data.data(),&length) && values->Decode(data.c_str());
     };
     for (unsigned i = 0; i < (std::min)(count,128u); ++i) {
         const auto key = "Sound.Preset."+std::to_string(i);
@@ -124,7 +125,7 @@ void DrawPresets() {
             if (erase) {
                 presets.erase(presets.begin()+selected);
                 for (size_t i = selected; i <= presets.size(); ++i) StorePreset(i);
-                selected = mix.settings == sound::vanilla ? 0 : 1;
+                selected = mix.settings == sound::Mix{} ? 0 : 1;
             } else {
                 presets[selected].settings = mix.settings;
                 StorePreset(selected);
@@ -139,83 +140,52 @@ void DrawPresets() {
 }
 }
 
+namespace sound_controls {
+void DynamicsRows(auto slider, sound::Dynamics& d, const sound::Dynamics& ref, bool attack = false) {
+    slider("Threshold",d.threshold,ref.threshold,-60,0,"%.1f dB");
+    slider("Ratio",d.ratio,ref.ratio,1,50,"%.1f:1");
+    slider("Output gain",d.output,ref.output,-24,12,"%+.1f dB");
+    slider(attack ? "Attack" : "Lookahead",d.lookahead,ref.lookahead,1,100,"%.0f ms");
+    slider("Release",d.release,ref.release,10,1000,"%.0f ms");
+}
+}
+#include "buses.inl"
+
 bool DrawSound(reshade::api::effect_runtime*, const char* search) {
-    constexpr std::string_view keywords = "Sound HDR low health focus levels trim volume weapon firearm bass draw charged shot shell ejection special gunfire equalizer vanilla improved audio mix presets master dynamics gain output combat EQ high shelf low mids secondary actions limiting limiter attack gunfire shots impacts low-pass high-pass filters LPF HPF threshold ratio release lookahead frequency";
-    if (*search && std::search(keywords.begin(), keywords.end(), search, search + std::strlen(search),
-        [](unsigned char a, unsigned char b) { return std::tolower(a) == std::tolower(b); }) == keywords.end()) return false;
+    constexpr std::string_view keywords="sound audio mix improved vanilla dynamics eq equalizer gain level volume filter compression limiter compressor reverb flanger meter pitch game settings low health focus hdr presets effects threshold release attack ratio music voice foley ambient";
     const std::lock_guard lock(probe::callback_mutex);
+    using namespace sound_controls;
+    static Browser browser;
+    browser.RefreshGroups();
+    auto query=Browser::Words(search);
+    if (!query.empty()) {
+        const auto& tree=browser.mixer;
+        const bool found=std::any_of(tree.order.begin(),tree.order.end(),[&](sound::Id id){return tree.Matches(id,query);});
+        if (!found && keywords.find(query)==keywords.npos) return false;
+        if (!found) query.clear();
+    }
     ImGui::PushID("Sound");
-    ImGui::SeparatorText("Audio mix");
+    ImGui::SeparatorText("Mixer");
     DrawFeature(AudioMix,"Toggle live mix changes. Audio HDR and game states require a restart.");
-    sound_controls::DrawPresets();
-    if (*sound_controls::status) rats::ui::StatusText(sound_controls::status);
-    else if (!sound_controls::mix.enabled) rats::ui::StatusText("Live mix disabled.");
-    auto& m = sound_controls::mix.settings;
-    const auto& base = sound_controls::presets[sound_controls::selected].settings;
-    const bool wide = ImGui::GetContentRegionAvail().x > ImGui::GetFontSize()*27.f;
-    static int section = 0, channel = 0, layer = 0, group = 0;
-    constexpr const char* sections[]{"Dynamics","Levels","Equalizer","Filters","Audio HDR","Low health and focus"};
-    constexpr const char* channels[]{"Attacks","Gunfire","Secondary actions","Impacts","Master"};
-    constexpr const char* groups[]{"Weapons / Presence","Weapons / Bass","Weapons / Mids",
-                                    "Impacts / Presence","Impacts / Bass","Impacts / Mids","Weapon group / Low mids"};
-    constexpr const char* layers[]{"Normal attacks","Secondary actions","Gunfire 1","Gunfire 2","Weapon impacts",
-        "Firearm impacts","Draw and charged shot 2","Charged shot 3","Shell ejection","Special gunfire"};
-    static std::string last_search;
-    if (last_search != search) {
-        last_search = search;
-        const auto find = [&](const auto& items, int* index) {
-            for (size_t i = 0; i < std::size(items); ++i) {
-                const std::string_view item = items[i];
-                if (std::search(item.begin(),item.end(),search,search+last_search.size(),
-                    [](unsigned char a,unsigned char b){return std::tolower(a)==std::tolower(b);}) != item.end()) {
-                    *index = static_cast<int>(i);
-                    return true;
-                }
-            }
-            return false;
-        };
-        if (*search && !find(sections,&section)) {
-            if (find(channels,&channel)) section = 0;
-            else if (find(layers,&layer)) section = 3;
-            else if (find(groups,&group)) section = 2;
-            else {
-                constexpr const char* terms[]{"threshold ratio release lookahead limiter output","trim volume","eq frequency shelf","low-pass high-pass lpf hpf"};
-                find(terms,&section);
-            }
-        }
-    }
-    ImGui::SeparatorText("Mix controls");
-    ImGui::SetNextItemWidth(-FLT_MIN);
-    ImGui::Combo("##sound_section",&section,sections,static_cast<int>(std::size(sections)));
-    ImGui::PushID(section);
-    if (section == 0 || section == 2 || section == 3) {
-        ImGui::SetNextItemWidth(-FLT_MIN);
-        if (section == 0) ImGui::Combo("##channel",&channel,channels,static_cast<int>(std::size(channels)));
-        if (section == 2) ImGui::Combo("##group",&group,groups,static_cast<int>(std::size(groups)));
-        if (section == 3) ImGui::Combo("##layer",&layer,layers,static_cast<int>(std::size(layers)));
-    }
-    bool changed = false;
-    ImGui::BeginDisabled(!sound_controls::mix.enabled);
-    if (section == 2) {
-        changed |= ImGui::Checkbox("Override this EQ stage",&m.eq[group]);
-        ImGui::SetItemTooltip("Off restores the original dynamic EQ for this stage.");
-    }
-    if (section == 3) rats::ui::StatusText("0 removes this layer’s filter. Higher values filter more.");
-    if (section == 4) {
-        changed |= ImGui::Checkbox("Disable HDR mixing",&m.init.bypass);
-        ImGui::BeginDisabled(m.init.bypass);
-        changed |= ImGui::Checkbox("Override threshold",&m.init.threshold_override);
-        ImGui::EndDisabled();
-    }
+    DrawPresets();
+    if (!mix.enabled) rats::ui::StatusText("Live mix disabled.");
+    auto& m=mix.settings;
+    const auto& base=presets[sound_controls::selected].settings;
+    const float em=ImGui::GetFontSize();
+    bool changed=false;
     const auto rows = [&](auto draw) {
-        if (!ImGui::BeginTable("##mix_rows",wide ? 2 : 1,ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) return;
+        const bool wide=ImGui::GetContentRegionAvail().x>em*23.f;
+        if (!ImGui::BeginTable("##mix_rows",wide ? 2 : 1,ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_NoSavedSettings)) return;
         if (wide) ImGui::TableSetupColumn("Setting",ImGuiTableColumnFlags_WidthStretch,.7f);
         ImGui::TableSetupColumn("Value",ImGuiTableColumnFlags_WidthStretch,1.f);
-        draw([&](const char* label, auto& value, auto original, float lo, float hi, const char* format) {
+        draw([&](const char* label, auto& value, auto original, float lo, float hi, const char* format,
+                 const char* hint=nullptr, bool known=true) {
             ImGui::TableNextRow();
             ImGui::TableSetColumnIndex(0);
             ImGui::AlignTextToFramePadding();
             ImGui::TextWrapped("%s",label);
+            if (hint && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
+                ImGui::SetTooltip("%s%s",hint,known ? "" : "\nWaiting for this group to load.");
             if (wide) ImGui::TableSetColumnIndex(1);
             ImGui::PushID(label);
             ImGui::SetNextItemWidth((std::max)(1.f,ImGui::GetContentRegionAvail().x-ImGui::GetFrameHeight()-ImGui::GetStyle().ItemSpacing.x));
@@ -224,62 +194,69 @@ bool DrawSound(reshade::api::effect_runtime*, const char* search) {
             else ImGui::SliderFloat("##value",&value,lo,hi,format,ImGuiSliderFlags_AlwaysClamp);
             changed |= ImGui::IsItemDeactivatedAfterEdit();
             ImGui::SameLine();
-            if (DrawResetCircle("Reset to preset")) { value = original; changed = true; }
+            const bool reset=DrawResetCircle("Reset to preset");
+            if (reset) { value = original; changed = true; }
             ImGui::PopID();
+            return reset;
         });
         ImGui::EndTable();
     };
-    ImGui::PushID(section == 2 ? group : section == 3 ? layer : channel);
-    rows([&](auto slider) {
-        if (section == 0) {
-            auto& d = m.dynamics[channel];
-            const auto& ref = base.dynamics[channel];
-            if (channel == 4) slider("Master gain",m.gain,base.gain,0,10,"%.1f dB");
-            slider("Threshold",d.threshold,ref.threshold,-60,0,"%.1f dB");
-            slider("Ratio",d.ratio,ref.ratio,1,50,"%.1f:1");
-            slider("Output gain",d.output,ref.output,-24,12,"%+.1f dB");
-            slider("Lookahead",d.lookahead,ref.lookahead,1,100,"%.0f ms");
-            slider("Release",d.release,ref.release,10,1000,"%.0f ms");
-        } else if (section == 1) {
-            for (size_t i = 0; i < m.trim.size(); ++i)
-                slider(sound::trim_names[i],m.trim[i],base.trim[i],-24,12,"%+.1f dB");
-        } else if (section == 2) {
-            ImGui::BeginDisabled(!m.eq[group]);
-            for (size_t i = 0; i < 3; ++i) {
-                const bool shelf = (group == 0 || group == 3) && i == 2;
-                const auto prefix = shelf ? std::string("Shelf ") : std::to_string(i+1) + "  ";
-                auto& b = m.bands[group][i];
-                const auto& ref = base.bands[group][i];
-                slider((prefix+"Gain").c_str(),b.db,ref.db,-12,12,"%+.1f dB");
-                slider((prefix+"Frequency").c_str(),b.hz,ref.hz,20,20000,"%.0f Hz");
-                if (!shelf) slider((prefix+"Q").c_str(),b.q,ref.q,.1f,10,"%.2f");
-            }
-            ImGui::EndDisabled();
-        } else if (section == 3) {
-            slider("Low-pass",m.low[layer],base.low[layer],0,100,"%d");
-            slider("High-pass",m.high[layer],base.high[layer],0,100,"%d");
-        } else if (section == 4) {
-            ImGui::BeginDisabled(m.init.bypass);
+    const auto& tree=browser.mixer;
+    if (!browser.group) {
+        rats::ui::StatusText(catalog.buses.empty() ? "Waiting for Wwise audio groups" : "Reading Wwise group names...");
+    } else {
+        if (tree.flat) rats::ui::StatusText("Only loaded outputs are available. The routing bank has not been captured.");
+        const bool split=ImGui::GetContentRegionAvail().x>=em*45.f;
+        const auto editor=[&] {
+            const auto& group=tree.entries.at(browser.group);
+            ImGui::TextWrapped("%s",group.name.c_str());
+            ImGui::SetItemTooltip("%s",sound::Readable(group.name).c_str());
+            browser.DrawTarget();
+            changed |= DrawRoute(browser,base,rows);
+        };
+        if (split && ImGui::BeginTable("##mixer",2,ImGuiTableFlags_SizingStretchProp|ImGuiTableFlags_NoSavedSettings)) {
+            ImGui::TableSetupColumn("Groups",ImGuiTableColumnFlags_WidthStretch,.95f);
+            ImGui::TableSetupColumn("Controls",ImGuiTableColumnFlags_WidthStretch,1.f);
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0);
+            browser.DrawGroups(query,ImGui::GetTextLineHeightWithSpacing()*17);
+            ImGui::TableSetColumnIndex(1);
+            editor();
+            ImGui::EndTable();
+        } else if (!split) {
+            browser.DrawGroups(query,ImGui::GetTextLineHeightWithSpacing()*9);
+            editor();
+        }
+    }
+    if (ImGui::CollapsingHeader("Global mix settings")) {
+        changed |= ImGui::Checkbox("Keep game-driven EQ and compression",&m.keep_curves);
+        ImGui::SetItemTooltip("Wwise can still adjust EQ gain and compressor thresholds during playback.");
+        ImGui::SeparatorText("Audio HDR");
+        ImGui::BeginDisabled(!mix.enabled);
+        changed |= ImGui::Checkbox("Disable HDR mixing",&m.init.bypass);
+        ImGui::BeginDisabled(m.init.bypass);
+        changed |= ImGui::Checkbox("Override threshold",&m.init.threshold_override);
+        rows([&](auto slider) {
             ImGui::BeginDisabled(!m.init.threshold_override);
             slider("Threshold",m.init.threshold,base.init.threshold,-48,48,"%.1f dB");
             ImGui::EndDisabled();
             slider("Ratio",m.init.ratio,base.init.ratio,1,100,"%.1f:1");
             slider("Release",m.init.release,base.init.release,10,5000,"%.0f ms");
-            ImGui::EndDisabled();
-        } else {
+        });
+        ImGui::EndDisabled();
+        ImGui::SeparatorText("Low health and focus");
+        rows([&](auto slider) {
             slider("Low HP low-pass",m.init.health_low,base.init.health_low,0,100,"%d");
             slider("Low HP high-pass",m.init.health_high,base.init.health_high,0,100,"%d");
             slider("Focus low-pass",m.init.focus_low,base.init.focus_low,0,100,"%d");
             slider("Focus gain",m.init.focus_gain,base.init.focus_gain,-24,0,"%+.1f dB");
-        }
-    });
-    ImGui::PopID();
-    ImGui::EndDisabled();
-    ImGui::PopID();
-    if (changed) sound_controls::QueueMix();
-    const auto* startup = sound_controls::startup_mix::Status();
-    if (*startup && (section >= 4 || sound_controls::startup_mix::Pending())) rats::ui::StatusText(startup);
-    else if (section >= 4) rats::ui::StatusText("These settings take effect on game restart.");
+        });
+        ImGui::EndDisabled();
+        rats::ui::StatusText("Audio HDR and game state changes take effect after restart.");
+    }
+    if (changed) QueueMix();
+    if (*sound_controls::status) rats::ui::StatusText(sound_controls::status);
+    if (const auto* startup=startup_mix::Status(); *startup) rats::ui::StatusText(startup);
     ImGui::PopID();
     return true;
 }
