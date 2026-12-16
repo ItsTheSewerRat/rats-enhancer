@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include <array>
+#include <vector>
 #include <bit>
 #include <cstdint>
 #include <string_view>
 
 namespace silverpalace::sound {
-constexpr uint32_t ShortId(std::string_view lower_case_name) {
+constexpr uint32_t ShortId(std::string_view name) {
     uint32_t result = 2166136261u;
-    for (const char c : lower_case_name) result = (result * 16777619u) ^ static_cast<uint8_t>(c);
+    for (unsigned char c : name) {
+        if (c>='A' && c<='Z') c+='a'-'A';
+        result = (result * 16777619u) ^ c;
+    }
     return result;
 }
 static_assert(ShortId("sfx") == 393239870u);

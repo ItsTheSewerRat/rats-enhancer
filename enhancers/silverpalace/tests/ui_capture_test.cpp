@@ -756,7 +756,21 @@ void CheckPlayerView() {
     assert(!player.owns_head && player.RestoreHead(view) && skull);
 }
 
+void CheckAudioNames(bool preserved) {
+    Fixture f(preserved);
+    active=&f;
+    f.Name("AKE_Play_Chimes_NewSeason");
+    f.Put(Fixture::base+0x18c,f.cursor);
+    capture::Session session(Read,{{Fixture::base+0x100,0x100}},Fixture::base,f.data.size());
+    unsigned hits=0;
+    assert(session.VisitNames([&](std::string_view s) { hits+=s=="AKE_Play_Chimes_NewSeason"; }));
+    assert(hits==1);
+    active=nullptr;
+}
+
 int main() {
+    CheckAudioNames(false);
+    CheckAudioNames(true);
     {
         using namespace silverpalace::engine;
         auto* page = static_cast<unsigned char*>(VirtualAlloc(nullptr, 8192, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
