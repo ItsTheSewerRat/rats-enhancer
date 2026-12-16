@@ -1,15 +1,20 @@
 {
   "name": "Silver Palace Enhancer",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "HUD, camera, audio and live graphics controls for Silver Palace.",
   "dependencies": [
     "reshade/deps/imgui",
-    "minhook"
+    "minhook",
+    "renodx",
+    "gtl"
   ],
   "notices": [
     "external/reshade/LICENSE.md",
     "external/reshade/deps/imgui/LICENSE.txt",
     "external/minhook/LICENSE.txt",
+    "external/renodx/LICENSE",
+    "external/gtl/LICENSE",
+    "external/gtl/licenses",
     "enhancers/silverpalace/README.md"
   ]
 }
