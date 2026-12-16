@@ -6,6 +6,7 @@ Customize the HUD, switch to first person and adjust audio and graphics from the
 
 **HUD and menus**
 
+- Choose from all built-in windowed resolutions that fit your monitor in the game’s graphics settings.
 - Hide the entire UI or individual elements like the UID, ping indicator and minimap.
 - Control the UID separator, weather button, minimap layers and battle radar markers separately.
 - Set transparency and auto-hide delays for groups or individual elements.

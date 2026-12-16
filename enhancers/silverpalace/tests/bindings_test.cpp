@@ -2,6 +2,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include "../ui/method.hpp"
+#include "../ui/resolutions.hpp"
 #include "../camera/method.hpp"
 #include "../sound/preset.hpp"
 #include "../sound/browser.hpp"
@@ -10,6 +11,76 @@
 #include <cstdio>
 
 using namespace silverpalace::engine;
+
+void CheckResolutions() {
+    using namespace silverpalace::resolutions;
+    struct Request {
+        int mode, valid = 1;
+        std::string list;
+    } request{2, 1, {}};
+    Lua api;
+    api.to_integer = [](void* state, int index, int* valid) -> int64_t {
+        assert(index == 1);
+        const auto* args = static_cast<Request*>(state);
+        *valid = args->valid;
+        return args->mode;
+    };
+    api.push_string = [](void* state, const char* text) -> const char* {
+        static_cast<Request*>(state)->list = text;
+        return text;
+    };
+    api.original = [](void* state) { static_cast<Request*>(state)->list = "native"; return 3; };
+    const auto window = reinterpret_cast<HWND>(&request);
+    auto query = [&](SIZE size, unsigned expected) {
+        request.list.clear();
+        unsigned count = 0;
+        const auto result = api.Query(&request, window, [&](HWND hwnd) {
+            assert(hwnd == window && request.mode == 2 && request.valid);
+            return size;
+        }, [&](SIZE current, unsigned n) {
+            assert(current.cx == size.cx && current.cy == size.cy);
+            count = n;
+        });
+        assert(count == expected);
+        if (!expected) {
+            assert(result == 3 && request.list == "native");
+            return;
+        }
+        assert(result == 1 && !request.list.empty());
+        std::set<std::string> seen;
+        for (size_t i = 0; i < request.list.size();) {
+            const auto end = request.list.find('#', i);
+            const auto label = request.list.substr(i, end-i);
+            const auto split = label.find('x');
+            assert(split != std::string::npos && seen.insert(label).second);
+            assert(std::stoi(label.substr(0, split)) <= size.cx && std::stoi(label.substr(split+1)) <= size.cy);
+            if (end == std::string::npos) break;
+            i = end+1;
+        }
+        assert(seen.size() == count);
+    };
+    query({3440,1440},17);
+    assert(request.list.starts_with("2560x1440#") && request.list.ends_with("#1280x720"));
+    query({5120,1440},17);
+    query({2560,1440},17);
+    query({1920,1080},12);
+    assert(request.list.starts_with("1920x1080#"));
+    query({1280,720},1);
+    assert(request.list == "1280x720");
+    query({3840,2160},23);
+    query({0,0},0);
+    query({1280,719},0);
+    query({1279,1080},0);
+    for (int mode : {0, 1, 3}) { request.mode = mode; query({3440,1440},0); }
+    request.mode = 2;
+    request.valid = 0;
+    query({3440,1440},0);
+    assert(api.Query(&request, nullptr, [](HWND) -> SIZE { assert(false); return {}; }, [](SIZE, unsigned) { assert(false); }) == 3);
+
+    const Calls first{{1,2,3}}, second{{2,1,4}}, exclude{{2}};
+    assert(first.Shared(second, exclude) == 1);
+    assert(!first.Shared(second, {}) && !first.Shared(exclude, exclude));
+}
 
 // The executable fixture is mapped as data. Check exports without calling them.
 void CheckSoundExports(const unsigned char* bytes, const IMAGE_NT_HEADERS64& nt) {
@@ -509,6 +580,8 @@ void CheckFile(const wchar_t* path) {
         return ReadProcessMemory(GetCurrentProcess(), bytes + (address-base), dest, count, &copied) && copied == count;
     };
     const auto result = Discover(base, read, [](uintptr_t) { return false; });
+    assert(result.resolutions.Complete());
+    std::puts("Windowed resolution selector and Lua library registrations verified");
     unsigned tables = 0;
     for (auto i = result.data.begin + 80; i + 112 < result.data.end; i += 8) {
         const auto candidate = reinterpret_cast<const uintptr_t*>(bytes + (i-base));
@@ -543,6 +616,7 @@ void CheckFile(const wchar_t* path) {
     CloseHandle(file);
 }
 int wmain(int argc, wchar_t** argv) {
+    CheckResolutions();
     CheckAudioInit();
     CheckAudioRoutes();
     CheckAudioBrowser();
