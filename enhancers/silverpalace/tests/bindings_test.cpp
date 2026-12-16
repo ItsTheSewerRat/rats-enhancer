@@ -5,7 +5,7 @@
 #include "../camera/method.hpp"
 #include "../sound/preset.hpp"
 #include "../sound/browser.hpp"
-#include "../sound/bundle.hpp"
+#include "../sound/filter_index.hpp"
 #include <cassert>
 #include <cstdio>
 
@@ -103,6 +103,58 @@ void CheckBundledRouting() {
     assert(bank.Read(changed,true));
     assert(!bank.IsBus(ShortId("Char_Mov_SP_C04_Pets")) && bank.nodes.at(101).type==2);
     assert(bank.buses.size()==1121 && bank.cached_buses.empty() && bank.cached_effects.empty());
+}
+
+void CheckFilterSources() {
+    using namespace silverpalace::sound;
+    Catalog bank;
+    assert(bank.Seed(Bundle::Routing()));
+    FilterIndex filters;
+    Mix mix;
+    auto& edits=mix.routes.levels;
+    filters.Refresh(bank,edits,true);
+    const auto gun=ShortId("Char_Skill_Guns");
+    const auto shot=ShortId("Char_Skill_Guns_Normal_Shoot");
+    const auto id=filters.groups.at(shot).sources.at(0);
+    assert(filters.groups.at(gun).sources.size()==5);
+    assert(filters.sources.at(id).cached);
+    assert(filters.sources.at(id).game[1]==15 && filters.sources.at(id).game[2]==10);
+    for (auto target:filters.groups.at(gun).sources)
+        assert(FilterIndex::Set(&edits,target,filters.sources.at(target).game,1,0));
+    assert(edits.size()==5 && !edits.contains(gun) && !edits.contains(shot));
+    Plan waiting;
+    waiting.Resolve(bank,mix);
+    assert(waiting.levels.empty());
+    // Live definitions override the preview, including a changed filter and output.
+    bank.nodes[id].type=7;
+    bank.nodes[id].initial={0,22,12};
+    bank.nodes[id].output=shot;
+    bank.nodes[101].type=2;
+    bank.nodes[101].parent=id;
+    bank.nodes[101].output=ShortId("Imp_Firearm");
+    bank.nodes[101].initial={0,0,9};
+    ++bank.revision;
+    filters.Refresh(bank,edits,true);
+    assert(!filters.sources.at(id).cached && filters.sources.at(id).game[1]==22);
+    assert(filters.groups.at(gun).low==0 && filters.groups.at(gun).high==5);
+    assert(filters.Parents(bank,101).contains(id));
+    assert(!filters.Parents(bank,shot).contains(id));
+    assert(!edits.contains(101));
+    Plan active;
+    active.Resolve(bank,mix);
+    assert(active.levels.size()==1 && (active.levels.at(id)==Levels{inherit,0,inherit}));
+    edits.at(id)[0]=-5;
+    assert(FilterIndex::Set(&edits,id,bank.nodes.at(id).initial,2,63));
+    for (auto target:filters.groups.at(gun).sources)
+        assert(FilterIndex::Set(&edits,target,filters.sources.at(target).game,1,inherit));
+    assert(edits.size()==1 && (edits.at(id)==Levels{-5,inherit,63}));
+    assert(FilterIndex::Set(&edits,id,bank.nodes.at(id).initial,2,12));
+    assert((edits.at(id)==Levels{-5,inherit,inherit}));
+    assert(!FilterIndex::Set(&edits,id,bank.nodes.at(id).initial,2,101));
+    bank.nodes[id].output=ShortId("Imp_Firearm");
+    ++bank.revision;
+    filters.Refresh(bank,edits,true);
+    assert(!filters.groups.contains(shot) && filters.groups.at(gun).low==4);
 }
 
 void CheckVolumeMixer() {
@@ -495,6 +547,7 @@ int wmain(int argc, wchar_t** argv) {
     CheckAudioRoutes();
     CheckAudioBrowser();
     CheckBundledRouting();
+    CheckFilterSources();
     CheckVolumeMixer();
     CheckGroupDiscovery();
     for (int i = 1; i < argc; ++i) CheckFile(argv[i]);

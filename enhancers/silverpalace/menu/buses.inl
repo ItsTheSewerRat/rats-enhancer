@@ -120,6 +120,7 @@ struct Browser : sound::RouteIndex {
         }
     }
 
+#include "filters.inl"
 
     void DrawGroups(const std::string& search,float height) {
         ImGui::SetNextItemWidth(-FLT_MIN);
@@ -268,6 +269,7 @@ bool DrawRoute(Browser& browser,const sound::Mix& base,auto rows) {
     });
     if (values==inherited_levels) edits.levels.erase(selected);
     else edits.levels[selected]=values;
+    changed |= browser.DrawFilters();
     ImGui::EndDisabled();
     if (defined && mix.enabled && !entry->second.Bus() && values!=inherited_levels && !mix.pending &&
         (!mix.applied.contains(selected) || mix.applied.at(selected)!=values))

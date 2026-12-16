@@ -37,7 +37,7 @@
 #include "camera/third_person.hpp"
 #include "sound/preset.hpp"
 #include "sound/browser.hpp"
-#include "sound/bundle.hpp"
+#include "sound/filter_index.hpp"
 #include "ui/native.hpp"
 #include "ui/widgets/catalog.hpp"
 #include "ui/widgets/input.hpp"
