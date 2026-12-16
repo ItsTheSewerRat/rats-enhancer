@@ -12,6 +12,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -382,6 +383,14 @@ public:
         return navigation_;
     }
 
+    // Use a dedicated session. Stream one copy of each validated name block
+    // without keeping engine pointers or enumerating gameplay objects.
+    bool VisitNames(auto visit) {
+        while (stage_==Stage::Discover && !exhausted_) DiscoverPage();
+        if (stage_!=Stage::Roots || exhausted_ || pools_.size()!=1 || !CheckPool(pools_.front())) return false;
+        return VisitNameBlocks(visit);
+    }
+
     void Step() {
         if (Done()) return;
         if (std::chrono::steady_clock::now() - started_ > std::chrono::seconds(45) || exhausted_) {
@@ -576,6 +585,24 @@ private:
         }
         if (valid < 16) return false;
         array_ = candidate; chunks_ = std::move(chunks); array_address_ = address; return true;
+    }
+    bool VisitNameBlocks(auto visit) {
+        std::vector<unsigned char> data(65536*stride_);
+        for (uint32_t block=0;block<=pool_block_;++block) {
+            uintptr_t address=0;
+            const size_t size=block==pool_block_ ? pool_cursor_ : data.size();
+            if (size>data.size() || !Value(pool_address_+16+block*8,&address) || !Pointer(address)) return false;
+            if (!size) continue;
+            if (!Read(address,data.data(),size)) return false;
+            for (size_t pos=0;pos+text_offset_<=size;) {
+                const auto header=At<uint16_t>(data.data(),pos+text_offset_-2);
+                const size_t length=header>>shift_, bytes=length*((header&1) ? 2 : 1);
+                if (!length || length>1023 || bytes>size-pos-text_offset_) break;
+                if (!(header&1)) visit(std::string_view(reinterpret_cast<const char*>(data.data()+pos+text_offset_),length));
+                pos+=(text_offset_+bytes+stride_-1)&~size_t(stride_-1);
+            }
+        }
+        return true;
     }
     bool CheckPool(uintptr_t address) {
         std::array<unsigned char, 24> state{}; std::array<unsigned char, 128> bytes{};

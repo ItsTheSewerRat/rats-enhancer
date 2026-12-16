@@ -52,8 +52,13 @@ size_t ConsoleLookupSlot(std::span<const uintptr_t> table, uintptr_t sink, Looku
     }
     return result;
 }
+struct ResolutionFunctions {
+    uintptr_t list = 0, to_integer = 0, absolute = 0, number_type = 0, length = 0, substring = 0;
+    bool Complete() const { return list && to_integer && absolute && number_type && length && substring; }
+};
 struct Bindings {
     Range code, data;
+    ResolutionFunctions resolutions;
     uintptr_t tls_index = 0, sinks = 0, predicate = 0, release_string = 0;
     uintptr_t get_opacity = 0, set_opacity = 0, visibility = 0;
     uintptr_t hover = 0, focus = 0, descendants = 0;
@@ -98,6 +103,8 @@ struct Bindings {
                                name.data(), name.size()+1) == 0;
         };
         unsigned widgets = 0, lua = 0, tables = 0;
+        resolutions = {};
+        bool duplicate_resolution_function = false;
         navigation.clear(); in_fight.clear(); ignore_dither.clear();
         add_view.clear(); remove_view.clear(); zoom_info.clear(); view_states = {}; view_tag = 0;
         mesh_part.clear(); mesh_visible.clear(); mesh_visibility.clear(); socket_exists.clear();
@@ -141,6 +148,20 @@ struct Bindings {
                 }
                 return false;
             };
+            // These are Lua C library registrations, not reflected UFunctions.
+            if (code.Contains(words[i+1])) {
+                const auto record = [&](uintptr_t& slot) {
+                    if (slot && slot != words[i+1]) duplicate_resolution_function = true;
+                    slot = words[i+1];
+                };
+                if (named(i, "GetSupportResolutions_CPP") && nearby("GetSubdirectories_CPP") && nearby("SetCVar_CPP"))
+                    record(resolutions.list);
+                if (named(i, "tointeger") && nearby("abs") && nearby("floor")) record(resolutions.to_integer);
+                if (named(i, "abs") && nearby("tointeger") && nearby("acos")) record(resolutions.absolute);
+                if (named(i, "type") && nearby("tointeger") && nearby("tan")) record(resolutions.number_type);
+                if (named(i, "sub") && nearby("reverse") && nearby("upper")) record(resolutions.substring);
+                if (named(i, "len") && nearby("gsub") && nearby("lower")) record(resolutions.length);
+            }
             const bool fight = named(i, "IsInFight") && nearby("IsRoleManagerFsmActivated") && nearby("IsRoleManagerReady");
             const bool focus_widget = named(i, "GetCurrentFocusWidget") && nearby("HandleVirtualCursorBeforeTravel");
             const bool dither = named(i, "SetIgnoreDither") && nearby("ResetStrafeCameraOnVehicle")
@@ -203,6 +224,7 @@ struct Bindings {
                 lua_hover = method("IsHovered"); lua_keyboard = method("HasKeyboardFocus"); lua_capture = method("HasMouseCapture");
             }
         }
+        if (duplicate_resolution_function) resolutions = {};
         if (tables) sinks = callback;
     }
 };

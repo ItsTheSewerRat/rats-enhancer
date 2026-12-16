@@ -14,8 +14,10 @@
 #include <cfloat>
 #include <climits>
 #include <cmath>
+#include <deque>
 #include <cstdio>
 #include <iomanip>
+#include <fstream>
 #include <locale>
 #include <memory>
 #include <mutex>
@@ -34,7 +36,10 @@
 #include "camera/fade.hpp"
 #include "camera/third_person.hpp"
 #include "sound/preset.hpp"
+#include "sound/browser.hpp"
+#include "sound/filter_index.hpp"
 #include "ui/native.hpp"
+#include "ui/resolutions.hpp"
 #include "ui/widgets/catalog.hpp"
 #include "ui/widgets/input.hpp"
 #include "ui/widgets/focus.hpp"
@@ -53,6 +58,7 @@ const char* Items(const char* text) { return text; }
 #include "camera/runtime.inl"
 #include "sound/runtime.inl"
 #include "dispatch.inl"
+#include "ui/resolutions.inl"
 #include "menu/editor.inl"
 #include "menu/camera.inl"
 #include "menu/sound.inl"
@@ -92,6 +98,7 @@ void InitSound(reshade::api::device*) {
         sound_controls::startup_mix::Start();
         sound_controls::mix.pending = sound_controls::mix.enabled;
     });
+    sound_controls::startup_mix::Listen(true);
 }
 void Init(reshade::api::effect_runtime* runtime) {
     const std::lock_guard lock(probe::callback_mutex);
@@ -123,11 +130,18 @@ void Init(reshade::api::effect_runtime* runtime) {
         shortcut_runtime.store(runtime);
         reshade::log::message(reshade::log::level::info, "Shortcuts: ReShade keyboard and mouse input");
     }
+    if (!windowed::window.load()) windowed::window.store(static_cast<HWND>(runtime->get_hwnd()));
 }
 void Destroy(reshade::api::effect_runtime* runtime) {
     // Unreal overrides restore on the game thread. Wwise accepts queued bus changes directly.
     const std::lock_guard lock(probe::callback_mutex);
     active_runtimes.erase(runtime);
+    if (windowed::window.load() == runtime->get_hwnd()) {
+        windowed::window.store(nullptr);
+        for (auto* other : active_runtimes) {
+            if (other->get_hwnd()) { windowed::window.store(static_cast<HWND>(other->get_hwnd())); break; }
+        }
+    }
     if (shortcut_runtime.load() == runtime) {
         shortcut_runtime.store(nullptr);
         FlushShortcutSettings();
@@ -146,6 +160,7 @@ void Present(reshade::api::effect_runtime* runtime) {
         const std::unique_lock lock(probe::callback_mutex, std::try_to_lock);
         if (!lock.owns_lock()) return;
         InitializeRuntime();
+        windowed::Install();
         if (!active_runtimes.empty()) sound_controls::Refresh();
         FlushShortcutSettings();
         for (size_t i = 0; i < 32 && runtime_log_index < runtime_log.size(); ++i)
@@ -182,6 +197,7 @@ void attach(HMODULE) {
     reshade::register_overlay(addon::name, silverpalace::Draw);
 }
 void detach(HMODULE) {
+    silverpalace::windowed::window.store(nullptr);
     silverpalace::hdr::Unregister();
     silverpalace::runtime_active.store(false);
     silverpalace::cvar_pending = true;

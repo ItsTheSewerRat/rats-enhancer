@@ -10,22 +10,22 @@ ui_hide::Override ui_override;
 std::string ui_hide_status = "Ready";
 ULONGLONG ui_next_bind = 0;
 
-std::unique_ptr<ui_capture::Session> CreateWidgetSession(bool root_only) {
+std::unique_ptr<ui_capture::Session> CreateWidgetSession(bool root_only, uintptr_t image=engine::image) {
     std::vector<ui_capture::Range> ranges;
     IMAGE_DOS_HEADER dos{}; IMAGE_NT_HEADERS64 nt{};
-    if (!engine::Read(engine::image, &dos, sizeof(dos)) || dos.e_magic != IMAGE_DOS_SIGNATURE || dos.e_lfanew < 0 || dos.e_lfanew > 0x1000
-        || !engine::Read(engine::image + dos.e_lfanew, &nt, sizeof(nt)) || nt.Signature != IMAGE_NT_SIGNATURE || nt.FileHeader.NumberOfSections > 32) {
+    if (!engine::Read(image, &dos, sizeof(dos)) || dos.e_magic != IMAGE_DOS_SIGNATURE || dos.e_lfanew < 0 || dos.e_lfanew > 0x1000
+        || !engine::Read(image + dos.e_lfanew, &nt, sizeof(nt)) || nt.Signature != IMAGE_NT_SIGNATURE || nt.FileHeader.NumberOfSections > 32) {
         return nullptr;
     }
-    const auto sections = engine::image + dos.e_lfanew + sizeof(DWORD) + sizeof(IMAGE_FILE_HEADER) + nt.FileHeader.SizeOfOptionalHeader;
+    const auto sections = image + dos.e_lfanew + sizeof(DWORD) + sizeof(IMAGE_FILE_HEADER) + nt.FileHeader.SizeOfOptionalHeader;
     for (unsigned i = 0; i < nt.FileHeader.NumberOfSections; ++i) {
         IMAGE_SECTION_HEADER section{};
         if (!engine::Read(sections + i * sizeof(section), &section, sizeof(section))) continue;
         if ((section.Characteristics & IMAGE_SCN_MEM_WRITE) && !(section.Characteristics & IMAGE_SCN_MEM_EXECUTE)
             && section.VirtualAddress < nt.OptionalHeader.SizeOfImage && section.Misc.VirtualSize <= nt.OptionalHeader.SizeOfImage - section.VirtualAddress)
-            ranges.push_back({engine::image + section.VirtualAddress, section.Misc.VirtualSize});
+            ranges.push_back({image + section.VirtualAddress, section.Misc.VirtualSize});
     }
-    return std::make_unique<ui_capture::Session>(engine::Read, ranges, engine::image, nt.OptionalHeader.SizeOfImage, root_only);
+    return std::make_unique<ui_capture::Session>(engine::Read, ranges, image, nt.OptionalHeader.SizeOfImage, root_only);
 }
 void LogUIHide(const std::string& status) {
     ui_hide_status = status;

@@ -2,12 +2,85 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include "../ui/method.hpp"
+#include "../ui/resolutions.hpp"
 #include "../camera/method.hpp"
 #include "../sound/preset.hpp"
+#include "../sound/browser.hpp"
+#include "../sound/filter_index.hpp"
 #include <cassert>
 #include <cstdio>
 
 using namespace silverpalace::engine;
+
+void CheckResolutions() {
+    using namespace silverpalace::resolutions;
+    struct Request {
+        int mode, valid = 1;
+        std::string list;
+    } request{2, 1, {}};
+    Lua api;
+    api.to_integer = [](void* state, int index, int* valid) -> int64_t {
+        assert(index == 1);
+        const auto* args = static_cast<Request*>(state);
+        *valid = args->valid;
+        return args->mode;
+    };
+    api.push_string = [](void* state, const char* text) -> const char* {
+        static_cast<Request*>(state)->list = text;
+        return text;
+    };
+    api.original = [](void* state) { static_cast<Request*>(state)->list = "native"; return 3; };
+    const auto window = reinterpret_cast<HWND>(&request);
+    auto query = [&](SIZE size, unsigned expected) {
+        request.list.clear();
+        unsigned count = 0;
+        const auto result = api.Query(&request, window, [&](HWND hwnd) {
+            assert(hwnd == window && request.mode == 2 && request.valid);
+            return size;
+        }, [&](SIZE current, unsigned n) {
+            assert(current.cx == size.cx && current.cy == size.cy);
+            count = n;
+        });
+        assert(count == expected);
+        if (!expected) {
+            assert(result == 3 && request.list == "native");
+            return;
+        }
+        assert(result == 1 && !request.list.empty());
+        std::set<std::string> seen;
+        for (size_t i = 0; i < request.list.size();) {
+            const auto end = request.list.find('#', i);
+            const auto label = request.list.substr(i, end-i);
+            const auto split = label.find('x');
+            assert(split != std::string::npos && seen.insert(label).second);
+            assert(std::stoi(label.substr(0, split)) <= size.cx && std::stoi(label.substr(split+1)) <= size.cy);
+            if (end == std::string::npos) break;
+            i = end+1;
+        }
+        assert(seen.size() == count);
+    };
+    query({3440,1440},17);
+    assert(request.list.starts_with("2560x1440#") && request.list.ends_with("#1280x720"));
+    query({5120,1440},17);
+    query({2560,1440},17);
+    query({1920,1080},12);
+    assert(request.list.starts_with("1920x1080#"));
+    query({1280,720},1);
+    assert(request.list == "1280x720");
+    query({3840,2160},23);
+    query({0,0},0);
+    query({1280,719},0);
+    query({1279,1080},0);
+    for (int mode : {0, 1, 3}) { request.mode = mode; query({3440,1440},0); }
+    request.mode = 2;
+    request.valid = 0;
+    query({3440,1440},0);
+    assert(api.Query(&request, nullptr, [](HWND) -> SIZE { assert(false); return {}; }, [](SIZE, unsigned) { assert(false); }) == 3);
+
+    const Calls first{{1,2,3}}, second{{2,1,4}}, exclude{{2}};
+    assert(first.Shared(second, exclude) == 1);
+    assert(!first.Shared(second, {}) && !first.Shared(exclude, exclude));
+}
 
 // The executable fixture is mapped as data. Check exports without calling them.
 void CheckSoundExports(const unsigned char* bytes, const IMAGE_NT_HEADERS64& nt) {
@@ -74,196 +147,418 @@ void CheckAudioInit() {
     assert(!InitBank::Prepare(input,cfg,&result));
 }
 
-void CheckCombatBank() {
+void CheckBundledRouting() {
     using namespace silverpalace::sound;
-    Engine api;
-    uint32_t bank_id = 0;
-    static unsigned loads = 0;
-    api.load = [](const void* data, uint32_t size, uint32_t* bank) {
-        ++loads;
-        assert(size == 2986 && reinterpret_cast<uintptr_t>(data) % 16 == 0);
-        const auto* p = static_cast<const uint8_t*>(data);
-        assert(std::memcmp(p, "BKHD", 4) == 0 && std::memcmp(p + 48, "HIRC", 4) == 0);
-        assert(p[8] == 154 && p[56] == 100);
-        constexpr std::array ids{combat_bank::attack, combat_bank::gunfire, combat_bank::impact, combat_bank::secondary, combat_bank::master};
-        constexpr float expected[][5] = {
-            {-10.f, 3.f, 0.01f, 0.1f, 3.f},
-            {-8.f, 3.f, 0.01f, 0.1f, 3.f},
-            {-16.f, 3.f, 0.02f, 0.1f, 0.f},
-            {-16.f, 3.f, 0.02f, 0.1f, 0.f},
-            {-1.f, 50.f, 0.01f, 0.03f, 0.f}
-        };
-        for (size_t i = 0; i < ids.size(); ++i) {
-            const auto* fx = p + 60 + 46 * i;
-            uint32_t id = 0, plugin = 0;
-            float params[5]{};
-            std::memcpy(&id, fx + 5, 4);
-            std::memcpy(&plugin, fx + 9, 4);
-            std::memcpy(params, fx + 17, sizeof(params));
-            assert(fx[0] == 16 && fx[1] == 41 && plugin == 0x006e0003 && fx[13] == 22);
-            assert(id == ids[i] && std::memcmp(params, expected[i], sizeof(params)) == 0);
-            assert(fx[37] == 1 && fx[38] == 1);
-        }
-        const auto* eq = p + 60 + 46 * ids.size();
-        uint32_t eq_id = 0;
-        std::memcpy(&eq_id, eq + 5, 4);
-        assert(eq_id == combat_bank::presence && eq[0] == 16 && eq[1] == 75 && eq[13] == 56);
-        constexpr float bands[][2] = {{-1.5f, 400.f}, {2.f, 3500.f}, {2.5f, 8000.f}};
-        for (size_t i = 0; i < 3; ++i) {
-            const auto* band = eq + 17 + 17 * i;
-            assert(band[0] == (i == 2 ? 5 : 6) && band[16] == 1);
-            assert(std::memcmp(band + 4, bands[i], sizeof(bands[i])) == 0);
-        }
-        float gain = 0;
-        std::memcpy(&gain,p+850+17,4);
-        assert(gain == 10.f);
-        constexpr uint32_t mixers[]{952822212,662633870,323343167,675021192,134559137,666244544,37611359,896906614,137887355,445314378};
-        for (size_t i = 0; i < 2*std::size(mixers); ++i) {
-            for (int reset : {0, 1}) {
-                const auto* action = p + 1106 + (2*i + reset)*47;
-                assert(action[0] == 3 && action[1] == 28 && action[9] == 2 && action[10] == (i < 10 ? 14 + reset : (reset ? 0x30 : 0x20)));
-                assert(std::memcmp(action + 11, &mixers[i%10], 4) == 0 && action[19] == 1 - reset);
-                float filter = 0;
-                std::memcpy(&filter,action+20,4);
-                assert(filter == (reset ? 0 : i < 10 ? improved.low[i] : improved.high[i-10]));
-                for (int j = 24; j < 33; ++j) assert(action[j] == 0);
-                const auto event = combat_bank::FilterEvent(i, reset != 0);
-                assert(action[33] == 4 && std::memcmp(action + 38, &event, 4) == 0);
-                assert(action[42] == 1 && std::memcmp(action + 43, action + 5, 4) == 0);
-            }
-        }
-        *bank = combat_bank::bank;
-        return 1;
-    };
-    api.unload = [](uint32_t, const void*, uint32_t) { return 1; };
-    alignas(16) const auto data = combat_bank::Build(improved,0);
-    assert(api.LoadBank(data, combat_bank::bank, &bank_id));
-    assert(api.LoadBank(data, combat_bank::bank, &bank_id) && loads == 1);
-    api.load = [](const void*, uint32_t, uint32_t*) { return 69; };
-    bank_id = 0;
-    assert(!api.LoadBank(data, combat_bank::bank, &bank_id) && !bank_id);
+    Catalog bank;
+    const auto names=Bundle::Labels();
+    assert(names->size()==14178);
+    assert(bank.Seed(Bundle::Routing()));
+    MixerIndex tree;
+    tree.Rebuild(bank,*names);
+    assert(tree.named==1122 && tree.named==bank.buses.size() && tree.order.size()==185);
+    assert(tree.entries.at(ShortId("Char_Mov_SP")).groups.size()==4);
+    assert(names->at(ShortId("AKE_Play_Mus_Login"))=="AKE_Play_Mus_Login");
+    assert(bank.effects.size()==244);
+    for (const auto& [id,n]:bank.nodes) assert(n.Bus() && n.sources.empty());
+    // Simulate an update that removes a route while an event bank stays loaded.
+    bank.nodes[101].type=2;
+    auto changed=std::vector<uint8_t>(Bundle::Routing().begin(),Bundle::Routing().end());
+    Reader data{changed};
+    const auto count=data.Word();
+    for (Id i=0;i<count;++i) {
+        const auto type=data.Byte();
+        const auto item=data.Take(data.Word());
+        if (type==8 && InitBank::Word(item,0)==ShortId("Char_Mov_SP_C04_Pets"))
+            changed[static_cast<size_t>(item.data()-changed.data())-5]=0;
+    }
+    assert(bank.Read(changed,true));
+    assert(!bank.IsBus(ShortId("Char_Mov_SP_C04_Pets")) && bank.nodes.at(101).type==2);
+    assert(bank.buses.size()==1121 && bank.cached_buses.empty() && bank.cached_effects.empty());
 }
 
-void CheckCombatFilters() {
+void CheckFilterSources() {
     using namespace silverpalace::sound;
-    AudioPreset preset;
-    preset.loaded = improved;
-    Engine api;
-    static bool loaded = false, reject = false;
-    static std::vector<uint32_t> events;
-    api.positioning = [](uint32_t id, void*) {
-        return id == combat_bank::mixers[0] && loaded ? Engine::success : 15;
-    };
-    api.post = [](uint32_t event, uint64_t object, uint32_t, void*, void*, uint32_t, void*, uint32_t) -> uint32_t {
-        assert(object == UINT64_MAX);
-        events.push_back(event);
-        return reject ? 0u : 1u;
-    };
-    assert(preset.UpdateFilters(api,true) && events.empty());
-    loaded = true;
-    assert(preset.UpdateFilters(api,true) && preset.UpdateFilters(api,true));
-    assert(events == std::vector<uint32_t>{combat_bank::FilterEvent(0,false)});
-    loaded = false;
-    assert(preset.UpdateFilters(api,true) && preset.applied_filters[0] == -1);
-    loaded = true;
-    assert(preset.UpdateFilters(api,true) && events.size() == 2);
-    reject = true;
-    assert(!preset.UpdateFilters(api,false) && preset.applied_filters[0] == 0);
-    reject = false;
-    assert(preset.UpdateFilters(api,false) && preset.applied_filters[0] == -1);
-    assert(events.size() == 4 && events.back() == combat_bank::FilterEvent(0,true));
-    assert(preset.UpdateFilters(api,false) && events.size() == 4);
-    preset.loaded = vanilla;
-    preset.loaded.high[0] = 0;
-    preset.page = 1;
-    assert(preset.UpdateFilters(api,true) && events.size() == 5);
-    assert(events.back() == combat_bank::FilterEvent(10,false,1));
-    preset.loaded.high[0] = 44;
-    preset.page = 0;
-    assert(preset.UpdateFilters(api,true) && events.back() == combat_bank::FilterEvent(10,false,0));
-    preset.loaded = vanilla;
-    assert(preset.UpdateFilters(api,true) && events.back() == combat_bank::FilterEvent(10,true,0));
-    assert(preset.UpdateFilters(api,false) && events.size() == 7);
+    Catalog bank;
+    assert(bank.Seed(Bundle::Routing()));
+    FilterIndex filters;
+    Mix mix;
+    auto& edits=mix.routes.levels;
+    filters.Refresh(bank,edits,true);
+    const auto gun=ShortId("Char_Skill_Guns");
+    const auto shot=ShortId("Char_Skill_Guns_Normal_Shoot");
+    const auto id=filters.groups.at(shot).sources.at(0);
+    assert(filters.groups.at(gun).sources.size()==5);
+    assert(filters.sources.at(id).cached);
+    assert(filters.sources.at(id).game[1]==15 && filters.sources.at(id).game[2]==10);
+    for (auto target:filters.groups.at(gun).sources)
+        assert(FilterIndex::Set(&edits,target,filters.sources.at(target).game,1,0));
+    assert(edits.size()==5 && !edits.contains(gun) && !edits.contains(shot));
+    Plan waiting;
+    waiting.Resolve(bank,mix);
+    assert(waiting.levels.empty());
+    // Live definitions override the preview, including a changed filter and output.
+    bank.nodes[id].type=7;
+    bank.nodes[id].initial={0,22,12};
+    bank.nodes[id].output=shot;
+    bank.nodes[101].type=2;
+    bank.nodes[101].parent=id;
+    bank.nodes[101].output=ShortId("Imp_Firearm");
+    bank.nodes[101].initial={0,0,9};
+    ++bank.revision;
+    filters.Refresh(bank,edits,true);
+    assert(!filters.sources.at(id).cached && filters.sources.at(id).game[1]==22);
+    assert(filters.groups.at(gun).low==0 && filters.groups.at(gun).high==5);
+    assert(filters.Parents(bank,101).contains(id));
+    assert(!filters.Parents(bank,shot).contains(id));
+    assert(!edits.contains(101));
+    Plan active;
+    active.Resolve(bank,mix);
+    assert(active.levels.size()==1 && (active.levels.at(id)==Levels{inherit,0,inherit}));
+    edits.at(id)[0]=-5;
+    assert(FilterIndex::Set(&edits,id,bank.nodes.at(id).initial,2,63));
+    for (auto target:filters.groups.at(gun).sources)
+        assert(FilterIndex::Set(&edits,target,filters.sources.at(target).game,1,inherit));
+    assert(edits.size()==1 && (edits.at(id)==Levels{-5,inherit,63}));
+    assert(FilterIndex::Set(&edits,id,bank.nodes.at(id).initial,2,12));
+    assert((edits.at(id)==Levels{-5,inherit,inherit}));
+    assert(!FilterIndex::Set(&edits,id,bank.nodes.at(id).initial,2,101));
+    bank.nodes[id].output=ShortId("Imp_Firearm");
+    ++bank.revision;
+    filters.Refresh(bank,edits,true);
+    assert(!filters.groups.contains(shot) && filters.groups.at(gun).low==4);
 }
 
-void CheckAudioPreset() {
+void CheckVolumeMixer() {
     using namespace silverpalace::sound;
-    AudioPreset preset;
-    preset.loaded = improved;
-    static_assert(slots.size() == 30);
-    std::array<uint32_t,slots.size()> original{};
-    for (size_t i = 0; i < slots.size(); ++i) {
-        original[i]=slots[i].original;
-        for (size_t j = 0; j < i; ++j) assert(slots[i].bus != slots[j].bus || slots[i].index != slots[j].index);
+    Catalog catalog;
+    const auto channel=ShortId("Test_NewGroup");
+    Mix m;
+    auto& levels=m.routes.levels;
+    levels[channel]={-6,15,12};
+    Plan absent;
+    absent.Resolve(catalog,m);
+    assert(absent.levels.empty());
+    // An event can confirm this output before the full routing bank is available.
+    UserBank streamed(911);
+    streamed.Object(7,18,912); streamed.Zero(4); streamed.Word(channel); streamed.Zero(6);
+    streamed.Finish();
+    assert(catalog.Read(Hierarchy(streamed.bytes)));
+    assert(catalog.IsBus(channel) && !catalog.IsBus(912));
+    assert(catalog.buses.size()==1 && catalog.buses.at(channel)==0);
+    const auto rev=catalog.bus_revision;
+    assert(catalog.Read(Hierarchy(streamed.bytes)) && catalog.bus_revision==rev);
+    Plan early;
+    early.Resolve(catalog,m);
+    assert(early.levels.size()==1 && early.levels.at(channel)==levels.at(channel));
+    control_bank::PageData page;
+    const auto data=page.Build(catalog,early,0,{});
+    assert(!data.empty() && page.indices.contains(channel) && !page.indices.contains(912));
+    catalog.nodes[channel].type=8;
+    Plan complete;
+    complete.Resolve(catalog,m);
+    assert(complete.levels==levels);
+    Mix loaded;
+    assert(loaded.Decode(m.Encode()) && loaded==m);
+    for (float db : {-200.f, -97.f, -96.f, -24.f, 0.f, 24.f, 200.f}) {
+        levels[channel][0]=db;
+        assert(loaded.Decode(m.Encode()) && loaded==m);
     }
-    auto expected = original;
-    for (size_t i = 0; i < 11; ++i) expected[i] = slots[i].replacement;
-    auto values = original;
-    unsigned submitted = 0;
-    auto submit = [&](const EffectSlot& slot, uint32_t effect) {
-        const auto i = &slot - slots.data();
-        if (i == 10 || i == 11) assert(slot.bus == 3803692087u && slot.index == 11-i);
-        values[i] = effect;
-        ++submitted;
-        return true;
+    for (float db : {-200.1f, 200.1f}) {
+        levels[channel][0]=db;
+        assert(!loaded.Decode(m.Encode()));
+    }
+    assert(loaded.Decode("v6 0 0 0 2 80 50 20 25 -3 2 1 -97 15 -97 2 -96 -97 10 0 0"));
+    assert((loaded.routes.levels.at(1)==Levels{inherit,15,inherit}));
+    assert((loaded.routes.levels.at(2)==Levels{-96,inherit,10}));
+    levels[channel][0]=inherit;
+    assert((levels.at(channel)==Levels{inherit,15,12}));
+}
+
+void CheckGroupDiscovery() {
+    using namespace silverpalace::sound;
+    Catalog bank;
+    const auto root=ShortId("Chimes"), branch=ShortId("Chimes_NewSeason");
+    const auto leaf=ShortId("Chimes_NewSeason_C32"), other=ShortId("A separate route");
+    const auto add=[&](Id id,Id parent) {
+        bank.nodes[id].type=8;
+        bank.nodes[id].parent=parent;
+        bank.buses[id]=parent;
+        ++bank.bus_revision;
     };
-    assert(!preset.enabled && !preset.pending);
-    assert(preset.Apply(true, submit) && values == expected);
-    assert(preset.Apply(true, submit) && submitted == 11);
-    assert(preset.Apply(false, submit) && values == original);
-    assert(submitted == 22);
-
-    // Partial enables roll back the bus changes.
-    assert(!preset.Apply(true, [&](const EffectSlot& slot, uint32_t effect) {
-        return slot.bus != 3803692087u && submit(slot, effect);
-    }));
-    assert(values == original);
-    // A restore retries only the entries that the sound engine rejected.
-    assert(preset.Apply(true, submit));
-    assert(!preset.Apply(false, [&](const EffectSlot& slot, uint32_t effect) {
-        return (slot.bus != 2522635885u || slot.index != 3) && submit(slot, effect);
-    }));
-    assert(values[3] == expected[3]);
-    submitted = 0;
-    assert(preset.Apply(false, submit) && values == original);
-    assert(submitted == 1);
-
-    preset.loaded = vanilla;
-    assert(preset.Apply(true,submit) && values == original && submitted == 1);
-    preset.loaded.gain = 4;
-    preset.loaded.dynamics[2].ratio = 2.5f;
-    preset.loaded.bands[0][1].hz = 4510;
-    preset.loaded.low[2] = 67;
-    preset.loaded.high[0] = 32;
-    preset.page = 1;
-    assert(preset.Apply(true,submit) && submitted == 3);
-    assert(values[11] == combat_bank::Id(combat_bank::gain,1) && values[2] == combat_bank::Id(combat_bank::secondary,1));
-    Mix copy;
-    assert(copy.Decode(preset.loaded.Encode()) && copy == preset.loaded);
-    assert(!copy.Decode("v1 1") && !copy.Decode(copy.Encode()+" extra") && copy == preset.loaded);
-    const auto custom = combat_bank::Build(copy,1);
-    const auto value = [&](size_t offset) { float x; std::memcpy(&x,custom.data()+offset,4); return x; };
-    assert(value(60+3*46+21)==2.5f && value(850+17)==4 && value(1106+4*47+20)==67 && value(1106+20*47+20)==32);
-    assert(preset.Apply(false,submit) && values == original);
-    assert(copy.Decode(vanilla.Encode()) && copy == vanilla);
-    assert(copy.Decode(improved.Encode()) && copy == improved);
-    assert(copy.Decode("v1 10 1 -10 3 3 10 100 -8 3 3 10 100 -16 3 0 20 100 -16 3 0 20 100 -1 50 0 10 30 "
-                       "-1.5 400 0.82 2 3500 0.85 2.5 8000 1 0 0 0 0 0 0 15 15 10 15 10 10") && copy == improved);
-    preset.loaded = vanilla;
-    preset.loaded.eq[4] = true;
-    preset.loaded.trim[1] = -4;
-    preset.loaded.init.health_low = 23;
-    preset.loaded.init.ratio = 3.5f;
-    preset.loaded.init.threshold_override = true;
-    preset.loaded.init.threshold = -8;
-    assert(copy.Decode(preset.loaded.Encode()) && copy == preset.loaded);
-    assert(preset.Apply(true,submit));
-    for (size_t i = 0; i < slots.size(); ++i) {
-        const auto id = slots[i].replacement;
-        const bool changed = id==combat_bank::eq_base+4 || id==combat_bank::trim+1;
-        assert(values[i] == (changed ? combat_bank::Id(id,1) : original[i]));
+    add(root,0);
+    add(branch,root);
+    add(other,root);
+    MixerIndex tree;
+    tree.Rebuild(bank,{});
+    assert(tree.named==0 && tree.order.empty());
+    add(leaf,branch);
+    Resolver resolver(bank.buses);
+    resolver.Observe("/Game/Audio/WwiseAudio/Events/AKE_Play_Chimes_NewSeason_C32_Walk");
+    resolver.Observe("AKE_Play_Unrelated_Test");
+    resolver.Observe("AKE_Play_Malformed\nName");
+    const auto names=resolver.Resolve();
+    assert(names.at(branch)=="Chimes_NewSeason" && !names.contains(other));
+    assert(!names.contains(ShortId("Unrelated")));
+    assert(!names.contains(ShortId("AKE_Play_Malformed\nName")));
+    tree.Rebuild(bank,names);
+    assert(tree.named==3 && tree.revision==bank.bus_revision);
+    assert(tree.entries.at(leaf).parent==branch && tree.entries.at(branch).leaves==std::vector{leaf});
+    assert(tree.entries.at(branch).name=="Chimes_NewSeason" && !tree.entries.contains(other));
+    assert(tree.Matches(leaf,"season character") && tree.Matches(leaf,"c32 chimes"));
+    assert(Readable("Atk_Hvy")=="Heavy Attack");
+    bank.buses.at(leaf)=bank.buses.at(branch)=bank.buses.at(other)=0;
+    tree.Rebuild(bank,names);
+    assert(tree.flat && !tree.entries.at(leaf).parent && tree.order.size()==3);
+    add(ShortId("Master Audio Bus"),0);
+    add(ShortId("Music"),ShortId("Master Audio Bus"));
+    bank.buses.at(root)=ShortId("Music");
+    bank.buses.at(branch)=root;
+    bank.buses.at(leaf)=branch;
+    auto expanded=names;
+    for (auto raw:{"Master Audio Bus","Music"}) expanded.emplace(ShortId(raw),raw);
+    tree.Rebuild(bank,expanded);
+    assert(!tree.flat && tree.sections==std::vector{ShortId("Music")});
+    assert((tree.order==std::vector{root,branch}));
+    assert(tree.entries.at(branch).leaves==std::vector{leaf});
+    // A single streamed leaf must not replace the four authored parent buses.
+    const auto movement=ShortId("Char_Mov_SP");
+    expanded[movement]="Char_Mov_SP";
+    add(movement,root);
+    std::vector<Id> actors;
+    for (auto code:{"C04","C16","C17","C21"}) {
+        const auto name=std::string("Char_Mov_SP_")+code;
+        const auto id=ShortId(name);
+        actors.push_back(id);
+        expanded[id]=name;
+        add(id,movement);
+        const auto output=name+(name.ends_with("C17") ? "_Strafe" : "_Spell");
+        expanded[ShortId(output)]=output;
+        add(ShortId(output),id);
     }
-    assert(preset.Apply(false,submit) && values == original);
+    expanded[ShortId("Char_Mov_SP_C04_Pets")]="Char_Mov_SP_C04_Pets";
+    add(ShortId("Char_Mov_SP_C04_Pets"),actors.front());
+    bank.outputs.insert(ShortId("Char_Mov_SP_C21_Spell"));
+    tree.Rebuild(bank,expanded);
+    assert(tree.entries.at(movement).groups==actors);
+    assert((tree.entries.at(actors.front()).leaves==std::vector{ShortId("Char_Mov_SP_C04_Pets"),ShortId("Char_Mov_SP_C04_Spell")}));
+    assert(tree.entries.at(actors[2]).leaves==std::vector{ShortId("Char_Mov_SP_C17_Strafe")});
+    assert(tree.entries.at(actors.back()).leaves==std::vector{ShortId("Char_Mov_SP_C21_Spell")});
+    // Two distinct spellings with the same ShortID must not pick a winner by insertion order.
+    constexpr auto collision=ShortId("Sys_Show_Creation");
+    static_assert(collision==ShortId("RVB_PlotA_SA12"));
+    add(collision,root);
+    Resolver ambiguous(bank.buses);
+    ambiguous.Observe("Sys_Show_Creation");
+    ambiguous.Observe("RVB_PlotA_SA12");
+    assert(!ambiguous.Resolve().contains(collision));
+}
+
+void CheckAudioBrowser() {
+    using namespace silverpalace::sound;
+    Catalog bank;
+    RouteIndex index;
+    constexpr auto attack=ShortId("ake_play_char_skill_c01_atk1");
+    constexpr auto gun=ShortId("char_skill_guns_normal_shoot_c01");
+    constexpr auto foley=ShortId("char_skill_foleycombat");
+    constexpr auto hits=ShortId("imp_hit_hvy");
+    auto names=std::make_shared<Names>();
+    for (auto n:{"AKE_Play_Char_Skill_C01_Atk1","AKE_Play_Char_Skill_C01_Atk2",
+                "Char_Skill_Guns_Normal_Shoot_C01","Char_Skill_FoleyCombat","Imp_Hit_Hvy"})
+        names->emplace(ShortId(n),n);
+    index.names=names;
+    // Definitions, events and the initial routing bank can arrive in any order.
+    bank.nodes[101].type=2;
+    bank.nodes[101].parent=102;
+    bank.nodes[101].output=gun;
+    bank.nodes[101].sources.insert(12345678);
+    ++bank.revision;
+    index.Index(bank);
+    assert(index.rows.at(101).label=="Character 01 Skill Gunfire Normal Shoot / Sound");
+    bank.nodes[102].type=5;
+    bank.nodes[102].parent=103;
+    bank.nodes[102].events.insert(attack);
+    bank.nodes[103].type=7;
+    bank.changed={102,103};
+    ++bank.revision;
+    index.Index(bank);
+    assert(index.rows.at(101).owner==102);
+    assert(index.rows.at(101).label=="Character 01 Skill Attack 1 / Character 01 Skill Gunfire Normal Shoot / Sound");
+    assert(index.grouped.at(103).contains(attack));
+    for (auto id:{gun,foley,hits}) {
+        bank.nodes[id].type=8;
+        bank.changed.insert(id);
+    }
+    bank.nodes[104].type=2;
+    bank.nodes[104].events.insert(ShortId("ake_play_char_skill_c01_atk2"));
+    bank.nodes[104].parent=103;
+    bank.changed.insert(104);
+    ++bank.revision;
+    index.Index(bank);
+    assert(index.rows.at(101).parent==gun && index.rows.at(101).owner==102);
+    assert(index.rows.at(103).label=="Character 01 Skill / Actor-mixer");
+    bank.nodes[410].type=7;
+    bank.nodes[410].output=foley;
+    bank.changed.insert(410);
+    ++bank.revision;
+    index.Index(bank);
+    // An explicit output wins even when the name comes from a different event parent.
+    assert(index.Elements(gun,"12345678",bank,{})==std::vector<Id>{101});
+    assert(index.Elements(103,"12345678",bank,{}).empty());
+    assert(index.Elements(foley,"12345678",bank,{}).empty());
+    assert(index.Elements(gun,"atk1 c01",bank,{})==std::vector<Id>{101});
+    assert(index.Elements(gun,"gunfire",bank,{})==std::vector<Id>{101});
+    // A single event plays objects on unrelated outputs, including two sounds
+    // under different parents on the same bus. Only their routes name them.
+    bank.nodes[105].type=2;
+    bank.nodes[105].output=foley;
+    bank.nodes[105].events.insert(attack);
+    bank.nodes[106].type=2;
+    bank.nodes[106].output=gun;
+    bank.nodes[106].events.insert(attack);
+    bank.changed={105,106};
+    ++bank.revision;
+    index.Index(bank);
+    assert(index.rows.at(105).label=="Character 01 Skill Attack 1 / "+Readable(names->at(foley))+" / Sound");
+    assert(index.rows.at(101).label==index.rows.at(106).label);
+    assert(index.rows.at(101).variant==1 && index.rows.at(106).variant==2);
+    assert(index.Elements(foley,"atk1",bank,{})==std::vector<Id>{105});
+    // Unknown groups have no dictionary entry. The bank still determines their membership.
+    bank.nodes[417].type=8;
+    bank.nodes[417].parent=hits;
+    bank.nodes[418].type=8;
+    bank.nodes[418].parent=417;
+    bank.changed={417,418};
+    ++bank.revision;
+    index.Index(bank);
+    assert(index.Within(418,hits) && !index.Within(418,foley));
+    bank.nodes[419].type=2;
+    bank.nodes[419].output=418;
+    bank.nodes[419].sources.insert(555);
+    bank.changed.insert(419);
+    ++bank.revision;
+    index.Index(bank);
+    assert(index.Elements(hits,"555",bank,{})==std::vector<Id>{419});
+    assert(index.Elements(gun,"555",bank,{}).empty());
+}
+
+void CheckAudioRoutes() {
+    using namespace silverpalace::sound;
+    Mix saved;
+    const auto improved=Legacy{}.Convert();
+    assert(saved.Decode(improved.Encode()) && saved==improved);
+    assert(!saved.Decode("v1 1") && !saved.Decode(improved.Encode()+" extra") && saved==improved);
+    assert(saved.Decode(Mix{}.Encode()) && saved==Mix{});
+    assert(saved.Decode("v1 10 1 -10 3 3 10 100 -8 3 3 10 100 -16 3 0 20 100 -16 3 0 20 100 -1 50 0 10 30 "
+                        "-1.5 400 0.82 2 3500 0.85 2.5 8000 1 0 0 0 0 0 0 15 15 10 15 10 10") && saved==improved);
+    assert(saved.routes.effects.contains({2455545599u,2,1815187648u}));
+    assert(!saved.routes.effects.contains({0,group_slot,1815187648u}));
+    assert(saved.routes.effects.contains({ShortId("imp"),group_slot,3055875169u}));
+    assert(saved.routes.levels.size()==6);
+
+    // Arbitrary ShortIDs and reversed order. No dependency on an exported game catalog.
+    UserBank init(ShortId("init"));
+    const auto bus=[&](Id id,Id parent,Id fx) {
+        init.Object(8,4+4+(parent ? 0 : 4)+6+26+(fx ? 8 : 1),id);
+        init.Word(parent);
+        if (!parent) init.Word(42);
+        init.bytes.push_back(1); init.bytes.push_back(4); init.Float(-2.f);
+        init.bytes.push_back(1); init.bytes.push_back(21); init.Zero(24);
+        if (fx) {
+            init.bytes.push_back(1); init.Zero(1); init.bytes.push_back(5);
+            init.Word(fx); init.bytes.push_back(2);
+        } else init.Zero(1);
+    };
+    bus(103,102,777);
+    bus(104,101,777);
+    bus(105,102,777);
+    bus(102,101,0);
+    bus(101,0,0);
+    init.Object(16,27,777); init.Word(0x008b0003); init.Word(8);
+    init.Float(2.f); init.Float(3.f); init.Zero(7);
+    init.Finish();
+    const auto hierarchy=Hierarchy(init.bytes);
+    assert(RoutingCache::Valid(hierarchy));
+    assert(!RoutingCache::Valid(hierarchy.first(hierarchy.size()-1)));
+    Catalog catalog;
+    for (size_t n=0;n<hierarchy.size();++n) {
+        assert(!catalog.Read(hierarchy.first(n)));
+        assert(catalog.nodes.empty());
+    }
+    assert(catalog.Read(hierarchy) && catalog.Read(hierarchy));
+    assert(catalog.nodes.size()==5 && catalog.effects.size()==1);
+    assert(catalog.nodes.at(103).initial[0]==-2.f && catalog.Parent(103)==102);
+    assert(catalog.effects.at(777).params.gain==2.f);
+    auto invalid=init.bytes;
+    invalid[8]=153;
+    assert(Hierarchy(invalid).empty());
+    invalid[8]=154; invalid[52]=255;
+    assert(Hierarchy(invalid).empty());
+
+    Mix m;
+    m.routes.effects[{102,group_slot,777}]={Kind::gain,{.gain=-5.f}};
+    m.routes.effects[{103,5,777}]={Kind::gain,{.gain=1.f}};
+    m.routes.effects[{104,5,778}]={Kind::gain,{.gain=12.f}}; // changed slot
+    m.routes.levels[102]={-10,inherit,inherit};
+    m.routes.levels[210]={inherit,33,inherit};
+    assert(saved.Decode(m.Encode()) && saved==m);
+    Plan before;
+    before.Resolve(catalog,saved);
+    assert(before.levels.size()==1 && before.effects.size()==2);
+    assert(before.effects.at({103,5,777}).params.gain==1.f);
+    assert(before.effects.at({105,5,777}).params.gain==-5.f);
+    m.routes.effects.erase({103,5,777});
+    assert(catalog.Resolve(m.routes,{103,5,777})->params.gain==-5.f);
+    assert(!catalog.Resolve(m.routes,{104,5,777}));
+
+    UserBank event(900);
+    event.Object(4,9,900); event.bytes.push_back(1); event.Word(901);
+    event.Object(3,10,901); event.bytes.push_back(3); event.bytes.push_back(4); event.Word(210);
+    event.Finish();
+    assert(catalog.Read(Hierarchy(event.bytes)));
+    assert(catalog.nodes.at(210).initial==inherited_levels && catalog.targets.at(900).contains(210));
+    UserBank streamed(902);
+    streamed.Object(7,23,210); streamed.Zero(4); streamed.Word(103); streamed.Word(211);
+    streamed.Zero(1); streamed.bytes.push_back(1); streamed.bytes.push_back(2); streamed.Float(12.f);
+    streamed.Object(7,18,211); streamed.Zero(4); streamed.Word(104); streamed.Zero(6);
+    streamed.Finish();
+    assert(catalog.Read(Hierarchy(streamed.bytes)));
+    assert(catalog.nodes.at(210).events.contains(900) && catalog.nodes.at(210).initial[1]==12.f);
+    assert(catalog.Parent(210)==103 && catalog.nodes.at(210).parent==211);
+
+    AudioPreset preset;
+    preset.loaded.Resolve(catalog,saved);
+    assert(preset.loaded.levels.size()==2);
+    const auto bytes=preset.active.Build(catalog,preset.loaded,0,{});
+    assert(InitBank::Word(bytes,56)==26 && InitBank::Word(bytes,52)==bytes.size()-56);
+    Catalog cloned;
+    assert(cloned.Read(Hierarchy(bytes)));
+    const auto& gain=cloned.effects.at(control_bank::EffectId(0,0));
+    assert(gain.params.gain==1.f && Reader{Bytes(gain.payload).subspan(12)}.Get<float>()==3.f);
+    static int availability=15;
+    static std::vector<Id> posted, assigned;
+    Engine api;
+    api.positioning=[](Id,void*) { return availability; };
+    api.post=[](Id id,uint64_t,Id,void*,void*,Id,void*,Id) { posted.push_back(id); return 1u; };
+    api.set_effect=[](Id,Id slot,Id value) { assert(slot==5); assigned.push_back(value); return 1; };
+    assert(preset.Apply(catalog,api,true) && posted.size()==1 && assigned.size()==2);
+    assert(preset.Apply(catalog,api,true) && posted.size()==1 && assigned.size()==2);
+    availability=1;
+    assert(preset.Apply(catalog,api,true,true) && posted.size()==2);
+    assert(preset.Apply(catalog,api,false) && posted.size()==4 && assigned.size()==4);
+    assert(assigned[2]==777 && assigned[3]==777 && preset.applied.empty() && preset.assigned.empty());
+
+    // Removed settings still need a valid reset action on the next bank.
+    control_bank::PageData next;
+    const auto reset=next.Build(catalog,{},1,preset.loaded.levels);
+    assert(InitBank::Word(reset,56)==24 && next.indices.size()==2);
+    assert(control_bank::Event(0,true,0)!=control_bank::Event(0,true,1));
+    api.load=[](const void*,Id,Id* id){*id=55;return 1;};
+    api.unload=[](Id,const void*,Id){return 1;};
+    Id bank=0;
+    assert(api.LoadBank(bytes,55,&bank) && bank==55);
+    assert(!api.LoadBank(bytes,56,&bank) && bank==55);
+    bank=0;
+    assert(!api.LoadBank(bytes,56,&bank) && bank==0);
 }
 
 // Optional offline check. Map as data only, never load or run client code.
@@ -285,6 +580,8 @@ void CheckFile(const wchar_t* path) {
         return ReadProcessMemory(GetCurrentProcess(), bytes + (address-base), dest, count, &copied) && copied == count;
     };
     const auto result = Discover(base, read, [](uintptr_t) { return false; });
+    assert(result.resolutions.Complete());
+    std::puts("Windowed resolution selector and Lua library registrations verified");
     unsigned tables = 0;
     for (auto i = result.data.begin + 80; i + 112 < result.data.end; i += 8) {
         const auto candidate = reinterpret_cast<const uintptr_t*>(bytes + (i-base));
@@ -319,10 +616,14 @@ void CheckFile(const wchar_t* path) {
     CloseHandle(file);
 }
 int wmain(int argc, wchar_t** argv) {
+    CheckResolutions();
     CheckAudioInit();
-    CheckCombatBank();
-    CheckCombatFilters();
-    CheckAudioPreset();
+    CheckAudioRoutes();
+    CheckAudioBrowser();
+    CheckBundledRouting();
+    CheckFilterSources();
+    CheckVolumeMixer();
+    CheckGroupDiscovery();
     for (int i = 1; i < argc; ++i) CheckFile(argv[i]);
     // Two common encodings for Unreal's UFunction checks. Changing the
     // observed flags offset, missing parameters or a single flag is insufficient.

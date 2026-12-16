@@ -1,19 +1,110 @@
 // SPDX-License-Identifier: MIT
 namespace startup_mix {
 using Settings = sound::BankSettings;
-enum class Result { Default, Waiting, AlreadyLoaded, Unsupported, Mismatch, Submitted, Rejected };
+enum class Result { Default, Waiting, Mismatch, Submitted, Rejected };
 std::atomic<Result> result{Result::Default};
 Settings requested;
 std::once_flag prepared;
 std::vector<uint8_t> source, copy;
 
-// Only intercept the public memory-copy overloads. A memory-view bank is
-// caller-owned and must keep the original address through unload.
-template<class... Args> struct CopyLoad {
+struct Routing;
+extern Routing routing;
+struct Routing {
+    std::vector<uint8_t> cached;
+    std::atomic<bool> ready=false, live=false;
+    static void CALLBACK File(PTP_CALLBACK_INSTANCE,void* context) {
+        std::unique_ptr<std::vector<uint8_t>> save(static_cast<std::vector<uint8_t>*>(context));
+        // Warm the immutable label index outside the rendering and audio threads.
+        try {
+            if (!save) sound::Bundle::Labels();
+            wchar_t path[32768]{};
+            const DWORD count=GetModuleFileNameW(nullptr,path,static_cast<DWORD>(std::size(path)));
+            if (!count || count>=std::size(path)) {
+                if (!save) routing.ready.store(true,std::memory_order_release);
+                return;
+            }
+            sound::RoutingCache cache(std::filesystem::path(path).parent_path().parent_path().parent_path());
+            if (save) cache.Store(*save);
+            else routing.cached=cache.Read();
+        } catch (...) {} // A missing or unwritable cache must not affect audio.
+        if (!save) routing.ready.store(true,std::memory_order_release);
+    }
+    void Publish(std::vector<uint8_t> batch) {
+        if (!catalog.Read(batch,true)) return;
+        runtime_log.emplace_back("Sound: live Wwise Init bank, "+std::to_string(catalog.buses.size())+" buses");
+        auto data=std::make_unique<std::vector<uint8_t>>(std::move(batch));
+        if (TrySubmitThreadpoolCallback(File,data.get(),nullptr)) data.release();
+    }
+    void Restore() {
+        if (!ready.exchange(false,std::memory_order_acquire)) return;
+        if (!live) {
+            const bool local=!cached.empty() && catalog.Seed(cached);
+            if (local || catalog.Seed(sound::Bundle::Routing()))
+                runtime_log.emplace_back(std::string("Sound: ")+(local ? "cached" : "embedded")+
+                    " Wwise routing, "+std::to_string(catalog.buses.size())+" buses");
+        }
+        cached.clear();
+    }
+};
+Routing routing;
+
+// Observe bank metadata only. The caller retains all media and memory views.
+// Parse on the consumer side, never under Wwise's loader lock.
+struct Inbox {
+    std::mutex mutex;
+    std::set<uint64_t> seen;
+    struct Batch { std::vector<uint8_t> data; bool init; };
+    std::deque<Batch> queue;
+    size_t bytes=0;
+    std::atomic<bool> ready=false, overflow=false;
+    void Capture(sound::Bytes bank) {
+        const auto data=sound::Hierarchy(bank);
+        if (data.empty()) return;
+        const auto id=sound::InitBank::Word(bank,12);
+        if (id==sound::control_bank::bank || id==sound::control_bank::Page(sound::control_bank::bank,1)) return;
+        const uint64_t key=uint64_t{id}<<32 | sound::InitBank::Word(bank,16);
+        const std::lock_guard lock(mutex);
+        if (seen.contains(key)) return;
+        if (bytes+data.size()>32*1024*1024 || seen.size()>=65536) {
+            overflow=true;
+            return;
+        }
+        const bool init=sound::InitBank::Matches(bank);
+        queue.push_back({{data.begin(),data.end()},init});
+        if (init) routing.live=true;
+        seen.insert(key);
+        bytes+=data.size();
+        ready=true;
+    }
+    void Drain() {
+        routing.Restore();
+        if (!ready) return;
+        size_t used=0;
+        for (int i=0;i<32 && used<65536;++i) {
+            Batch batch;
+            {
+                const std::lock_guard lock(mutex);
+                batch=std::move(queue.front());
+                queue.pop_front();
+                bytes-=batch.data.size();
+                ready=!queue.empty();
+            }
+            used+=batch.data.size();
+            if (batch.init) routing.Publish(std::move(batch.data));
+            else catalog.Read(batch.data);
+            if (!ready) break;
+        }
+    }
+};
+Inbox inbox;
+template<bool view, class... Args> struct LoadBank {
     using Function = int (*)(const void*,uint32_t,Args...);
     static inline Function original = nullptr;
     static int Load(const void* bytes, uint32_t size, Args... args) {
-        if (!bytes || !sound::InitBank::Matches({static_cast<const uint8_t*>(bytes),size}))
+        if (!bytes) return original(bytes,size,args...);
+        const sound::Bytes bank{static_cast<const uint8_t*>(bytes),size};
+        try { inbox.Capture(bank); } catch (...) { inbox.overflow=true; }
+        if (view || requested==Settings{} || !sound::InitBank::Matches(bank))
             return original(bytes,size,args...);
         std::call_once(prepared,[&] {
             const auto* begin = static_cast<const uint8_t*>(bytes);
@@ -35,36 +126,85 @@ template<class... Args> struct CopyLoad {
         return original(bytes,size,args...);
     }
     static bool Bind(const char* symbol) {
-        auto* entry = reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(nullptr),symbol));
-        if (!entry || !rats::inline_hook::startup_slot) return false;
-        return rats::inline_hook::Change(reinterpret_cast<uintptr_t>(entry),&original,&Load,true);
+        static bool installed=false;
+        if (installed) return true;
+        static int previous=-999;
+        const auto entry=GetProcAddress(GetModuleHandleW(nullptr),symbol);
+        MH_STATUS code=MH_UNKNOWN;
+        if (entry)
+            installed=rats::inline_hook::Change(reinterpret_cast<uintptr_t>(entry),&original,&Load,true,&code);
+        const int reason=!entry ? -2 : static_cast<int>(code);
+        if (!installed && reason!=previous) {
+            char line[256];
+            std::snprintf(line,sizeof(line),"Sound: %s (%s)",symbol,entry ? MH_StatusToString(code) : "export unavailable");
+            reshade::log::message(reshade::log::level::warning,line);
+        }
+        previous=reason;
+        return installed;
     }
 };
 
-void Start() {
-    if (!mix.enabled || mix.settings.init == Settings{}) return;
-    requested = mix.settings.init;
-    if (Audio().BankReady()) { result = Result::AlreadyLoaded; return; }
-    result = Result::Waiting;
+// The first init_device can belong to a throwaway graphics device. Keep
+// startup preferences immutable, but retry any unavailable bank listeners.
+std::atomic<unsigned> observers=0;
+std::atomic<ULONGLONG> retry_listeners=0;
+void Listen(bool device=false) {
+    constexpr unsigned total=8;
+    const auto now=GetTickCount64();
+    if (observers==total || (!device && now<retry_listeners)) return;
+    static std::mutex binding;
+    const std::unique_lock lock(binding,std::try_to_lock);
+    if (!lock || observers==total) return;
+    static unsigned attempts=0;
+    ++attempts;
+    retry_listeners=now+(attempts<6 ? 250 : attempts<15 ? 1000 : 10000);
+    static HMODULE pinned=nullptr;
+    if (!pinned && !GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+        reinterpret_cast<LPCWSTR>(&Listen),&pinned)) {
+        if (attempts==1) reshade::log::message(reshade::log::level::warning,"Sound: unable to retain the addon for Wwise callbacks");
+        return;
+    }
+    if (attempts==1) {
+        if (!TrySubmitThreadpoolCallback(Routing::File,nullptr,nullptr)) routing.ready=true;
+        // Some devices initialize before the first present. Retry the existing
+        // bank listeners during that gap, then leave normal refresh in charge.
+        TrySubmitThreadpoolCallback([](PTP_CALLBACK_INSTANCE,void*) {
+            for (int i=0;i<80 && observers<8 && !routing.live;++i) {
+                Sleep(125);
+                Listen(true);
+            }
+        },nullptr,nullptr);
+    }
     using Callback = void (*)(uint32_t,const void*,int,void*);
-    HMODULE pinned = nullptr;
-    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
-        reinterpret_cast<LPCWSTR>(&Start),&pinned)) { result = Result::Unsupported; return; }
-    bool installed = CopyLoad<uint32_t*>::Bind("?LoadBankMemoryCopy@SoundEngine@AK@@YA?AW4AKRESULT@@PEBXIAEAI@Z");
-    installed |= CopyLoad<uint32_t*,uint32_t*>::Bind("?LoadBankMemoryCopy@SoundEngine@AK@@YA?AW4AKRESULT@@PEBXIAEAI1@Z");
-    installed |= CopyLoad<Callback,void*,uint32_t*>::Bind("?LoadBankMemoryCopy@SoundEngine@AK@@YA?AW4AKRESULT@@PEBXIP6AXI0W43@PEAX@Z2AEAI@Z");
-    installed |= CopyLoad<Callback,void*,uint32_t*,uint32_t*>::Bind("?LoadBankMemoryCopy@SoundEngine@AK@@YA?AW4AKRESULT@@PEBXIP6AXI0W43@PEAX@Z2AEAI4@Z");
-    if (!installed) result = Result::Unsupported;
+    unsigned installed=0;
+    installed += LoadBank<false,uint32_t*>::Bind("?LoadBankMemoryCopy@SoundEngine@AK@@YA?AW4AKRESULT@@PEBXIAEAI@Z");
+    installed += LoadBank<false,uint32_t*,uint32_t*>::Bind("?LoadBankMemoryCopy@SoundEngine@AK@@YA?AW4AKRESULT@@PEBXIAEAI1@Z");
+    installed += LoadBank<false,Callback,void*,uint32_t*>::Bind("?LoadBankMemoryCopy@SoundEngine@AK@@YA?AW4AKRESULT@@PEBXIP6AXI0W43@PEAX@Z2AEAI@Z");
+    installed += LoadBank<false,Callback,void*,uint32_t*,uint32_t*>::Bind("?LoadBankMemoryCopy@SoundEngine@AK@@YA?AW4AKRESULT@@PEBXIP6AXI0W43@PEAX@Z2AEAI4@Z");
+    installed += LoadBank<true,uint32_t*>::Bind("?LoadBankMemoryView@SoundEngine@AK@@YA?AW4AKRESULT@@PEBXIAEAI@Z");
+    installed += LoadBank<true,uint32_t*,uint32_t*>::Bind("?LoadBankMemoryView@SoundEngine@AK@@YA?AW4AKRESULT@@PEBXIAEAI1@Z");
+    installed += LoadBank<true,Callback,void*,uint32_t*>::Bind("?LoadBankMemoryView@SoundEngine@AK@@YA?AW4AKRESULT@@PEBXIP6AXI0W43@PEAX@Z2AEAI@Z");
+    installed += LoadBank<true,Callback,void*,uint32_t*,uint32_t*>::Bind("?LoadBankMemoryView@SoundEngine@AK@@YA?AW4AKRESULT@@PEBXIP6AXI0W43@PEAX@Z2AEAI4@Z");
+    if (attempts==1 || installed!=observers) {
+        char line[128];
+        std::snprintf(line,sizeof(line),"Sound: %u/%u Wwise bank callbacks registered (attempt %u)",installed,total,attempts);
+        reshade::log::message(installed ? reshade::log::level::info : reshade::log::level::warning,line);
+    }
+    observers=installed;
+}
+
+void Start() {
+    if (mix.enabled) requested=mix.settings.init;
+    if (requested!=Settings{}) result=Result::Waiting;
 }
 
 bool Pending() { return (mix.enabled ? mix.settings.init : Settings{}) != requested; }
 
 const char* Status() {
+    if (!observers) return "Retrying Wwise bank callbacks. See ReShade.log for details.";
     if (Pending()) return "Restart the game to apply audio HDR and state changes.";
     switch (result.load()) {
     case Result::Default: return "";
-    case Result::AlreadyLoaded: return "Wwise initialized before the addon. Original HDR and states active.";
-    case Result::Unsupported: return "Wwise initialization callback unavailable.";
     case Result::Mismatch: return "Unknown Init bank. Original HDR and states retained.";
     case Result::Submitted: return "Wwise accepted the customized Init bank request.";
     case Result::Rejected: return "Wwise rejected the customized Init bank. Retried original.";

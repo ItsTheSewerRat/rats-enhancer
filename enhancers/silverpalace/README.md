@@ -1,11 +1,12 @@
 # Silver Palace Enhancer
 
-Customize the HUD, switch to first person and adjust combat audio and graphics from the ReShade overlay.
+Customize the HUD, switch to first person and adjust audio and graphics from the ReShade overlay.
 
 ## Features
 
 **HUD and menus**
 
+- Choose from all built-in windowed resolutions that fit your monitor in the game’s graphics settings.
 - Hide the entire UI or individual elements like the UID, ping indicator and minimap.
 - Control the UID separator, weather button, minimap layers and battle radar markers separately.
 - Set transparency and auto-hide delays for groups or individual elements.
@@ -23,7 +24,10 @@ Customize the HUD, switch to first person and adjust combat audio and graphics f
 **Sound**
 
 - Choose **Vanilla** or **Improved** as a starting point and save your own audio presets.
-- Adjust volume, compression, EQ and filters for combat sounds. Fine-tune master gain and limiting.
+- Search the Wwise group tree and adjust volume for a group or an individual sound.
+- Open **Edit filters** to adjust or reset low-pass and high-pass filters individually or in bulk.
+- Edit shared EQ, dynamics, gain, reverb, flanger, pitch shift and meters. Override individual effects within a group.
+- Search by event name or Wwise ID to adjust individual sound variations, music tracks or shared routes.
 - Customize audio HDR and the effects of low health and focus mode. These settings require a restart.
 
 **Live CVar editor**

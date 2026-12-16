@@ -1,6 +1,6 @@
 {
   "name": "Silver Palace Enhancer",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "description": "HUD, camera, audio and live graphics controls for Silver Palace.",
   "dependencies": [
     "reshade/deps/imgui",
