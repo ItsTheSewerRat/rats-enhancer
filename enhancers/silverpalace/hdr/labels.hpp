@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 #pragma once
-#include "label_order.hpp"
+#include "hud_target.hpp"
 #include <d3d12.h>
 #include <wrl/client.h>
 #include <array>
@@ -61,10 +61,11 @@ struct Hash {
 
 struct Pipeline {
     Draw role = Draw::other;
-    pipeline clone{};
+    std::array<pipeline, 2> clones{};
     const char* error = nullptr;
 };
 
+constexpr std::array layer_formats{format::b8g8r8a8_unorm, format::r16g16b16a16_float};
 
 struct Layer {
     Microsoft::WRL::ComPtr<ID3D12Resource> texture;
@@ -72,14 +73,17 @@ struct Layer {
     D3D12_CPU_DESCRIPTOR_HANDLE view{};
     Surface verified{};
     bool Ensure(ID3D12Device* dev, const Surface& ui) {
-        if (texture && ui.SameResource(verified) && ui.SameSize(verified)) return true;
+        if (texture && ui.SameResource(verified) && ui.SameSize(verified) && ui.fmt == verified.fmt) return true;
+        const auto fmt = static_cast<DXGI_FORMAT>(ui.fmt);
+        const auto typeless = fmt == DXGI_FORMAT_R16G16B16A16_FLOAT ?
+            DXGI_FORMAT_R16G16B16A16_TYPELESS : DXGI_FORMAT_B8G8R8A8_TYPELESS;
         const auto src = reinterpret_cast<ID3D12Resource*>(ui.handle)->GetDesc();
         if (src.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || src.MipLevels != 1 ||
             src.DepthOrArraySize != 1 || src.SampleDesc.Count != 1 || src.Width != ui.w || src.Height != ui.h ||
             (src.Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET) == 0 ||
-            (src.Format != DXGI_FORMAT_B8G8R8A8_UNORM && src.Format != DXGI_FORMAT_B8G8R8A8_TYPELESS)) return false;
+            (src.Format != fmt && src.Format != typeless)) return false;
         if (texture) {
-            if (!verified.SameSize(ui)) return false;
+            if (!verified.SameSize(ui) || verified.fmt != ui.fmt) return false;
             verified = ui;
             return true;
         }
@@ -88,14 +92,29 @@ struct Layer {
         const D3D12_HEAP_PROPERTIES props{D3D12_HEAP_TYPE_DEFAULT, D3D12_CPU_PAGE_PROPERTY_UNKNOWN,
                                           D3D12_MEMORY_POOL_UNKNOWN, 1, 1};
         const D3D12_RESOURCE_DESC desc{D3D12_RESOURCE_DIMENSION_TEXTURE2D, 0, ui.w, ui.h, 1, 1,
-            DXGI_FORMAT_B8G8R8A8_UNORM, {1, 0}, D3D12_TEXTURE_LAYOUT_UNKNOWN, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET};
-        const D3D12_CLEAR_VALUE clear{DXGI_FORMAT_B8G8R8A8_UNORM, {}};
+            fmt, {1, 0}, D3D12_TEXTURE_LAYOUT_UNKNOWN, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET};
+        const D3D12_CLEAR_VALUE clear{fmt, {}};
         if (FAILED(dev->CreateCommittedResource(&props, D3D12_HEAP_FLAG_NONE, &desc,
                 D3D12_RESOURCE_STATE_RENDER_TARGET, &clear, IID_PPV_ARGS(&texture)))) return false;
         view = heap->GetCPUDescriptorHandleForHeapStart();
         dev->CreateRenderTargetView(texture.Get(), nullptr, view);
         verified = ui;
         return true;
+    }
+    void Seed(ID3D12GraphicsCommandList* list, D3D12_CPU_DESCRIPTOR_HANDLE rtv, const float* color) const {
+        // Clear through the game's descriptor even if an addon redirects it
+        // without publishing a mapping. Never leave last frame's Slate pixels.
+        list->ClearRenderTargetView(rtv, color, 0, nullptr);
+        auto* ui = reinterpret_cast<ID3D12Resource*>(verified.handle);
+        D3D12_RESOURCE_BARRIER barriers[2]{};
+        barriers[0].Transition = {texture.Get(), D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+                                  D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE};
+        barriers[1].Transition = {ui, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+                                  D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_DEST};
+        list->ResourceBarrier(2, barriers);
+        list->CopyResource(ui, texture.Get());
+        for (auto& b : barriers) std::swap(b.Transition.StateBefore, b.Transition.StateAfter);
+        list->ResourceBarrier(2, barriers);
     }
 };
 // Reject unrelated draws before taking the device lock. Never clear a bit
@@ -118,8 +137,11 @@ struct __declspec(uuid("bc2318bc-9948-471c-98d9-84d140c73d2b")) Device {
     Surface ui{};
     ULONGLONG last_composite = 0;
     Order order;
-    Layer layer;
-    bool reported = false, missed = false;
+    Registry* registry = FindRegistry();
+    std::array<Layer, 2> layers;
+    size_t active = 0;
+    uint32_t reported_format = 0;
+    bool missed = false, target_unavailable = false;
     bool Current(const Surface& value) const {
         auto it = textures.find(value.handle);
         return it != textures.end() && it->second.serial == value.serial;
@@ -139,8 +161,8 @@ void Start(device* dev) {
 void Stop(device* dev) {
     if (auto* d = dev->get_private_data<Device>()) {
         for (auto& [key, ps] : d->pipelines)
-            if (ps.clone.handle)
-                dev->destroy_pipeline(ps.clone);
+            for (auto clone : ps.clones)
+                if (clone.handle) dev->destroy_pipeline(clone);
         dev->destroy_private_data<Device>();
     }
 }
@@ -274,8 +296,12 @@ void AddPso(device* dev, pipeline_layout layout, uint32_t n, const pipeline_subo
         }
         if (color && blending) {
             cloning = true;
-            if (!dev->create_pipeline(layout, n, copy.data(), &tracked.clone))
-                tracked.error = "D3D12 rejected the world widget pipeline";
+            for (size_t j = 0; j < layer_formats.size(); ++j) {
+                if (j && !d->registry) break;
+                fmt = layer_formats[j];
+                if (!dev->create_pipeline(layout, n, copy.data(), &tracked.clones[j]))
+                    tracked.error = "D3D12 rejected the world widget pipeline";
+            }
             cloning = false;
         } else {
             tracked.error = color ? "Missing HDR blend state" : "Missing HDR render target format";
@@ -292,8 +318,9 @@ void DropPso(device* dev, pipeline pso) {
         std::unique_lock lock(d->mutex);
         auto node = d->pipelines.extract(pso.handle);
         lock.unlock();
-        if (node && node.mapped().clone.handle)
-            dev->destroy_pipeline(node.mapped().clone);
+        if (node)
+            for (auto clone : node.mapped().clones)
+                if (clone.handle) dev->destroy_pipeline(clone);
     }
 }
 void Bind(command_list* cmd, pipeline_stage stages, pipeline pso) {
@@ -442,21 +469,25 @@ bool Clear(command_list* cmd, resource_view view, const float* color, uint32_t c
     auto* list = reinterpret_cast<ID3D12GraphicsCommandList*>(cmd->get_native());
     const bool full = !count || (count == 1 && rects && !rects->left && !rects->top &&
         rects->right == int(d->ui.w) && rects->bottom == int(d->ui.h));
-    if (!d->order.Clear(full && !c->pass && list->GetType() == D3D12_COMMAND_LIST_TYPE_DIRECT &&
-            color && !color[0] && !color[1] && !color[2] && !color[3])) return false;
-    if (GetTickCount64() - d->last_composite > 500 || !d->layer.texture) return false;
+    const bool copy = d->order.Clear(full && !c->pass && list->GetType() == D3D12_COMMAND_LIST_TYPE_DIRECT &&
+            color && !color[0] && !color[1] && !color[2] && !color[3]);
+    if (d->order.invalid || !d->order.world || GetTickCount64() - d->last_composite > 500) return false;
 
-    // Replace only the initial transparent clear. Slate draws on top as usual.
-    auto* ui = reinterpret_cast<ID3D12Resource*>(d->ui.handle);
-    D3D12_RESOURCE_BARRIER barriers[2]{};
-    barriers[0].Transition = {d->layer.texture.Get(), D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
-                              D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE};
-    barriers[1].Transition = {ui, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
-                              D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_DEST};
-    list->ResourceBarrier(2, barriers);
-    list->CopyResource(ui, d->layer.texture.Get());
-    for (auto& b : barriers) std::swap(b.Transition.StateBefore, b.Transition.StateAfter);
-    list->ResourceBarrier(2, barriers);
+    // Learn the physical target on an untouched clear. Resolve it again at
+    // every copy, since an RTV can change backing without changing handles.
+    const auto target = HudTarget(d->registry, cmd->get_device(), view, d->ui);
+    const size_t index = target.fmt == static_cast<uint32_t>(format::r16g16b16a16_float) ? 1 : 0;
+    auto& layer = d->layers[index];
+    d->target_unavailable = !target.handle || (copy && (index != d->active || !target.SameResource(layer.verified))) ||
+        !layer.Ensure(reinterpret_cast<ID3D12Device*>(cmd->get_device()->get_native()), target);
+    if (d->target_unavailable) {
+        d->order.invalid = true;
+        return false;
+    }
+    d->active = index;
+    if (!copy) return false;
+
+    layer.Seed(list, {view.handle}, color);
     d->order.pending = false;
     d->order.copied = true;
     drain = false;
@@ -502,40 +533,44 @@ template <class Issue> bool Route(command_list* cmd, Issue issue) {
         drain = false;
         if (!order.Composite(same)) {
             stage = !same ? "Learning HUD target" : !world ? "Waiting for world labels" :
-                    !clear ? "No HUD clear detected" : "Incompatible HUD clear or draw order";
+                    !clear ? "No HUD clear detected" : d->target_unavailable ? "HUD target unavailable" :
+                    "Incompatible HUD clear or draw order";
             if (world && same && !d->missed) {
                 d->missed = true;
-                reshade::log::message(reshade::log::level::info, clear ?
-                    "Silver Palace HDR: incompatible UI clear or draw order" :
-                    "Silver Palace HDR: no UI clear between composites");
+                reshade::log::message(reshade::log::level::info, !clear ?
+                    "Silver Palace HDR: no UI clear between composites" : d->target_unavailable ?
+                    "Silver Palace HDR: HUD target unavailable, keeping the game clear" :
+                    "Silver Palace HDR: incompatible UI clear or draw order");
             }
-        } else if (!d->layer.Ensure(reinterpret_cast<ID3D12Device*>(dev->get_native()), d->ui)) {
-            order.armed = false;
-            stage = "HUD texture incompatible or unavailable";
         } else {
-            stage = copied ? "World labels copied into HDR UI" : "HUD clear order verified";
-            if (copied && !d->reported) {
-                d->reported = true;
-                reshade::log::message(reshade::log::level::info, "Silver Palace HDR: world labels copied before Slate");
+            stage = copied ? (d->active ? "World labels copied into FP16 HUD" : "World labels copied into HDR UI")
+                           : "HUD clear order verified";
+            if (copied && d->reported_format != d->layers[d->active].verified.fmt) {
+                d->reported_format = d->layers[d->active].verified.fmt;
+                reshade::log::message(reshade::log::level::info, d->active ?
+                    "Silver Palace HDR: world labels copied before Slate (RenoDX FP16)" :
+                    "Silver Palace HDR: world labels copied before Slate (BGRA8)");
             }
         }
         return false;
     }
     if (!add_widgets || !inputs.Label(d->ui) || !d->Current(d->ui) || now - d->last_composite > 500 ||
         list->GetType() != D3D12_COMMAND_LIST_TYPE_DIRECT || !order.World()) return false;
-    if (!p->second.clone.handle) {
+    const auto clone = p->second.clones[d->active];
+    auto& layer = d->layers[d->active];
+    if (!clone.handle || !layer.texture) {
         stage = p->second.error ? p->second.error : "World label pipeline unavailable";
         return false;
     }
     if (!order.pending) {
         constexpr float black[4]{};
-        list->ClearRenderTargetView(d->layer.view, black, 0, nullptr);
+        list->ClearRenderTargetView(layer.view, black, 0, nullptr);
         order.pending = true;
         drain = true;
     }
     const D3D12_CPU_DESCRIPTOR_HANDLE old{c->target}, depth{c->depth};
-    list->OMSetRenderTargets(1, &d->layer.view, FALSE, c->depth ? &depth : nullptr);
-    list->SetPipelineState(reinterpret_cast<ID3D12PipelineState*>(p->second.clone.handle));
+    list->OMSetRenderTargets(1, &layer.view, FALSE, c->depth ? &depth : nullptr);
+    list->SetPipelineState(reinterpret_cast<ID3D12PipelineState*>(clone.handle));
     issue(list);
     list->SetPipelineState(reinterpret_cast<ID3D12PipelineState*>(c->pipeline));
     list->OMSetRenderTargets(1, &old, FALSE, c->depth ? &depth : nullptr);
@@ -566,9 +601,11 @@ void Resize(effect_runtime* chain) {
         d->ui = {};
         d->order = {};
         drain = false;
-        if (!d->layer.texture) return;
-        auto old = std::move(d->layer);
-        d->layer = {};
+        d->reported_format = 0;
+        d->missed = d->target_unavailable = false;
+        if (!d->layers[0].texture && !d->layers[1].texture) return;
+        auto old = std::move(d->layers);
+        d->layers = {};
         lock.unlock();
         chain->get_command_queue()->wait_idle();
     }
