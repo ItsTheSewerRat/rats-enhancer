@@ -9,53 +9,6 @@ namespace silverpalace::sound {
 using BusTree = std::map<Id,Id>;
 using Names = std::unordered_map<Id,std::string>;
 
-// Presentation vocabulary only. A word cannot create a route or select a sound.
-inline std::string Readable(std::string_view name) {
-    static const std::unordered_map<std::string,std::string> words{
-        {"amb","Ambience"},{"aux","Auxiliary"},{"mus","Music"},{"vo","Voices"},{"sfx","Sound effects"},
-        {"char","Character"},{"mon","Monster"},{"imp","Impact"},{"sys","System"},{"cg","Cinematics"},
-        {"btl","Battle"},{"mov","Movement"},{"gen","General"},{"atk","Attack"},{"hvy","Heavy"},{"lit","Light"},
-        {"cri","Critical"},{"ult","Ultimate"},{"explo","Explosion"},{"excute","Execute"},{"prefect","Perfect"},
-        {"sp","Special"},{"step","Footsteps"},{"tdown","Landings"},{"fdown","Fall"},{"dia","Dialogue"},
-        {"rvb","Reverb"},{"rv","Reverb"},{"sc","Sidechain"},{"fx","Effects"},{"env","Environment"},
-        {"seq","Sequence"},{"btn","Button"},{"bg","Background"},{"func","Function"},{"lp","Loop"},
-        {"foleycombat","Combat foley"},{"guns","Gunfire"},{"akt","Actions"},{"idel","Idle"},
-        {"eskill","Skill"},{"dot","Damage over time"},{"1p","First person"},
-        {"3p","Third person"},{"outdoor","Outdoor"},{"exp","Exploration"},{"ui","UI"},{"hdr","HDR"},{"npc","NPC"},{"fix","Fixed"}
-    };
-    std::string text;
-    while (!name.empty()) {
-        const auto token=name.substr(0,name.find('_'));
-        name.remove_prefix((std::min)(name.size(),token.size()+1));
-        if (token.empty()) continue;
-        std::string key(token);
-        for (auto& ch:key) ch=static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-        // Wwise often appends the intensity to a noun, e.g. Atk_Hvy.
-        const auto it=words.find(key);
-        if (!text.empty() && (key=="lit" || key=="hvy" || key=="cri")) {
-            auto pos=text.rfind(' ')+1;
-            text.insert(pos,it->second+" ");
-            continue;
-        }
-        if (key.size()>=3 && key.front()=='c' && key.find_first_not_of("0123456789",1)==key.npos) {
-            if (text=="Character" || text.starts_with("Character ")) text.insert(std::string_view("Character").size()," "+key.substr(1));
-            else {
-                if (!text.empty()) text+=' ';
-                text+="Character "+key.substr(1);
-            }
-            continue;
-        }
-        if (!text.empty()) text+=' ';
-        if (it!=words.end()) text+=it->second;
-        else if (key.starts_with("atk") && key.find_first_not_of("0123456789",3)==key.npos) text+="Attack "+key.substr(3);
-        else for (char c:token) {
-            if (c>='A' && c<='Z' && !text.empty() && text.back()>='a' && text.back()<='z') text+=' ';
-            text+=c;
-        }
-    }
-    return text;
-}
-
 // The bank supplies the IDs and edges. Only offer a spelling whose Wwise hash
 // is present. Equally plausible, different spellings leave the ID unresolved.
 struct Resolver {

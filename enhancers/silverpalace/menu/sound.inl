@@ -160,7 +160,7 @@ bool DrawSound(reshade::api::effect_runtime*, const char* search) {
     auto query=Browser::Words(search);
     if (!query.empty()) {
         const auto& tree=browser.mixer;
-        const bool found=std::any_of(tree.order.begin(),tree.order.end(),[&](sound::Id id){return tree.Matches(id,query);});
+        const bool found=std::any_of(tree.searchable.begin(),tree.searchable.end(),[&](sound::Id id){return tree.Matches(id,query);});
         if (!found && keywords.find(query)==keywords.npos) return false;
         if (!found) query.clear();
     }
@@ -209,8 +209,8 @@ bool DrawSound(reshade::api::effect_runtime*, const char* search) {
         const bool split=ImGui::GetContentRegionAvail().x>=em*45.f;
         const auto editor=[&] {
             const auto& group=tree.entries.at(browser.group);
-            ImGui::TextWrapped("%s",group.name.c_str());
-            ImGui::SetItemTooltip("%s",sound::Readable(group.name).c_str());
+            ImGui::TextWrapped("%s",group.title.c_str());
+            ImGui::SetItemTooltip("%s [%u]%s",group.name.c_str(),browser.group,group.NamingNote());
             browser.DrawTarget();
             changed |= DrawRoute(browser,base,rows);
         };
@@ -219,13 +219,12 @@ bool DrawSound(reshade::api::effect_runtime*, const char* search) {
             ImGui::TableSetupColumn("Controls",ImGuiTableColumnFlags_WidthStretch,1.f);
             ImGui::TableNextRow();
             ImGui::TableSetColumnIndex(0);
-            browser.DrawGroups(query,ImGui::GetTextLineHeightWithSpacing()*17);
+            const bool found=browser.DrawGroups(query,ImGui::GetTextLineHeightWithSpacing()*17);
             ImGui::TableSetColumnIndex(1);
-            editor();
+            if (found) editor();
             ImGui::EndTable();
         } else if (!split) {
-            browser.DrawGroups(query,ImGui::GetTextLineHeightWithSpacing()*9);
-            editor();
+            if (browser.DrawGroups(query,ImGui::GetTextLineHeightWithSpacing()*9)) editor();
         }
     }
     if (ImGui::CollapsingHeader("Global mix settings")) {

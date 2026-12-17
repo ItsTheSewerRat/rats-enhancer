@@ -15,6 +15,10 @@ struct Browser : sound::RouteIndex {
     char sound_filter[128]{}, group_filter[112]{};
 
     sound::MixerIndex mixer;
+    sound::Category category=sound::Category::all, last_category=sound::Category::all;
+    std::string last_query;
+    std::vector<Id> results;
+    bool refresh_list=true;
     std::shared_ptr<NameJob> job;
     ULONGLONG next_scan=0, retry_metadata=0;
     size_t requested=0, events_seen=0, audio_signature=0;
@@ -55,7 +59,15 @@ struct Browser : sound::RouteIndex {
         }
         if (updated || mixer.revision!=catalog.bus_revision) {
             mixer.Rebuild(catalog,*names);
-            if (!mixer.entries.contains(group)) Select(mixer.order.empty() ? 0 : mixer.order.front());
+            refresh_list=true;
+            if (!mixer.entries.contains(group)) {
+                Select(0);
+                for (const auto& section:mixer.roots) if (!section.empty()) { Select(section.front()); break; }
+            } else if (group!=selected && !mixer.entries.contains(selected) && !catalog.nodes.contains(selected)) {
+                Select(group);
+            }
+            if (mixer.roots[static_cast<size_t>(category)].empty() &&
+                !(category==sound::Category::combat && !mixer.combatExtras.empty())) category=sound::Category::all;
             filtered_group=0;
             updated=true;
         }
@@ -90,7 +102,7 @@ struct Browser : sound::RouteIndex {
         return updated;
     }
     std::string Title(Id id) const {
-        if (auto it=mixer.entries.find(id);it!=mixer.entries.end()) return it->second.name;
+        if (auto it=mixer.entries.find(id);it!=mixer.entries.end()) return it->second.title;
         const auto it=rows.find(id);
         if (it==rows.end()) return catalog.nodes.at(id).Type();
         const auto& item=it->second;
@@ -122,59 +134,112 @@ struct Browser : sound::RouteIndex {
 
 #include "filters.inl"
 
-    void DrawGroups(const std::string& search,float height) {
+    void Pick(Id id) {
+        Select(mixer.Leaf(id) ? mixer.entries.at(id).parent : id);
+        selected=id;
+    }
+
+    bool DrawGroups(const std::string& search,float height) {
+        using sound::Category;
+        using sound::categories;
+        const auto& entries=mixer.entries;
+        const bool wide=ImGui::GetContentRegionAvail().x>ImGui::GetFontSize()*28;
+        ImGui::SetNextItemWidth(wide ? ImGui::GetFontSize()*14 : -FLT_MIN);
+        if (ImGui::BeginCombo("##category",categories[static_cast<size_t>(category)],ImGuiComboFlags_HeightLarge)) {
+            for (size_t i=0;i<categories.size();++i) {
+                const auto option=static_cast<Category>(i);
+                if (i && mixer.roots[i].empty() && !(option==Category::combat && !mixer.combatExtras.empty())) continue;
+                if (ImGui::Selectable(categories[i],category==option)) category=option;
+            }
+            ImGui::EndCombo();
+        }
+        if (wide) ImGui::SameLine();
         ImGui::SetNextItemWidth(-FLT_MIN);
-        ImGui::InputTextWithHint("##find_group","Find a group...",group_filter,sizeof(group_filter));
-        const auto query=search.empty() ? Words(group_filter) : search;
+        ImGui::InputTextWithHint("##find_group","Find audio...",group_filter,sizeof(group_filter));
+        auto query=Words(group_filter);
+        if (!search.empty()) query=query.empty() ? search : search+" "+query;
+        const auto& roots=mixer.roots[static_cast<size_t>(category)];
+        if (refresh_list || last_query!=query || last_category!=category) {
+            results.clear();
+            if (!query.empty()) {
+                results=mixer.Find(category,query);
+                if (!results.empty() && std::find(results.begin(),results.end(),group)==results.end() &&
+                    std::find(results.begin(),results.end(),selected)==results.end()) Pick(results.front());
+            } else if (!entries.at(entries.contains(selected) ? selected : group).Includes(category)) {
+                if (!roots.empty()) Pick(roots.front());
+                else if (category==Category::combat && !mixer.combatExtras.empty()) Pick(mixer.combatExtras.front());
+            }
+            refresh_list=false;
+            last_category=category;
+            last_query=query;
+        }
         ImGui::PushStyleColor(ImGuiCol_FrameBg,ImGui::GetStyleColorVec4(ImGuiCol_ChildBg));
         const bool visible=ImGui::BeginListBox("##group_tree",{-FLT_MIN,height});
         ImGui::PopStyleColor();
-        if (!visible) return;
-        const auto& entries=mixer.entries;
+        const bool found=query.empty() || !results.empty();
+        if (!visible) return found;
+        ImGui::PushStyleVar(ImGuiStyleVar_IndentSpacing,ImGui::GetFontSize());
         const auto draw=[&](auto&& self,Id id,bool recurse)->void {
             const auto& entry=entries.at(id);
-            const bool expandable=recurse && !entry.groups.empty();
+            const auto same=[&](Id child){return entries.at(child).category==entry.category;};
+            const bool expandable=recurse && std::any_of(entry.groups.begin(),entry.groups.end(),same);
             ImGui::PushID(static_cast<int>(id));
             const auto flags=ImGuiTreeNodeFlags_SpanAvailWidth|ImGuiTreeNodeFlags_OpenOnArrow|
                 (expandable ? 0 : ImGuiTreeNodeFlags_Leaf|ImGuiTreeNodeFlags_NoTreePushOnOpen)|
-                (group==id ? ImGuiTreeNodeFlags_Selected : 0);
-            const bool open=ImGui::TreeNodeEx("##group",flags,"%s",entry.name.c_str());
+                ((group==id || selected==id) ? ImGuiTreeNodeFlags_Selected : 0);
+            if (expandable && category!=Category::all && entry.groups.size()==1 && entry.leaves.empty())
+                ImGui::SetNextItemOpen(true,ImGuiCond_Once);
+            const bool open=ImGui::TreeNodeEx("##group",flags,"%s",entry.title.c_str());
             if ((ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen()) ||
-                (ImGui::IsItemFocused() && ImGui::IsKeyPressed(ImGuiKey_Enter))) Select(id);
+                (ImGui::IsItemFocused() && ImGui::IsKeyPressed(ImGuiKey_Enter))) Pick(id);
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
-                ImGui::SetTooltip("%s\n%s [%u]",entry.name.c_str(),sound::Readable(entry.name).c_str(),id);
+                ImGui::SetTooltip("%s\n%s [%u]%s",entry.title.c_str(),entry.name.c_str(),id,entry.NamingNote());
             if (expandable && open) {
-                for (auto child:entry.groups) self(self,child,true);
+                for (auto child:entry.groups) if (same(child)) self(self,child,true);
                 ImGui::TreePop();
             }
             ImGui::PopID();
         };
         if (!query.empty()) {
-            bool any=false;
-            for (auto id:mixer.order) if (mixer.Matches(id,query)) {
-                draw(draw,id,false);
-                any=true;
+            ImGuiListClipper clip;
+            clip.Begin(static_cast<int>(results.size()));
+            while (clip.Step()) for (int i=clip.DisplayStart;i<clip.DisplayEnd;++i) draw(draw,results[i],false);
+            if (results.empty()) rats::ui::StatusText("No matching groups or elements");
+        } else if (category==Category::all) {
+            for (size_t i=1;i<categories.size();++i) {
+                if (mixer.roots[i].empty()) continue;
+                ImGui::SetNextItemOpen(entries.at(group).category==static_cast<Category>(i),ImGuiCond_Once);
+                if (!ImGui::CollapsingHeader(categories[i])) continue;
+                for (auto id:mixer.roots[i]) draw(draw,id,true);
+                if (i==static_cast<size_t>(Category::combat) && !mixer.combatExtras.empty() &&
+                    ImGui::TreeNode("Related combat audio")) {
+                    for (auto id:mixer.combatExtras) draw(draw,id,true);
+                    ImGui::TreePop();
+                }
             }
-            if (!any) rats::ui::StatusText("No matching groups");
-        } else if (mixer.sections.empty()) {
-            for (auto id:mixer.order) draw(draw,id,false);
         } else {
-            for (auto section:mixer.sections) {
-                const auto& mix=entries.at(section);
-                ImGui::TextDisabled("%s / %s",entries.at(mix.parent).name.c_str(),mix.name.c_str());
-                for (auto id:mix.groups) draw(draw,id,true);
-            }
-            if (ImGui::CollapsingHeader("Output routing")) {
-                for (auto id:mixer.outputs) draw(draw,id,entries.at(id).parent!=0 || entries.at(id).groups.size()==1);
-                for (auto id:mixer.sections) draw(draw,id,false);
+            for (auto id:roots) draw(draw,id,true);
+            if (category==Category::combat && !mixer.combatExtras.empty()) {
+                ImGui::SeparatorText("Related combat audio");
+                for (auto id:mixer.combatExtras) draw(draw,id,true);
             }
         }
+        ImGui::PopStyleVar();
         ImGui::EndListBox();
+        return found;
     }
     void DrawTarget() {
         const auto& current=mixer.entries.at(group);
-        const auto title=selected==group ? std::string(mixer.flat ? "Output" : "Whole group") : Title(selected);
+        const auto choice=[&](Id id) {
+            auto result=Title(id);
+            if (mixer.entries.contains(id) && result.starts_with(current.title+" / "))
+                result.erase(0,current.title.size()+3);
+            return result;
+        };
+        const auto title=selected==group ? std::string(mixer.flat ? "Output" : "Whole group") : choice(selected);
         ImGui::SetNextItemWidth(-FLT_MIN);
+        const float width=(std::min)(ImGui::GetIO().DisplaySize.x*.9f,ImGui::GetFontSize()*36);
+        ImGui::SetNextWindowSizeConstraints({width,0},{FLT_MAX,ImGui::GetTextLineHeightWithSpacing()*18});
         if (!ImGui::BeginCombo("##sound_target",title.c_str(),ImGuiComboFlags_HeightLarge)) {
             ImGui::SetItemTooltip("%s\nChoose a group element or an individual sound.",title.c_str());
             return;
@@ -185,13 +250,15 @@ struct Browser : sound::RouteIndex {
         const auto query=Words(sound_filter);
         auto choose=[&](Id id) {
             ImGui::PushID(static_cast<int>(id));
-            auto label=Title(id);
+            auto label=choice(id);
             if (auto match=match_context.find(id);match!=match_context.end())
                 label=match->second+" / "+label;
             if (ImGui::Selectable(label.c_str(),id==selected)) { selected=id; focus={}; }
             if (ImGui::BeginItemTooltip()) {
                 ImGui::Text("%s [%u]",label.c_str(),id);
-                if (const auto row=rows.find(id); row!=rows.end() && row->second.output) {
+                if (auto it=mixer.entries.find(id);it!=mixer.entries.end())
+                    ImGui::TextDisabled("%s%s",Name(id),it->second.NamingNote());
+                else if (const auto row=rows.find(id); row!=rows.end() && row->second.output) {
                     ImGui::TextDisabled("Output  %s",Label(row->second.output).c_str());
                     if (row->second.owner)
                         for (auto event:catalog.nodes.at(row->second.owner).events)
@@ -331,7 +398,7 @@ bool DrawRoute(Browser& browser,const sound::Mix& base,auto rows) {
                     if (slots.size()==2 && slots.front().owner!=slots.back().owner)
                         context+=" + "+browser.Title(slots.back().owner);
                     else
-                        context=(!common.empty() && common!=browser.Name(selected) ? common+" / " : "")+
+                        context=(!common.empty() && common!=browser.Name(selected) ? BusTitle(common)+" / " : "")+
                             std::to_string(slots.size())+" linked";
                 }
                 stages.push_back({{selected,group_slot,id},name+" / "+context});
