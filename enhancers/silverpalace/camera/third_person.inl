@@ -21,6 +21,7 @@ void Config(const char* section, bool save) {
     value("Camera.ThirdPerson.FOV.Enabled", settings.fov_enabled);
     value("Camera.ThirdPerson.FOV", settings.fov);
     value("Camera.ThirdPerson.PreventSprintZoom", settings.prevent_sprint);
+    value(Modifier::unlock_key, settings.unlock_pitch);
     value("Camera.ThirdPerson.Tilt", settings.tilt);
     value("Camera.ThirdPerson.Distance", settings.distance);
     value("Camera.ThirdPerson.Framing", settings.framing);
@@ -79,7 +80,8 @@ const char* BindTilt() {
 }
 
 void Tick(bool running) {
-    const bool requested = running && enabled && settings.Enabled();
+    auto wanted = settings.Gameplay(enabled);
+    const bool requested = running && wanted.Enabled();
     if (!requested && !session) return;
     const auto now = GetTickCount64();
     if (requested && now < next_check) return;
@@ -122,17 +124,17 @@ void Tick(bool running) {
     }
     if (!modifier.dispatch) {
         uint32_t flags = 0;
-        if (const auto error = modifier.Prepare(s, engine::bindings, &flags, {.native_combat = settings.native_combat}, 0)) { status = error; return; }
+        if (const auto error = modifier.Prepare(s, engine::bindings, &flags, {.native_combat = wanted.native_combat}, 0)) { status = error; return; }
         if (const auto error = modifier.Bind(s.Camera().address, s.View(ui_capture::Session::Start).address, flags)) {
             status = error;
             return;
         }
         zoom_ready = modifier.ZoomSignature(s, engine::bindings, flags);
     }
-    if (now >= next_player || refresh || (!settings.prevent_sprint && !player.edits.empty())) {
+    if (now >= next_player || refresh || (!wanted.prevent_sprint && !player.edits.empty())) {
         const auto current = camera::PlayerView::ControllerPawn(s);
         const bool changed = current.address != pawn.address || current.serial != pawn.serial;
-        if (!player.edits.empty() && (changed || !settings.prevent_sprint || !player.Current(s)) && !player.Detach(s)) {
+        if (!player.edits.empty() && (changed || !wanted.prevent_sprint || !player.Current(s)) && !player.Detach(s)) {
             status = "Sprint zoom restoration pending";
             return;
         }
@@ -148,8 +150,8 @@ void Tick(bool running) {
         }
         pawn = current;
         sprint_status = nullptr;
-        if (!settings.prevent_sprint) refresh.reset();
-        if (pawn.address && settings.prevent_sprint && player.edits.empty()) {
+        if (!wanted.prevent_sprint) refresh.reset();
+        if (pawn.address && wanted.prevent_sprint && player.edits.empty()) {
             if (!refresh) {
                 sprint_status = player.Bind(s, modifier, true);
                 if (!sprint_status && !player.Attach(s, {}, true)) sprint_status = "Sprint camera profile unavailable";
@@ -177,7 +179,6 @@ void Tick(bool running) {
         next_player = now + 250;
     }
     if (!pawn.address) { status = "Waiting for the local player"; return; }
-    auto wanted = settings;
     double zoom = 0;
     const char* message = "Camera overrides active";
     if (wanted.NeedsZoom()) {
