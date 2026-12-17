@@ -31,6 +31,9 @@
 #include "cvars/console.hpp"
 #include "cvars/ownership.hpp"
 #include "hdr/labels.hpp"
+#include "hdr/photos.hpp"
+#include "hdr/photo_receiver.hpp"
+#include "hdr/photo_watch.hpp"
 #include "menu/controller.hpp"
 #include "ui/capture.hpp"
 #include "camera/fade.hpp"
@@ -57,8 +60,9 @@ const char* Items(const char* text) { return text; }
 #include "cvars/runtime.inl"
 #include "camera/runtime.inl"
 #include "sound/runtime.inl"
-#include "dispatch.inl"
 #include "ui/resolutions.inl"
+#include "hdr/photo_mode.inl"
+#include "dispatch.inl"
 #include "menu/editor.inl"
 #include "menu/camera.inl"
 #include "menu/sound.inl"
@@ -107,6 +111,12 @@ void Init(reshade::api::effect_runtime* runtime) {
     static bool loaded = false;
     if (!loaded) {
         loaded = true;
+        bool export_photos = true;
+        rats::config::Get(kConfigSection, photo_mode::enabled_key, export_photos);
+        photo_mode::enabled.store(export_photos);
+        int preset = 0;
+        rats::config::Get(kConfigSection, photo_mode::preset_key, preset);
+        photo_mode::preset.store(std::clamp(preset, 0, 3));
         bool enabled = true;
         rats::config::Get(kConfigSection, "CVar.EditorEnabled", enabled);
         editor_enabled.store(enabled);
@@ -189,6 +199,8 @@ void attach(HMODULE) {
     else reshade::log::message(reshade::log::level::warning, "Engine: startup hook buffer unavailable");
     rats::config::UseEnhancerIni(silverpalace::kProfileSections);
     reshade::register_event<reshade::addon_event::init_device>(silverpalace::InitSound);
+    reshade::register_event<reshade::addon_event::present>(silverpalace::photo_mode::Present);
+    reshade::register_event<reshade::addon_event::destroy_swapchain>(silverpalace::photo_mode::Destroy);
     reshade::register_event<reshade::addon_event::init_effect_runtime>(silverpalace::Init);
     reshade::register_event<reshade::addon_event::destroy_effect_runtime>(silverpalace::Destroy);
     reshade::register_event<reshade::addon_event::reshade_present>(silverpalace::Present);
@@ -204,6 +216,9 @@ void detach(HMODULE) {
     if (!silverpalace::hook_installed) rats::inline_hook::ReleaseUnusedReservation();
     reshade::unregister_overlay(addon::name, silverpalace::Draw);
     reshade::unregister_event<reshade::addon_event::init_device>(silverpalace::InitSound);
+    reshade::unregister_event<reshade::addon_event::present>(silverpalace::photo_mode::Present);
+    reshade::unregister_event<reshade::addon_event::destroy_swapchain>(silverpalace::photo_mode::Destroy);
+    silverpalace::photo_mode::Stop();
     reshade::unregister_event<reshade::addon_event::init_effect_runtime>(silverpalace::Init);
     reshade::unregister_event<reshade::addon_event::destroy_effect_runtime>(silverpalace::Destroy);
     reshade::unregister_event<reshade::addon_event::reshade_present>(silverpalace::Present);

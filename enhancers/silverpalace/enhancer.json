@@ -4,6 +4,7 @@
   "description": "HUD, camera, audio and live graphics controls for Silver Palace.",
   "dependencies": [
     "reshade/deps/imgui",
+    "reshade/deps/stb",
     "minhook",
     "renodx",
     "gtl"
@@ -11,6 +12,7 @@
   "notices": [
     "external/reshade/LICENSE.md",
     "external/reshade/deps/imgui/LICENSE.txt",
+    "external/reshade/deps/stb/LICENSE",
     "external/minhook/LICENSE.txt",
     "external/renodx/LICENSE",
     "external/gtl/LICENSE",

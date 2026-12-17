@@ -13,6 +13,7 @@ __declspec(noinline) void EngineCallback(uintptr_t manager) {
             widget_controls::Tick();
             UIHideTick();
             UpdateCVars(manager);
+            photo_mode::Tick();
             dispatch.updating = false;
         }
     }

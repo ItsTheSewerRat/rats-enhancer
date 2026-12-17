@@ -19,6 +19,7 @@ Customize the HUD, switch to first person and adjust audio and graphics from the
 - Switch to first person in exploration and combat. Adjust the horizontal field of view from 60 to 120 degrees.
 - Adjust third-person field of view and zoom range. Set camera height, shoulder offset and view tilt separately for near and far zoom.
 - Prevent sprint zoom or keep the game’s camera settings during combat.
+- With RenoDX UE Extended in HDR, press Save in the photo preview to keep SDR and HDR PNGs and the original EXR together in the game’s Pictures album.
 - Disable close-up fading for your character and NPCs while keeping camera collision enabled.
 
 **Sound**
