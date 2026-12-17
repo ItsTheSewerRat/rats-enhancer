@@ -16,7 +16,13 @@ template<class T> struct Engine {
     uint32_t low_flags=0x20;
     bool reject=false, reject_restore=false;
     unsigned writes=0, unsets=0;
-    bool Read(T* value,uint32_t* flags) { *value=history.rbegin()->second;*flags=history.rbegin()->first|low_flags;return true; }
+    bool Read(T* value,uint32_t* flags) {
+        if (history.empty()) return false;
+        *flags=history.rbegin()->first|low_flags;
+        if (silverpalace::CVarRestriction(*flags)) return false;
+        *value=history.rbegin()->second;
+        return true;
+    }
     void Set(const T& value,uint32_t priority) { ++writes;if(!reject)history[priority]=value; }
     void Unset(uint32_t priority) { ++unsets;if(!reject_restore)history.erase(priority); }
 };
@@ -27,6 +33,16 @@ template<class T> void Tick(Control* control, Values<T>* values, Engine<T>* engi
         [&](auto priority){engine->Unset(priority);});
 }
 int main() {
+    for (const auto& [flags, reason] : std::map<uint32_t,const char*>{
+            {0, "Could not read CVar value or flags"}, {4, "Read-only"}, {8, "Unregistered"},
+            {16, "INI placeholder (not yet registered)"}, {12, "Unregistered"}}) {
+        Control control; Values<double> values; Engine<double> engine;
+        if (flags) engine.history[0x0d000000]=1;
+        engine.low_flags |= flags;
+        Tick(&control,&values,&engine,true);
+        assert(control.failed && control.status==reason && !control.original_valid);
+        assert(!engine.writes && !engine.unsets);
+    }
     // Reusing an existing Console entry must preserve that entry on disable.
     for (uint32_t priority : {0u, 0x05000000u, 0x0d000000u, 0x0e000000u}) {
         Control control; Values<double> values; values.value=.25;

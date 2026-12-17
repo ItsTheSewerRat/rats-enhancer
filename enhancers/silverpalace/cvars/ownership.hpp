@@ -4,6 +4,13 @@
 #include <cstdint>
 
 namespace silverpalace {
+inline const char* CVarRestriction(uint32_t flags) {
+    if (flags & 0x08) return "Unregistered";
+    if (flags & 0x10) return "INI placeholder (not yet registered)";
+    if (flags & 0x04) return "Read-only";
+    return nullptr;
+}
+
 // Read/write/restore all execute on the owning engine thread. Reader returns both
 // value and complete flags; restoring a new priority removes its native history entry.
 template<class Control, class Values, class Reader, class Setter, class Unsetter>
@@ -12,7 +19,12 @@ void UpdateOverride(Control* control, Values* values, bool enabled, Reader read,
     using T = decltype(values->value);
     T current{};
     uint32_t flags = 0;
-    if (!read(&current, &flags)) { control->failed = true; control->status = "Native read failed"; return; }
+    if (!read(&current, &flags)) {
+        control->failed = true;
+        const auto reason = CVarRestriction(flags);
+        control->status = reason ? reason : "Could not read CVar value or flags";
+        return;
+    }
     values->current = current;
     if (!control->original_valid) {
         values->baseline = current;
