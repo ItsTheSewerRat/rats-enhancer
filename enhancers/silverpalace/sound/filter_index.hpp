@@ -93,8 +93,15 @@ struct FilterIndex {
         for (auto id:authored) add(id,catalog.nodes.at(id),false);
         for (const auto& [id,level]:edits)
             if (!authored.contains(id) && catalog.nodes.contains(id)) add(id,catalog.nodes.at(id),false);
-        for (const auto& [id,node]:Bundle::Filters())
-            if (!catalog.nodes.contains(id) || !catalog.nodes.at(id).type) add(id,node,true);
+        // Number indistinguishable previews in stable object ID order, even
+        // as some of them acquire live names and leave the preview list.
+        std::map<std::pair<Id,unsigned>,unsigned> variants;
+        for (const auto& [id,node]:Bundle::Filters()) {
+            const auto number=++variants[{node.output,node.type}];
+            if (catalog.nodes.contains(id) && catalog.nodes.at(id).type) continue;
+            add(id,node,true);
+            if (auto it=sources.find(id);it!=sources.end()) it->second.type+=" "+std::to_string(number);
+        }
     }
 };
 }

@@ -7,6 +7,7 @@
 namespace silverpalace::camera {
 struct ThirdPerson : StateModifier {
     static constexpr char key[] = "Camera.ThirdPerson.Enabled";
+    static constexpr char unlock_key[] = "Camera.ThirdPerson.UnlockPitch";
     struct Range {
         int close, distant;
         double At(double zoom) const { return close + (distant - close) * zoom; }
@@ -19,10 +20,13 @@ struct ThirdPerson : StateModifier {
     };
     struct Settings {
         bool fov_enabled = false, distance = false, framing = false, tilt = false;
-        bool native_combat = false, prevent_sprint = false;
+        bool native_combat = false, prevent_sprint = false, unlock_pitch = false;
         int fov = 90;
         Range length{150, 220}, height{}, side{}, pitch{};
         bool operator==(const Settings&) const = default;
+        Settings Gameplay(bool custom) const {
+            return custom ? *this : Settings{.unlock_pitch = unlock_pitch};
+        }
         bool NeedsZoom() const {
             if (distance) return length.close != length.distant;
             return (framing && (height.close != height.distant || side.close != side.distant))
@@ -32,13 +36,14 @@ struct ThirdPerson : StateModifier {
         // Compare only values the engine receives, including float rounding.
         bool SameModifier(const Settings& other, double zoom, double previous) const {
             if (previous < 0 || native_combat != other.native_combat || fov_enabled != other.fov_enabled
-                || distance != other.distance || framing != other.framing || (fov_enabled && fov != other.fov)) return false;
+                || unlock_pitch != other.unlock_pitch || distance != other.distance || framing != other.framing
+                || (fov_enabled && fov != other.fov)) return false;
             if (distance && static_cast<float>(length.At(zoom)) != static_cast<float>(other.length.At(previous))) return false;
             return !framing || (side.At(zoom) == other.side.At(previous) && height.At(zoom) == other.height.At(previous));
         }
         bool Tilting() const { return tilt && (pitch.close || pitch.distant); }
         bool Enabled() const { return prevent_sprint || Tilting() || UsesModifier(); }
-        bool UsesModifier() const { return fov_enabled || distance || framing; }
+        bool UsesModifier() const { return fov_enabled || distance || framing || unlock_pitch; }
     };
     struct Axis {
         Range Settings::*field;
@@ -162,6 +167,7 @@ struct ThirdPerson : StateModifier {
         return PrepareState(s, bindings, flags, [&](auto enable, auto set) -> const char* {
             if (cfg.fov_enabled && (!enable("bCameraFOVOverride")
                 || !set("CameraFOV", "FloatProperty", static_cast<float>(cfg.fov)))) return "FOV override unavailable";
+            if (cfg.unlock_pitch && !UnlockPitch(enable, set)) return "Camera pitch limits unavailable";
             if (!cfg.distance && !cfg.framing) return nullptr;
             const double t = cfg.NeedsZoom() ? std::clamp(zoom, 0., 1.) : 0.;
             const double length = cfg.distance ? cfg.length.At(t) : 0.;

@@ -32,7 +32,7 @@ struct FirstPerson : StateModifier {
                 || !enable("bActorOffsetOverride") || !set("ActorOffset", "StructProperty", ActorOffset(settings))
                 || !enable("bSpringArmLengthOverride") || !set("SpringArmLength", "FloatProperty", 0.f)
                 || !enable("bCameraFOVOverride") || !set("CameraFOV", "FloatProperty", static_cast<float>(settings.fov))
-                || !enable("bPitchLimitOverride") || !set("PitchLimit", "StructProperty", std::array{-89.9, 89.9}))
+                || !UnlockPitch(enable, set))
                 return "First-person camera fields not recognized";
             // The attachment provides head translation. Do not smooth that movement a second time.
             for (const auto* axis : {"Horizontal", "Vertical", "Rot"}) {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 #pragma once
-#include "discovery.hpp"
+#include "vocabulary.hpp"
 #include <memory>
 #include <cctype>
 
@@ -121,16 +121,21 @@ struct RouteIndex {
             // Preserve the trigger context even when a play event spans different buses.
             const bool detail=!n.Bus() && !output.empty() && event.size()>output.size()
                 && event[output.size()]=='_' && ShortId(event.substr(0,output.size()))==row.output;
-            row.label=Readable(detail ? event : output);
+            row.label=detail ? Readable(event) : BusTitle(output);
             if (!n.Bus() && !detail && !event.empty() && event!="AKE_Play" && ShortId(event)!=row.output) {
-                const auto context=Context(event);
+                auto context=MovementDetail(event,output);
+                if (context.empty()) context=Context(event);
+                // The trigger and its output often refer to the same character.
+                const auto separator=row.label.rfind(" / ");
+                if (separator!=std::string::npos && output.size()>=4 && output.substr(output.size()-4,2)=="_C" &&
+                    context.starts_with(std::string_view(row.label).substr(separator+3))) row.label.resize(separator);
                 if (!context.empty() && row.label.find(context)==std::string::npos)
                     row.label=row.label.empty() ? context : context+" / "+row.label;
             }
             if (row.label.empty()) row.label=n.Type();
             else if (!n.Bus()) row.label+=" / "+std::string(n.Type());
             row.terms=row.label+" "+std::to_string(id)+" "+n.Type()+" "+std::string(output);
-            if (detail) row.terms+=" "+Readable(output);
+            row.terms+=" "+Readable(output)+(detail ? " "+BusTitle(output) : "");
             for (auto e:events) row.terms+=" "+Label(e)+" "+Readable(Name(e));
             for (auto media:n.sources) row.terms+=" "+std::to_string(media);
             for (const auto& [field,inputs]:n.inputs) for (auto input:inputs) row.terms+=" "+Label(input);
@@ -215,12 +220,24 @@ struct RouteIndex {
 // parent. No UI grouping ever changes the bank's actual parent graph.
 struct MixerIndex {
     struct Entry {
-        std::string name, terms;
+        std::string name, title, terms;
         std::vector<Id> groups, leaves;
         Id parent=0;
+        Category category=Category::other;
+        bool battle=false;
+        const char* NamingNote() const {
+            if (name.starts_with("Mon_Mob_ME_") || name=="Mon_Mob_ME") return "\nME is interpreted as elite. The game does not spell it out.";
+            if (name.starts_with("Mon_Mob_MN_") || name=="Mon_Mob_MN") return "\nMN is interpreted as normal. The game does not spell it out.";
+            return "";
+        }
+        bool Includes(Category filter) const {
+            return filter==Category::all || category==filter || (filter==Category::combat && battle);
+        }
     };
     std::map<Id,Entry> entries;
-    std::vector<Id> sections, outputs, order;
+    std::vector<Id> sections, order;
+    std::array<std::vector<Id>,categories.size()> roots;
+    std::vector<Id> combatExtras, searchable;
     size_t revision=0, named=0;
     bool flat=false;
 
@@ -235,7 +252,7 @@ struct MixerIndex {
             if (it==names.end() || ShortId(it->second)!=id) continue;
             auto& e=entries[id];
             e.name=it->second;
-            e.terms=RouteIndex::Words(e.name+" "+Readable(e.name)+" "+std::to_string(id));
+            e.title=BusTitle(e.name);
             ++named;
         }
         // While Init is absent, browse confirmed outputs without pretending
@@ -256,32 +273,76 @@ struct MixerIndex {
             for (auto child:list)
                 (children.contains(child) ? e.groups : e.leaves).push_back(child);
         }
-        const auto append=[&](auto&& self,Id id,unsigned depth)->void {
-            if (depth>=128) return;
-            order.push_back(id);
-            for (auto child:entries.at(id).groups) self(self,child,depth+1);
-        };
-        // Preserve the project's root mix order and put technical outputs
-        // outside the content list. No game-specific group IDs are required.
         for (auto root:children[0]) {
-            const auto& master=entries.at(root);
-            if (flat) { order.push_back(root); continue; }
-            if (master.name!="Master Audio Bus") {
-                if (c.buses.at(root)) append(append,root,0);
-                else outputs.push_back(root);
-                continue;
-            }
-            outputs.push_back(root);
-            for (auto id:master.groups) {
+            if (entries.at(root).name!="Master Audio Bus") continue;
+            for (auto id:entries.at(root).groups) {
                 const auto& mix=entries.at(id);
-                if (mix.name=="Auxiliary" || mix.groups.empty()) outputs.push_back(id);
-                else sections.push_back(id);
+                if (mix.name!="Auxiliary" && !mix.groups.empty()) sections.push_back(id);
             }
         }
-        std::sort(sections.begin(),sections.end());
-        for (auto id:sections)
-            for (auto child:entries.at(id).groups) append(append,child,0);
-        if (sections.empty() && order.empty()) order=outputs;
+
+        // Project the real hierarchy into sections. Splitting a branch here
+        // changes only where it appears, never its parent, effects or volume.
+        const auto classify=[&](auto&& self,Id id,unsigned depth)->void {
+            if (depth>=128) return;
+            auto& e=entries.at(id);
+            const auto* parent=e.parent ? &entries.at(e.parent) : nullptr;
+            const bool output=e.name=="Master Audio Bus" || e.name=="VO_External_Bus" ||
+                (parent && parent->name=="Master Audio Bus");
+            const auto inherited=parent ? parent->category : Category::other;
+            const bool content=parent && std::find(sections.begin(),sections.end(),e.parent)!=sections.end();
+            e.category=output ? Category::routing : CategoryFor(e.name,content ? Category::other : inherited);
+            e.battle=e.category!=Category::routing && (e.category==Category::combat ||
+                (parent && parent->battle) || BattleCue(e.name));
+            if (!parent || e.category!=inherited)
+                roots[static_cast<size_t>(e.category)].push_back(id);
+            if (e.battle && e.category!=Category::combat && (!parent || !parent->battle))
+                combatExtras.push_back(id);
+
+            // Only index the primary term of compound headings. Searching
+            // "dialogue" should not return every shout in Voices & dialogue.
+            const std::string_view heading=categories[static_cast<size_t>(e.category)];
+            e.terms=RouteIndex::Words(e.name+" "+e.title+" "+Readable(e.name)+" "+std::to_string(id)+" "+
+                std::string(heading.substr(0,heading.find(" & "))));
+            if (e.battle) e.terms+=" combat battle";
+            if (e.name.starts_with("Char_Skill_Guns")) e.terms+=" firearms gunfire";
+            if (e.name.starts_with("Imp_Firearm")) e.terms+=" bullets impacts";
+            if (e.name.starts_with("Imp_Hit")) e.terms+=" physical hits";
+            if (e.name.starts_with("Char_Skill_") && e.name.find("_Ult")!=e.name.npos) e.terms+=" ultimate";
+            if (e.name.starts_with("Item_Vehicle_Horse_Step")) e.terms+=" horse footsteps";
+            if (e.name.starts_with("Imp_Firearm_Gun")) e.terms+=" gunshot hits";
+            if (e.name.starts_with("Imp_Hit_Punch") || e.name.starts_with("Imp_Hit_Cut")) e.terms+=" melee";
+            if (e.name.starts_with("Char_Skill_Atk_")) e.terms+=" normal attacks";
+            if (e.name.starts_with("Char_Skill_Guns_") && e.name.find("_Shoot")!=e.name.npos)
+                e.terms+=" shots shooting";
+            if (e.name.starts_with("Char_Mov_Step")) e.terms+=" footsteps";
+            if (flat || (e.category!=Category::routing && (!e.groups.empty() || !e.leaves.empty())))
+                order.push_back(id);
+            searchable.push_back(id);
+            for (auto child:e.groups) self(self,child,depth+1);
+            for (auto child:e.leaves) self(self,child,depth+1);
+        };
+        for (auto root:children[0]) classify(classify,root,0);
+        std::stable_sort(combatExtras.begin(),combatExtras.end(),[&](Id a,Id b) {
+            return entries.at(a).category<entries.at(b).category;
+        });
+    }
+    // Resolve a search hit to the same group and target as the element picker.
+    bool Leaf(Id id) const {
+        const auto& e=entries.at(id);
+        return e.parent && e.groups.empty() && e.leaves.empty();
+    }
+    // A group hit already exposes its direct elements in the picker. Surface
+    // individual leaves here when only they match (e.g. login music or C04).
+    std::vector<Id> Find(Category filter,std::string_view query) const {
+        std::vector<Id> result;
+        for (auto id:searchable) {
+            const auto& e=entries.at(id);
+            if (!e.Includes(filter) || !Matches(id,query)) continue;
+            if (Leaf(id) && entries.at(e.parent).Includes(filter) && Matches(e.parent,query)) continue;
+            result.push_back(id);
+        }
+        return result;
     }
     bool Matches(Id id,std::string_view text) const {
         const auto& terms=entries.at(id).terms;

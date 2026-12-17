@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 bool DrawCamera(reshade::api::effect_runtime*, const char* search) {
-    constexpr std::string_view keywords = "Camera Third person zoom range distance shoulder prevent sprint zoom view tilt pitch angle framing use game camera in combat exploration First person first-person view FOV field of view height character head Disable character dithering fade transparency player NPC";
+    constexpr std::string_view keywords = "Camera Third person zoom range distance shoulder prevent sprint zoom unlock vertical camera angle pitch limits look up down view tilt framing use game camera in combat exploration First person first-person view FOV field of view height character head Disable character dithering fade transparency player NPC Photo mode screenshots RenoDX SDR HDR PNG EXR";
     if (*search && std::search(keywords.begin(), keywords.end(), search, search + std::strlen(search),
         [](unsigned char a, unsigned char b) { return std::tolower(a) == std::tolower(b); }) == keywords.end()) return false;
     const std::lock_guard lock(probe::callback_mutex);
@@ -23,8 +23,10 @@ bool DrawCamera(reshade::api::effect_runtime*, const char* search) {
         }
     }
     rats::ui::StatusText(dispatch.thread ? view::status.c_str() : runtime_status.load());
-    ImGui::SeparatorText("Third-person camera");
     namespace third = camera_controls::third;
+    DrawFeature(UnlockPitch, "Look almost straight up or down (±89.9°) with the default or custom camera. Camera collision stays enabled.");
+    if (third::settings.unlock_pitch && !third::enabled && !view::enabled) rats::ui::StatusText(third::status);
+    ImGui::SeparatorText("Third-person camera");
     DrawFeature(ThirdPerson, "Customize the gameplay camera. First person takes precedence while enabled.");
     if (third::enabled) {
         auto& cfg = third::settings;
@@ -67,7 +69,7 @@ bool DrawCamera(reshade::api::effect_runtime*, const char* search) {
                               [&] { range.Reset(false, defaults.*axis.field, distance); });
             ImGui::PopID();
         }
-        if (ImGui::Button("Reset third-person settings")) { cfg = {}; changed = true; }
+        if (ImGui::Button("Reset third-person settings")) { cfg = cfg.Gameplay(false); changed = true; }
         if (changed) {
             third::Config(kConfigSection, true);
             third::next_check = GetTickCount64() + 80;
@@ -79,5 +81,29 @@ bool DrawCamera(reshade::api::effect_runtime*, const char* search) {
     ImGui::SeparatorText("Camera fade");
     DrawFeature(CharacterDithering, "Suppress camera dithering for the player and other characters. Camera collision stays enabled.");
     rats::ui::StatusText(dispatch.thread ? camera_controls::status.c_str() : runtime_status.load());
+    if (photo_mode::available.load()) {
+        ImGui::SeparatorText("Photo mode");
+        bool save = photo_mode::enabled.load();
+        if (ImGui::Checkbox("Save SDR, HDR and EXR photos", &save)) {
+            photo_mode::enabled.store(save);
+            rats::config::Set(kConfigSection, photo_mode::enabled_key, save);
+        }
+        ImGui::SetItemTooltip("Press Save in the photo preview to keep the SDR PNG, HDR PNG and original EXR together in the game's Pictures album.");
+        if (save) {
+            bool ambiguous = false;
+            const auto nits = photo_mode::Settings(&ambiguous);
+            if (ambiguous) {
+                int preset = photo_mode::preset.load();
+                ImGui::TextUnformatted("Match your active RenoDX preset");
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                if (ImGui::Combo("##photo_preset", &preset, "Select a preset\0Preset 1\0Preset 2\0Preset 3\0")) {
+                    photo_mode::preset.store(preset);
+                    rats::config::Set(kConfigSection, photo_mode::preset_key, preset);
+                }
+            }
+            if (nits.Valid()) ImGui::TextDisabled("Game white %.0f nits   Peak %.0f nits", nits.white, nits.peak);
+            else rats::ui::StatusText("Waiting for RenoDX brightness settings");
+        }
+    }
     return true;
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "../engine.hpp"
+#include "ownership.hpp"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -76,7 +77,7 @@ inline bool Validate(const Variable& variable, uint32_t* flags) {
     uintptr_t table = 0;
     return Read(variable.address, &table, sizeof(table)) && table == variable.table
         && Slot(variable.address, 0x88) == variable.setter && Slot(variable.address, 0x90) == variable.unsetter
-        && Read(variable.address + 0x18, flags, sizeof(*flags)) && !(*flags & 0x1c);
+        && Read(variable.address + 0x18, flags, sizeof(*flags)) && !CVarRestriction(*flags);
 }
 inline bool Utf8(const wchar_t* data, int length, std::string* out) {
     out->clear();

@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT
+#include "../cvars/nub.hpp"
+
 struct PersonalCVarPreset {std::string name,setup;};
 void StorePersonalPreset(size_t index,const PersonalCVarPreset* preset){
   const auto key="Preset."+std::to_string(index);
@@ -45,7 +47,9 @@ void DrawCVarPresets(std::string* message){
         break;
       }
     }
-
+    if(active=="Custom" && (current_preset_key.empty() || current_preset_key=="builtin.nub")
+        && ParseCVarSetup(kNubPreset,&rows,&error))
+      classify("Nub",current_preset_key=="builtin.nub");
   }
   std::string display=active;
   const bool modified=display.ends_with(" (modified)");
@@ -109,6 +113,12 @@ void DrawCVarPresets(std::string* message){
   }
   if(ImGui::SmallButton("Save preset")){name[0]=0;rename=false;ImGui::OpenPopup("Name preset");}
   ImGui::SetItemTooltip("%s",i18n::Tr("Save preset"));
+  if(ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + ImGui::CalcTextSize("Nub preset").x
+      + 2 * ImGui::GetStyle().FramePadding.x <= ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x)
+    ImGui::SameLine();
+  if(ImGui::SmallButton("Nub preset") && ParseCVarSetup(kNubPreset,&cvar_dialog.pending,message,&cvar_dialog.layout))
+    cvar_dialog.Open("Preset by Nub",true,-1,"builtin.nub");
+  ImGui::SetItemTooltip("Review Nub's graphics and mouse settings, including depth of field.");
   if(ImGui::BeginPopupModal(i18n::Label("Name preset"),nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
     ImGui::InputText(i18n::Label("Name"),name,sizeof(name));
     std::string label=name;
