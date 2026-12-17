@@ -43,6 +43,7 @@
 #include "sound/filter_index.hpp"
 #include "ui/native.hpp"
 #include "ui/resolutions.hpp"
+#include "dialogue/runtime.hpp"
 #include "ui/widgets/catalog.hpp"
 #include "ui/widgets/input.hpp"
 #include "ui/widgets/focus.hpp"
@@ -65,6 +66,7 @@ const char* Items(const char* text) { return text; }
 #include "dispatch.inl"
 #include "menu/editor.inl"
 #include "menu/camera.inl"
+#include "menu/dialogue.inl"
 #include "menu/sound.inl"
 #include "menu/ui.inl"
 std::unordered_set<reshade::api::effect_runtime*> active_runtimes;
@@ -81,9 +83,10 @@ void Draw(reshade::api::effect_runtime* runtime) {
         InitializeRuntime();
     }
     static rats::ui::PageMenu menu;
-    static constexpr std::array<rats::ui::GamePage, 4> pages{{
+    static constexpr std::array<rats::ui::GamePage, 5> pages{{
         {{"UI", 0x27B5AE, true}, DrawUI},
         {{"Camera", 0xA58CEB, true}, DrawCamera},
+        {{"Dialogue", 0x72BA72, true}, DrawDialogue},
         {{"Sound", 0xE77D71, true}, DrawSound},
         {{"CVars", 0xF5A524, true}, DrawCVars},
     }};
@@ -108,6 +111,7 @@ void Init(reshade::api::effect_runtime* runtime) {
     const std::lock_guard lock(probe::callback_mutex);
     active_runtimes.insert(runtime);
     runtime_active.store(true);
+    dialogue::active = true;
     static bool loaded = false;
     if (!loaded) {
         loaded = true;
@@ -121,6 +125,7 @@ void Init(reshade::api::effect_runtime* runtime) {
         rats::config::Get(kConfigSection, "CVar.EditorEnabled", enabled);
         editor_enabled.store(enabled);
         LoadCVars();
+        LoadDialogueSettings();
         LoadUISettings();
         for (auto& feature : features) {
             rats::config::Get(kConfigSection, feature.shortcut_key.c_str(), feature.chord);
@@ -161,6 +166,7 @@ void Destroy(reshade::api::effect_runtime* runtime) {
     }
     if (active_runtimes.empty()) sound_controls::Restore();
     runtime_active.store(!active_runtimes.empty());
+    dialogue::active = !active_runtimes.empty();
     if (active_runtimes.empty()) cvar_pending = true;
 }
 void Present(reshade::api::effect_runtime* runtime) {
@@ -171,6 +177,12 @@ void Present(reshade::api::effect_runtime* runtime) {
         if (!lock.owns_lock()) return;
         InitializeRuntime();
         windowed::Install();
+        static const char* last_dialogue_status = nullptr;
+        const auto dialogue_status = dialogue::milliseconds.load() ? dialogue::status.load() : nullptr;
+        if (dialogue_status != last_dialogue_status) {
+            if (dialogue_status) lines.emplace_back(std::string("Dialogue: ") + dialogue_status);
+            last_dialogue_status = dialogue_status;
+        }
         if (!active_runtimes.empty()) sound_controls::Refresh();
         FlushShortcutSettings();
         for (size_t i = 0; i < 32 && runtime_log_index < runtime_log.size(); ++i)
@@ -212,6 +224,7 @@ void detach(HMODULE) {
     silverpalace::windowed::window.store(nullptr);
     silverpalace::hdr::Unregister();
     silverpalace::runtime_active.store(false);
+    silverpalace::dialogue::active = false;
     silverpalace::cvar_pending = true;
     if (!silverpalace::hook_installed) rats::inline_hook::ReleaseUnusedReservation();
     reshade::unregister_overlay(addon::name, silverpalace::Draw);

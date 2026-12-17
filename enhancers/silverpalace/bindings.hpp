@@ -56,9 +56,17 @@ struct ResolutionFunctions {
     uintptr_t list = 0, to_integer = 0, absolute = 0, number_type = 0, length = 0, substring = 0;
     bool Complete() const { return list && to_integer && absolute && number_type && length && substring; }
 };
+struct DialogueFunctions {
+    uintptr_t pcall = 0, xpcall = 0, select = 0, next = 0, rawset = 0, rawget = 0;
+    uintptr_t ipairs = 0, gmatch = 0, io_close = 0, io_lines = 0;
+    bool Complete() const {
+        return pcall && xpcall && select && next && rawset && rawget && ipairs && gmatch && io_close && io_lines;
+    }
+};
 struct Bindings {
     Range code, data;
     ResolutionFunctions resolutions;
+    DialogueFunctions dialogue;
     uintptr_t tls_index = 0, sinks = 0, predicate = 0, release_string = 0;
     uintptr_t get_opacity = 0, set_opacity = 0, visibility = 0;
     uintptr_t hover = 0, focus = 0, descendants = 0;
@@ -104,6 +112,8 @@ struct Bindings {
         };
         unsigned widgets = 0, lua = 0, tables = 0;
         resolutions = {};
+        dialogue = {};
+        bool duplicate_dialogue_function = false;
         bool duplicate_resolution_function = false;
         navigation.clear(); in_fight.clear(); ignore_dither.clear();
         add_view.clear(); remove_view.clear(); zoom_info.clear(); view_states = {}; view_tag = 0;
@@ -161,6 +171,22 @@ struct Bindings {
                 if (named(i, "type") && nearby("tointeger") && nearby("tan")) record(resolutions.number_type);
                 if (named(i, "sub") && nearby("reverse") && nearby("upper")) record(resolutions.substring);
                 if (named(i, "len") && nearby("gsub") && nearby("lower")) record(resolutions.length);
+                const auto dialogue_method = [&](uintptr_t& slot) {
+                    if (slot && slot != words[i+1]) duplicate_dialogue_function = true;
+                    slot = words[i+1];
+                };
+                if (named(i, "pcall") && nearby("xpcall") && nearby("ipairs")) dialogue_method(dialogue.pcall);
+                if (named(i, "xpcall") && nearby("pcall") && nearby("rawget")) dialogue_method(dialogue.xpcall);
+                if (named(i, "select") && nearby("pcall") && nearby("rawset")) dialogue_method(dialogue.select);
+                if (named(i, "next") && nearby("pcall") && nearby("pairs")) dialogue_method(dialogue.next);
+                if (named(i, "rawset") && nearby("pcall") && nearby("rawget")) dialogue_method(dialogue.rawset);
+                if (named(i, "rawget") && nearby("pcall") && nearby("rawset")) dialogue_method(dialogue.rawget);
+                if (named(i, "ipairs") && nearby("pairs") && nearby("pcall")) dialogue_method(dialogue.ipairs);
+                if (named(i, "gmatch") && nearby("gsub") && nearby("sub")) dialogue_method(dialogue.gmatch);
+                if (named(i, "close") && named(i+2, "flush") && named(i+4, "input") && named(i+6, "lines")) {
+                    dialogue_method(dialogue.io_close);
+                    if (code.Contains(words[i+7])) dialogue.io_lines = words[i+7];
+                }
             }
             const bool fight = named(i, "IsInFight") && nearby("IsRoleManagerFsmActivated") && nearby("IsRoleManagerReady");
             const bool focus_widget = named(i, "GetCurrentFocusWidget") && nearby("HandleVirtualCursorBeforeTravel");
@@ -225,6 +251,7 @@ struct Bindings {
             }
         }
         if (duplicate_resolution_function) resolutions = {};
+        if (duplicate_dialogue_function) dialogue = {};
         if (tables) sinks = callback;
     }
 };

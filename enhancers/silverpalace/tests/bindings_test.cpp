@@ -633,6 +633,8 @@ void CheckFile(const wchar_t* path) {
     };
     const auto result = Discover(base, read, [](uintptr_t) { return false; });
     assert(result.resolutions.Complete());
+    assert(result.dialogue.Complete());
+    std::puts("Dialogue Lua library registrations verified");
     std::puts("Windowed resolution selector and Lua library registrations verified");
     unsigned tables = 0;
     for (auto i = result.data.begin + 80; i + 112 < result.data.end; i += 8) {

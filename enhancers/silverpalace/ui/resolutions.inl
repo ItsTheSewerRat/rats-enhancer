@@ -5,6 +5,7 @@ std::atomic<HWND> window{};
 std::atomic<uint64_t> last_screen{};
 
 int List(void* state) {
+    dialogue::player.Connect(state);
     return lua.Query(state, window.load(), resolutions::MonitorSize, [](SIZE screen, unsigned count) {
         const auto key = (static_cast<uint64_t>(screen.cx) << 32) | static_cast<uint32_t>(screen.cy);
         if (last_screen.exchange(key) == key) return;
@@ -30,6 +31,7 @@ void Install() {
         HMODULE pinned = nullptr;
         if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
                 reinterpret_cast<LPCWSTR>(&List), &pinned)) return;
+        if (const auto error = dialogue::player.Bind(engine::bindings, lua)) dialogue::status = error;
         MH_STATUS status = MH_UNKNOWN;
         if (rats::inline_hook::Change(functions.list, &lua.original, &List, true, &status)) {
             runtime_log.emplace_back("Windowed resolutions: native selector ready");
@@ -38,6 +40,9 @@ void Install() {
         lua.original = nullptr;
         failure = MH_StatusToString(status);
     }
-    if (attempts == 10) runtime_log.emplace_back(std::string("Windowed resolutions: using game defaults. ") + failure);
+    if (attempts == 10) {
+        runtime_log.emplace_back(std::string("Windowed resolutions: using game defaults. ") + failure);
+        dialogue::status = "Game settings callback unavailable";
+    }
 }
 }
