@@ -115,12 +115,12 @@ bool DrawFilters() {
             row(selected,item->second.initial,bus ? "Group bus" : "Selected object",false,false);
         for (auto id:filters.Parents(catalog,selected)) {
             const auto& parent=filters.sources.at(id);
-            row(id,parent.game,"Shared / "+std::string(Name(parent.output))+" / "+parent.type,false,parent.cached);
+            row(id,parent.game,"Shared / "+BusTitle(Name(parent.output))+" / "+parent.type,false,parent.cached);
         }
         for (auto id:sources) {
             if (id==selected) continue;
             const auto& source=filters.sources.at(id);
-            row(id,source.game,source.cached ? std::string(Name(source.output))+" / "+source.type : Title(id),true,source.cached);
+            row(id,source.game,source.cached ? BusTitle(Name(source.output))+" / "+source.type : Title(id),true,source.cached);
         }
         ImGui::EndTable();
     }

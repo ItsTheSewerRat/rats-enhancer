@@ -157,6 +157,50 @@ void CheckBundledRouting() {
     tree.Rebuild(bank,*names);
     assert(tree.named==1122 && tree.named==bank.buses.size() && tree.order.size()==185);
     assert(tree.entries.at(ShortId("Char_Mov_SP")).groups.size()==4);
+    // Each bus stays reachable exactly once in the main view, including
+    // technical outputs and the direct elements in the target picker.
+    std::set<Id> reached;
+    std::set<std::string> titles;
+    const auto visit=[&](auto&& self,Id id,Category category)->void {
+        const auto& e=tree.entries.at(id);
+        assert(e.category==category && category!=Category::other);
+        assert(reached.insert(id).second && e.parent==bank.buses.at(id));
+        assert(!e.title.empty() && e.title.find('_')==std::string::npos && titles.insert(e.title).second);
+        for (auto child:e.groups) if (tree.entries.at(child).category==category) self(self,child,category);
+        for (auto leaf:e.leaves) self(self,leaf,category);
+    };
+    for (size_t i=1;i<tree.roots.size();++i)
+        for (auto id:tree.roots[i]) visit(visit,id,static_cast<Category>(i));
+    assert(reached.size()==bank.buses.size() && tree.searchable.size()==reached.size());
+    const auto has=[&](Category view,std::string_view text,std::string_view raw) {
+        const auto hits=tree.Find(view,RouteIndex::Words(text));
+        return std::find(hits.begin(),hits.end(),ShortId(raw))!=hits.end();
+    };
+    assert(has(Category::combat,"combat foley","Char_Skill_FoleyCombat"));
+    assert(has(Category::combat,"normal gunshots","Char_Skill_Guns_Normal_Shoot"));
+    assert(has(Category::combat,"heavy bullet impacts","Imp_Firearm_Gun_Hvy"));
+    assert(has(Category::combat,"Cynthia heavy attacks","Char_Skill_Atk_Hvy_C04"));
+    assert(has(Category::combat,"C30","Char_Skill_Atk_Hvy_C30"));
+    assert(has(Category::combat,"boss skills","Mon_Boss_Skill"));
+    assert(has(Category::combat,"elite enemy skills","Mon_Mob_ME_Skill"));
+    assert(has(Category::enemies,"normal projectiles","Mon_Mob_MN_Skill_Launch"));
+    assert(has(Category::voices,"elite shouts","Mon_Mob_ME_Shout"));
+    assert(has(Category::enemies,"Mon_Mob_MN","Mon_Mob_MN"));
+    assert(has(Category::combat,"shouts","VO_Game_Battle_Char_Shout"));
+    assert(has(Category::voices,"combat shouts","VO_Game_Battle_Char_Shout"));
+    assert(!has(Category::voices,"dialogue","VO_Game_Battle_Char_Shout"));
+    assert(has(Category::combat,"music","Mus_Battle"));
+    assert(!has(Category::combat,"login","Mus_Login"));
+    assert(has(Category::music,"login","Mus_Login"));
+    assert(!has(Category::ambience,"login","Mus_Login"));
+    assert(has(Category::movement,"footsteps","Char_Mov_Step"));
+    assert(has(Category::movement,"Char_Mov_SP_C16","Char_Mov_SP_C16"));
+    assert(has(Category::movement,"Morgane","Char_Mov_SP_C17"));
+    assert(has(Category::movement,"Susan","Char_Mov_SP_C21"));
+    assert(has(Category::all,std::to_string(ShortId("Char_Mov_SP_C04_Pets")),"Char_Mov_SP_C04_Pets"));
+    assert(tree.Leaf(ShortId("Mus_Login")) && !tree.Leaf(ShortId("Mus")));
+    assert(tree.entries.at(ShortId("Mus_Battle")).parent==ShortId("Mus_Global"));
+    assert(tree.entries.at(ShortId("Char_Skill_Atk_Hvy_C31")).title=="Heavy attacks / Character C31");
     assert(names->at(ShortId("AKE_Play_Mus_Login"))=="AKE_Play_Mus_Login");
     assert(bank.effects.size()==244);
     for (const auto& [id,n]:bank.nodes) assert(n.Bus() && n.sources.empty());
@@ -305,7 +349,14 @@ void CheckGroupDiscovery() {
     assert(tree.entries.at(leaf).parent==branch && tree.entries.at(branch).leaves==std::vector{leaf});
     assert(tree.entries.at(branch).name=="Chimes_NewSeason" && !tree.entries.contains(other));
     assert(tree.Matches(leaf,"season character") && tree.Matches(leaf,"c32 chimes"));
+    assert(tree.entries.at(leaf).category==Category::other);
+    assert(BusTitle("Char_Skill_Guns_NewMode")=="Gunfire / New Mode");
+    assert(BusTitle("Char_Skill_Gunsmith")!="Gunfire");
     assert(Readable("Atk_Hvy")=="Heavy Attack");
+    assert(MovementDetail("Char_Mov_CMid_Boots_Step_Run_Metal","Char_Mov_Step_Run")=="Metal / Boots (Medium)");
+    assert(MovementDetail("Char_Mov_CMid_Boots_Step_Run_Metal","Char_Mov_Step_Walk").empty());
+    assert(MovementDetail("Char_Mov_CHvy_Leather_TDown_Grass_Lit","Char_Mov_TDown_Lit")=="Grass / Leather (Heavy)");
+    assert(MovementDetail("Char_Foley_CLit_3C_Cloth_Wall_Enter","Char_Foley_3C_Mid")=="Wall Enter / Cloth (Light)");
     bank.buses.at(leaf)=bank.buses.at(branch)=bank.buses.at(other)=0;
     tree.Rebuild(bank,names);
     assert(tree.flat && !tree.entries.at(leaf).parent && tree.order.size()==3);
@@ -373,7 +424,7 @@ void CheckAudioBrowser() {
     bank.nodes[101].sources.insert(12345678);
     ++bank.revision;
     index.Index(bank);
-    assert(index.rows.at(101).label=="Character 01 Skill Gunfire Normal Shoot / Sound");
+    assert(index.rows.at(101).label=="Normal gunshots / Munin (C01) / Sound");
     bank.nodes[102].type=5;
     bank.nodes[102].parent=103;
     bank.nodes[102].events.insert(attack);
@@ -382,7 +433,7 @@ void CheckAudioBrowser() {
     ++bank.revision;
     index.Index(bank);
     assert(index.rows.at(101).owner==102);
-    assert(index.rows.at(101).label=="Character 01 Skill Attack 1 / Character 01 Skill Gunfire Normal Shoot / Sound");
+    assert(index.rows.at(101).label=="Munin (C01) / Skill Attack 1 / Normal gunshots / Sound");
     assert(index.grouped.at(103).contains(attack));
     for (auto id:{gun,foley,hits}) {
         bank.nodes[id].type=8;
@@ -395,7 +446,7 @@ void CheckAudioBrowser() {
     ++bank.revision;
     index.Index(bank);
     assert(index.rows.at(101).parent==gun && index.rows.at(101).owner==102);
-    assert(index.rows.at(103).label=="Character 01 Skill / Actor-mixer");
+    assert(index.rows.at(103).label=="Munin (C01) / Skill / Actor-mixer");
     bank.nodes[410].type=7;
     bank.nodes[410].output=foley;
     bank.changed.insert(410);
@@ -407,6 +458,7 @@ void CheckAudioBrowser() {
     assert(index.Elements(foley,"12345678",bank,{}).empty());
     assert(index.Elements(gun,"atk1 c01",bank,{})==std::vector<Id>{101});
     assert(index.Elements(gun,"gunfire",bank,{})==std::vector<Id>{101});
+    assert(index.Elements(gun,"munin gunshots",bank,{})==std::vector<Id>{101});
     // A single event plays objects on unrelated outputs, including two sounds
     // under different parents on the same bus. Only their routes name them.
     bank.nodes[105].type=2;
@@ -418,7 +470,7 @@ void CheckAudioBrowser() {
     bank.changed={105,106};
     ++bank.revision;
     index.Index(bank);
-    assert(index.rows.at(105).label=="Character 01 Skill Attack 1 / "+Readable(names->at(foley))+" / Sound");
+    assert(index.rows.at(105).label=="Munin (C01) / Skill Attack 1 / Combat foley / Sound");
     assert(index.rows.at(101).label==index.rows.at(106).label);
     assert(index.rows.at(101).variant==1 && index.rows.at(106).variant==2);
     assert(index.Elements(foley,"atk1",bank,{})==std::vector<Id>{105});
@@ -581,6 +633,8 @@ void CheckFile(const wchar_t* path) {
     };
     const auto result = Discover(base, read, [](uintptr_t) { return false; });
     assert(result.resolutions.Complete());
+    assert(result.dialogue.Complete());
+    std::puts("Dialogue Lua library registrations verified");
     std::puts("Windowed resolution selector and Lua library registrations verified");
     unsigned tables = 0;
     for (auto i = result.data.begin + 80; i + 112 < result.data.end; i += 8) {

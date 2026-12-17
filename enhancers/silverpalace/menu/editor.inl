@@ -35,7 +35,7 @@ void ResetGraphicsControl(size_t index) {
 }
 void SaveUISettings();
 void WidgetConfig(bool load, bool changed_only = false);
-enum Feature { FirstPerson, CharacterDithering, AudioMix, ThirdPerson };
+enum Feature { FirstPerson, CharacterDithering, AudioMix, ThirdPerson, UnlockPitch };
 constexpr int kFeatureHotkeyBase = kWholeUiHotkey + 1;
 struct FeatureToggle {
     const char* label;
@@ -64,6 +64,9 @@ FeatureToggle features[]{
     }},
     {"Enable audio mix", sound::AudioPreset::key, &sound_controls::mix.enabled, sound_controls::ApplyPreset, false},
     {"Third person", camera::ThirdPerson::key, &camera_controls::third::enabled, [] {
+        camera_controls::third::next_check = 0;
+    }},
+    {"Unlock vertical camera angle", camera::ThirdPerson::unlock_key, &camera_controls::third::settings.unlock_pitch, [] {
         camera_controls::third::next_check = 0;
     }},
 };
@@ -121,7 +124,7 @@ void DrawFeature(Feature id, const char* tooltip) {
     ImGui::PopID();
 }
 
-void DrawPresetDescription(size_t) {} // No game-specific preset collection.
+void DrawPresetDescription(size_t) {}
 #include <rats/cvars/share.inl>
 #include "presets.inl"
 #include <rats/cvars/editor.inl>

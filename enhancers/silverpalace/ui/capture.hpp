@@ -35,6 +35,11 @@ struct Identity {
     uintptr_t type;
     bool operator==(const Identity&) const = default;
 };
+struct PhotoScreen {
+    Identity service{}, photo{}, panel{}, viewport{};
+    uint64_t request{}, listener{};
+    bool operator==(const PhotoScreen&) const = default;
+};
 struct Property { std::string type; int32_t offset = 0, size = 0; uintptr_t owner = 0; uint64_t flags = 0; };
 struct Array { uintptr_t data; int32_t count, capacity; };
 struct RootBinding {
@@ -345,6 +350,92 @@ public:
         return result;
     }
 
+    // The photo panel can be created long after the HUD was resolved.
+    // Reuse only the reflection roots and collect current instances on demand.
+    void BeginPhotoBinding(const Session* source) {
+        photo_only_ = true;
+        if (source && source->root_scan_complete_ && source->image_ == image_
+            && CheckPair(source->array_address_, source->pool_address_, source->case_names_))
+            stage_ = Stage::Objects;
+    }
+
+    const std::vector<Range>& PhotoRanges() const { return ranges_; }
+
+    struct AlbumStatus { bool visible{}, saving{}, success{}; };
+    std::optional<AlbumStatus> Album(const PhotoScreen& shot) {
+        BeginWidgetRead();
+        Object object{};
+        const auto root = MainWidget();
+        if (!root || !Live(shot.photo, &object) || object.outer != root->manager_header.outer) return {};
+        const auto& fields = Properties(shot.photo.type);
+        const auto flag = [&](const char* name, uint8_t* value) {
+            const auto field = fields.find(name);
+            return field != fields.end() && field->second.type == "BoolProperty" && field->second.size == 1 &&
+                   Value(shot.photo.address + field->second.offset, value);
+        };
+        uint8_t saving{}, success{};
+        if (!flag("bSavingPhoto", &saving) || !flag("bLastSaveSuccess", &success)) return {};
+        AlbumStatus status{false, saving != 0, success != 0};
+        for (const auto& id : photo_objects_) {
+            if (Live(id, &object) && ClassName(id.type) == "UMG_PhotoUI_Share_C" && VisiblePanel(*root, id)) {
+                status.visible = true;
+                break;
+            }
+        }
+        return status;
+    }
+
+    std::optional<PhotoScreen> ActivePhoto() {
+        const auto root = RefreshMainWidget();
+        if (!root || !root->manager_header.outer) return {};
+        PhotoScreen screen;
+        for (const auto& id : photo_objects_) {
+            Object obj{};
+            if (!Live(id, &obj)) continue;
+            const auto kind = ClassName(id.type);
+            if (kind == "SPScreenshotSystem" || kind == "SPPhotoSystem") {
+                if (obj.outer != root->manager_header.outer || Path(obj.type) != "/Script/SPGameFramework." + kind) continue;
+                auto& target = kind == "SPPhotoSystem" ? screen.photo : screen.service;
+                if (target.address) return {};
+                target = id;
+            } else if (kind.ends_with("GameViewportClient")) {
+                const auto& props = Properties(id.type);
+                const auto world = ObjectField(id.address, props, "World");
+                const auto game = ObjectField(id.address, props, "GameInstance");
+                Object active{};
+                if (!game || !world || !Live(world, &active) || Path(active.type) != "/Script/Engine.World"
+                    || ObjectField(world, Properties(active.type), "OwningGameInstance") != game) continue;
+                if (screen.viewport.address) return {};
+                screen.viewport = id;
+            } else if (IsA(id.type, native_.at("UserWidget")) && VisiblePanel(*root, id)) {
+                if (kind == "UMG_PhotoUI_Share_C" || screen.panel.address) return {};
+                screen.panel = id;
+            }
+        }
+        if (!screen.service.address || !screen.photo.address || !screen.panel.address || !screen.viewport.address) return {};
+        const auto& fields = Properties(screen.photo.type);
+        const auto saving = fields.find("bSavingPhoto"), target = fields.find("RenderTarget");
+        uint8_t busy{};
+        if (saving == fields.end() || saving->second.type != "BoolProperty" || saving->second.size != 1
+            || !Value(screen.photo.address + saving->second.offset, &busy) || busy) return {};
+        // The middle handle between the render target and the saving flag
+        // becomes nonzero when the native shutter accepts a photo.
+        std::array<uint64_t,3> handles{};
+        if (target == fields.end() || target->second.type != "ObjectProperty" || target->second.size != 8
+            || saving->second.offset - target->second.offset != int(8 + sizeof(handles))
+            || !Value(screen.photo.address + target->second.offset + 8, &handles) || handles[2]) return {};
+        screen.request = handles[1];
+        const auto& service_fields = Properties(screen.service.type);
+        const auto texture = service_fields.find("SavingScreenshotTexture");
+        int32_t size{};
+        // The screenshot service holds two native delegate handles at the
+        // end of its private state. Only the first matches the photo list.
+        if (texture == service_fields.end() || texture->second.type != "ObjectProperty" || texture->second.size != 8
+            || !Value(screen.service.type + super_offset_ + 0x18, &size) || size - texture->second.offset != 64
+            || !Value(screen.service.address + size - 16, &screen.listener) || !screen.listener) return {};
+        return screen;
+    }
+
     std::optional<Identity> NavigationManager() {
         if (!MainWidget()) return std::nullopt;
         // The selection changes every frame. Reuse the reflected field while
@@ -419,6 +510,8 @@ private:
     size_t calls_ = 0, bytes_ = 0;
     bool exhausted_ = false, case_names_ = false;
     bool camera_complete_ = false;
+    bool photo_only_ = false;
+    std::vector<Identity> photo_objects_;
     Identity camera_{}, dither_function_{};
     unsigned camera_count_ = 0, dither_count_ = 0;
     friend struct silverpalace::camera::PlayerView;
@@ -522,6 +615,19 @@ private:
         Slot slot{}; Object confirmed{};
         return RawObject(address, object) && GetObject(object->index, &slot, &confirmed) && slot.object == address
             && confirmed.type == object->type && confirmed.name == object->name && confirmed.outer == object->outer;
+    }
+    bool Live(const Identity& id, Object* object) {
+        Slot slot{};
+        return GetObject(id.index, &slot, object) && slot.object == id.address && slot.serial == id.serial &&
+               object->type == id.type && !(object->flags & 0x30);
+    }
+    bool VisiblePanel(const RootBinding& root, const Identity& id) {
+        uint8_t visibility{};
+        if (!Value(id.address + root.visibility_offset, &visibility) || visibility == 1 ||
+            visibility == 2 || visibility > 4) return false;
+        const auto parent = ObjectField(id.address, Properties(id.type), "Slot");
+        Object owner{};
+        return parent && Live(parent, &owner) && ObjectField(parent, Properties(owner.type), "Content") == id.address;
     }
     std::string Name(uint32_t id, uint32_t number = 0) {
         if (!names_.contains(id)) {
@@ -672,7 +778,7 @@ private:
         std::array<Slot, batch_size> slots;
         // The aligned batch divides Unreal's 65536-slot chunks. Never retain
         // a batch across frames. Recheck selected objects before using them.
-        const bool bulk = binding_only_ && count && Read(chunks_[visited_ / 65536] + (visited_ % 65536) * sizeof(Slot),
+        const bool bulk = (binding_only_ || photo_only_) && count && Read(chunks_[visited_ / 65536] + (visited_ % 65536) * sizeof(Slot),
             slots.data(), count * sizeof(Slot));
         for (size_t batch = 0; batch < count; ++batch, ++visited_) {
             Slot slot{}; Object object{};
@@ -682,7 +788,12 @@ private:
             } else if (!GetObject(static_cast<int32_t>(visited_), &slot, &object)) continue;
             if (binding_only_ && (object.flags & 0x30)) continue;
             const auto kind = ClassName(object.type);
-            if (root_only_ || binding_only_) {
+            if (photo_only_) {
+                if (!(object.flags & 0x30) && (kind == "SPPhotoSystem" || kind == "SPScreenshotSystem"
+                    || kind.ends_with("GameViewportClient") || kind == "UMG_PhotoUI_Main_C" || kind == "UMG_PhotoUI_Share_C"))
+                    photo_objects_.push_back({slot.object,object.index,slot.serial,object.type});
+                if (kind != "Class" && kind != "SPGameUIManager") continue;
+            } else if (root_only_ || binding_only_) {
                 if (!(object.flags & 0x30)) {
                     const Identity id{slot.object, object.index, slot.serial, object.type};
                     if (kind == "SPCameraProxyComponent") player_.proxies.push_back(id);

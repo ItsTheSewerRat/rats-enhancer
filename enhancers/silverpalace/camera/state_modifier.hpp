@@ -11,6 +11,11 @@ struct StateModifier : CameraEvent {
     using ProcessEvent = void (*)(uintptr_t, uintptr_t, void*);
     using Handle = uint64_t;
     using Vector = std::array<double, 3>;
+    // Match the native first-person range without crossing either vertical pole.
+    static bool UnlockPitch(const auto& enable, const auto& set) {
+        return enable("bPitchLimitOverride") && set("PitchLimit", "StructProperty", std::array{-89.9, 89.9});
+    }
+
     std::array<Handle, 4> handles{};
     std::array<uint8_t, 4> states{};
     size_t state_count = 0;

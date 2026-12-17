@@ -40,5 +40,7 @@ int wmain(int argc, wchar_t** argv) {
         return 1;
     }
     const bool attached = registered == module && overlays > 0;
-    return attached && FreeLibrary(module) && !registered && !overlays ? 0 : 1;
+    const auto dialogue = FindResourceW(module, MAKEINTRESOURCEW(401), MAKEINTRESOURCEW(10));
+    const bool embedded = dialogue && SizeofResource(module, dialogue) > 0;
+    return FreeLibrary(module) && attached && embedded && !registered && !overlays ? 0 : 1;
 }

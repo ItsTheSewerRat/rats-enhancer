@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "../hdr/label_order.hpp"
+#include "../hdr/photo_receiver.hpp"
 #include "../engine.hpp"
 #include "../cvars/console.hpp"
 #include "../camera/third_person.hpp"
@@ -217,6 +218,25 @@ void CheckFirstPerson(bool preserved) {
     for (int i = 26; i <= 420; ++i) fast.Sample(0.,start_time + 500ms + i * 8ms);
     assert(fast.position == 0.);
     Third::Settings cfg;
+    auto unlocked = cfg;
+    unlocked.unlock_pitch = true;
+    auto custom = unlocked;
+    custom.native_combat = custom.prevent_sprint = custom.fov_enabled = true;
+    custom.distance = custom.framing = custom.tilt = true;
+    custom.pitch = {8, 15};
+    custom.side = {12, 24};
+    assert(custom.Gameplay(true) == custom && custom.Gameplay(false) == unlocked);
+    unlocked = custom.Gameplay(false);
+    custom.unlock_pitch = false;
+    assert(!custom.Gameplay(false).Enabled());
+    assert(unlocked.Enabled() && unlocked.UsesModifier() && !unlocked.NeedsZoom());
+    assert(!unlocked.SameModifier(cfg, 0, 0) && !cfg.SameModifier(unlocked, 0, 0));
+    assert(!third.Prepare(session, bindings, &flags, unlocked, 0));
+    const auto* frame = third.parameters.data()+16;
+    assert(third.state_count == 4 && frame[112] && !frame[96] && !frame[104] && !frame[0]);
+    assert(capture::At<double>(frame,120) == -89.9 && capture::At<double>(frame,128) == 89.9);
+    unlocked.native_combat = true;
+    assert(!third.Prepare(session, bindings, &flags, unlocked, 0) && third.state_count == 2);
     Third::Range endpoints{300,400};
     endpoints.Reset(false,cfg.length,true);
     assert(endpoints == cfg.length);
@@ -232,7 +252,7 @@ void CheckFirstPerson(bool preserved) {
     cfg.fov_enabled = true;
     cfg.fov = 98;
     assert(!third.Prepare(session,bindings,&flags,cfg,0));
-    const auto* frame = third.parameters.data()+16;
+    assert(!frame[112]);
     assert(frame[96] && capture::At<float>(frame,100)==98 && !frame[104] && !frame[0]);
     cfg.distance = cfg.framing = true;
     cfg.length = {150,450};
@@ -769,6 +789,95 @@ void CheckAudioNames(bool preserved) {
 }
 
 int main() {
+    {
+        using Receiver = silverpalace::photos::ScreenshotReceiver;
+        using Array = capture::Array;
+        Fixture f;
+        active = &f;
+        capture::PhotoScreen screen{};
+        screen.photo = {Fixture::Address(150),150,7,Fixture::Address(20)};
+        screen.service = {Fixture::Address(151),151,8,Fixture::Address(19)};
+        screen.listener = 103;
+        const auto entries = Fixture::base+0x1000, photo = entries+0x100, service = photo+0x80;
+        Receiver::List header{{entries,2,4},2,0};
+        f.Put(entries,Array{service,3,0});
+        f.Put(entries+16,Array{photo,3,0});
+        f.Put(photo,Receiver::Member{Fixture::base,0,102,150,7,0x12000});
+        f.Put(service,Receiver::Member{Fixture::base,0,103,151,8,0x13000});
+        auto match = [&]{ return Receiver::Match(Fixture::base,header,screen,Read); };
+        assert(match().photo_method == 0x12000 && match().service_method == 0x13000);
+        ++screen.listener;
+        assert(!match().list);
+        --screen.listener;
+        ++screen.photo.serial;
+        assert(!match().list);
+        --screen.photo.serial;
+        ++header.locked;
+        assert(!match().list);
+        --header.locked;
+        f.Put(entries,Array{photo,3,0});
+        assert(!match().list);
+        // Width and height are passed by value, pixels by reference.
+        uint8_t sample[64]{0x48,0x8b,0xd9,0x8b,0xfa,0x41,0x8b,0xf0,0x49,0x8b,0xe9,
+            0x48,0x8d,0x49,0x18,0xe8,0,0,0,0,0x4c,0x8b,0xcd,0x44,0x8b,0xc6,0x8b,0xd7,0xff,0x53,0x20,0xcc};
+        assert(Receiver::Inspect(sample,32).Valid());
+        sample[30] = 0x28;
+        assert(!Receiver::Inspect(sample,32).Valid());
+        sample[30] = 0x20;
+        sample[8] = 0x41;
+        assert(!Receiver::Inspect(sample,32).Valid());
+    }
+    for (bool preserved : {false,true}) for (bool compact : {false,true}) {
+        Fixture f(preserved,compact);
+        active = &f;
+        const auto addr = Fixture::Address;
+        f.Object(16, "/Script/Engine", 2, -1);
+        for (auto [index, name] : std::map<int,std::string>{{17,"World"},{18,"GameViewportClient"},
+            {19,"SPScreenshotSystem"},{20,"SPPhotoSystem"},{21,"UMG_PhotoUI_Main_C"},{22,"UMG_PhotoUI_Share_C"}}) {
+            f.Object(index, name, 1, index < 19 ? 16 : 10);
+            f.Put(addr(index) + (preserved ? 0x48 : 0x40), addr(index >= 21 ? 5 : 14));
+            f.Put(addr(index) + (preserved ? 0x60 : 0x58), int32_t{0x380});
+        }
+        f.AddFields(17, {{"OwningGameInstance","ObjectProperty",0xb8,8}});
+        f.AddFields(18, {{"GameInstance","ObjectProperty",0x58,8},{"World","ObjectProperty",0x70,8}});
+        f.AddFields(19, {{"SavingScreenshotTexture","ObjectProperty",0x340,8}});
+        f.AddFields(20, {{"RenderTarget","ObjectProperty",0x70,8},{"bSavingPhoto","BoolProperty",0x90,1},
+                         {"bLastSaveSuccess","BoolProperty",0x91,1}});
+        f.Put(addr(151)+0x370,uint64_t{77});
+        f.Object(150,"Photo",20,140); f.Object(151,"Capture",19,140);
+        f.Object(152,"Viewport",18,140); f.Object(153,"CurrentWorld",17,140);
+        f.Object(154,"Camera",21,146); f.Object(155,"Preview",22,146);
+        f.Object(156,"Panel",8,147); f.Object(157,"ShareSlot",8,147);
+        f.Object(158,"OtherCapture",19,153);
+        f.Put(addr(152)+0x58,addr(140)); f.Put(addr(152)+0x70,addr(153)); f.Put(addr(153)+0xb8,addr(140));
+        f.Put(addr(154)+0x38,addr(156)); f.Put(addr(156)+0x48,addr(154));
+        f.Put(addr(155)+0x38,addr(157)); f.Put(addr(157)+0x48,addr(155));
+        f.Put(addr(155)+0xe9,uint8_t{1});
+        f.Put(Fixture::base + 0x18c, f.cursor);
+        capture::Session session(Read, {{Fixture::base+0x100,0x100}}, Fixture::base, f.data.size(), true);
+        session.BeginPhotoBinding(nullptr);
+        for (unsigned i=0; i<1000 && !session.Done(); ++i) session.Step();
+        const auto screen = session.ActivePhoto();
+        assert(screen && screen->service.address == addr(151) && screen->panel.address == addr(154));
+        assert(!screen->request && screen->listener == 77);
+        f.Put(addr(150)+0x80,uint64_t{1});
+        assert(session.ActivePhoto()->request == 1 && session.ActivePhoto() != screen);
+        f.Put(addr(150)+0x80,uint64_t{0});
+        f.Put(addr(155)+0xe9,uint8_t{0});
+        assert(session.Album(*screen)->visible && !session.Album(*screen)->success);
+        assert(!session.ActivePhoto());
+        f.Put(addr(155)+0xe9,uint8_t{1}); f.Put(addr(150)+0x90,uint8_t{1});
+        assert(!session.Album(*screen)->visible && session.Album(*screen)->saving);
+        f.Put(addr(150)+0x91,uint8_t{1});
+        assert(session.Album(*screen)->success);
+        assert(!session.ActivePhoto());
+        f.Put(addr(150)+0x90,uint8_t{0}); f.Put(addr(156)+0x48,addr(155));
+        assert(!session.ActivePhoto());
+        f.Put(addr(156)+0x48,addr(154));
+        assert(session.ActivePhoto() == screen);
+        f.Put(Fixture::base+0x20000+151*sizeof(capture::Slot)+offsetof(capture::Slot,serial),int32_t{2});
+        assert(!session.ActivePhoto());
+    }
     CheckAudioNames(false);
     CheckAudioNames(true);
     {
