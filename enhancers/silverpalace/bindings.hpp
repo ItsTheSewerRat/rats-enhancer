@@ -71,7 +71,8 @@ struct Bindings {
     uintptr_t get_opacity = 0, set_opacity = 0, visibility = 0;
     uintptr_t hover = 0, focus = 0, descendants = 0;
     uintptr_t paint_geometry = 0;
-    std::vector<uintptr_t> navigation, in_fight, ignore_dither;
+    std::vector<uintptr_t> navigation, in_fight, ignore_dither, mesh_dither;
+    bool mesh_dither_options = false;
     std::vector<uintptr_t> add_view, remove_view, zoom_info, mesh_part, mesh_visible, mesh_visibility, socket_exists;
     std::vector<uintptr_t> component_by_class, socket_location;
     std::vector<uintptr_t> riding, current_character, horse;
@@ -116,7 +117,8 @@ struct Bindings {
         dialogue = {};
         bool duplicate_dialogue_function = false;
         bool duplicate_resolution_function = false;
-        navigation.clear(); in_fight.clear(); ignore_dither.clear();
+        navigation.clear(); in_fight.clear(); ignore_dither.clear(); mesh_dither.clear();
+        mesh_dither_options = false;
         add_view.clear(); remove_view.clear(); zoom_info.clear(); view_states = {}; view_tag = 0;
         mesh_part.clear(); mesh_visible.clear(); mesh_visibility.clear(); socket_exists.clear();
         component_by_class.clear(); socket_location.clear();
@@ -138,6 +140,10 @@ struct Bindings {
             if (!data.Contains(words[i])) continue;
             if (named(i, "PBO_None") && !words[i+1] && named(i+2, "PBO_Term") && words[i+3] == 1)
                 visual_bone_option = true;
+            if (i + 5 < words.size() && named(i, "EDitherByCameraOption::FollowMesh") && words[i+1] == 0
+                && named(i+2, "EDitherByCameraOption::ForceOn") && words[i+3] == 1
+                && named(i+4, "EDitherByCameraOption::ForceOff") && words[i+5] == 2)
+                mesh_dither_options = true;
             // Keep the camera override independent of dialogue and homestead.
             if (words[i+1] && words[i+1] <= 255 && !(words[i+1] & (words[i+1]-1))
                 && named(i, "ECameraIgnoreDitherReason::CameraDebugger"))
@@ -202,6 +208,8 @@ struct Bindings {
             if (named(i, "Vr_IsRidingState") && nearby("Vr_IsVehicleInFloatState")) view_method = &riding;
             if (named(i, "Ca_GetCurrentCharacter") && nearby("Ca_GetCurrentCharacterID")) view_method = &current_character;
             if (named(i, "GetHorseActor") && nearby("GetHeroSkinNameByID")) view_method = &horse;
+            if (named(i, "SetDitherByCameraOption") && nearby("SetEmissiveLightSource") && nearby("SetEnableGravity"))
+                view_method = &mesh_dither;
             if (named(i, "GetZoomInfo") && nearby("GetArmOrigin") && nearby("MarkInBattleZoomInput")) view_method = &zoom_info;
             if (named(i, "GetSkeletalMeshPartComponent") && nearby("HasPawnPartVisibilityGroup")) view_method = &mesh_part;
             if (named(i, "IsVisible") && nearby("IsSimulatingPhysics")) view_method = &mesh_visible;

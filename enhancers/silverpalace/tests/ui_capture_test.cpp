@@ -391,6 +391,99 @@ void CheckFirstPerson(bool preserved) {
 }
 // Simulated runtime profiles have separate storage from the fixture's virtual
 // UObject addresses. Only this owned test buffer may receive socket changes.
+void CheckMeshDither() {
+    using namespace silverpalace;
+    Fixture f;
+    active = &f;
+    const auto addr = Fixture::Address;
+    f.Object(20,"SPCameraGameSystem",1,10);
+    f.Object(21,"ScriptStruct",1,0);
+    f.Object(22,"Function",1,0);
+    f.Object(23,"SetIgnoreDither",22,20);
+    f.Object(24,"SPCameraCoreModule",21,10);
+    f.Object(25,"SPCameraCollisionModule",21,10);
+    f.Object(26,"/Script/Engine",2,-1);
+    f.Object(27,"SceneComponent",1,26);
+    f.Object(28,"PrimitiveComponent",1,26);
+    f.Object(29,"SkinnedMeshComponent",1,26);
+    f.Object(30,"Character",1,26);
+    f.Object(31,"SetDitherByCameraOption",22,28);
+    f.Object(32,"Camera",20,140);
+    f.Object(33,"Player",30,140);
+    f.Object(34,"Body",29,33);
+    f.Object(35,"Hair",29,33);
+    f.Object(36,"NPC",30,140);
+    f.Object(37,"NpcMesh",29,36);
+    f.Object(38,"Prop",28,33);
+    f.Object(39,"Unrelated",29,140);
+    f.Object(40,"Replacement",29,33);
+    f.Put(addr(28)+0x40,addr(27));
+    f.Put(addr(29)+0x40,addr(28));
+    for (int i : {20,22,24,25,27,28,29,30}) f.Put(addr(i)+0x58,int32_t{256});
+    f.Put(addr(20)+0x58,int32_t{512});
+    f.Put(addr(23)+0x58,int32_t{2});
+    f.Put(addr(25)+0x58,int32_t{160});
+    f.Put(addr(31)+0x58,int32_t{1});
+    f.AddFields(20, {{"CoreModule","StructProperty",128,256}});
+    f.AddFields(23, {{"In_IgnoreDither","BoolProperty",0,1,0x80},{"Reason","EnumProperty",1,1,0x80}});
+    f.AddFields(24, {{"CollisionModule","StructProperty",32,160}});
+    f.AddFields(25, {{"ActorsNeedDitherBody","SetProperty",0,80},{"ActorsNeedDitherArm","SetProperty",80,80}});
+    f.AddFields(27, {{"AttachChildren","ArrayProperty",128,16}});
+    f.AddFields(28, {{"DitherByCameraOption","EnumProperty",144,1}});
+    f.AddFields(30, {{"Mesh","ObjectProperty",128,8}});
+    f.AddFields(31, {{"NewOption","EnumProperty",0,1,0x80}});
+    f.Put(addr(31)+0xc0, uint32_t{0x4020401});
+    f.Put(addr(31)+0xc4, uint8_t{1});
+    f.Put(addr(31)+0xc6, uint16_t{1});
+    f.Put(addr(31)+0xf8, Fixture::base+0xb000);
+    f.Put(addr(33)+128,addr(34));
+    f.Put(addr(36)+128,addr(37));
+    const auto data = Fixture::base+0xa0000;
+    f.Put(addr(34)+128,capture::Array{data,4,4});
+    f.Put(data,std::array{addr(35),addr(38),addr(39),addr(34)});
+    f.Put(addr(35)+144,uint8_t{1});
+    f.Put(data+64,addr(36));
+    for (int offset : {160,240}) {
+        f.Put(addr(32)+offset,capture::Array{data+64,1,1});
+        f.Put(addr(32)+offset+16,uint32_t{1});
+        f.Put(addr(32)+offset+40,int32_t{1});
+        f.Put(addr(32)+offset+44,int32_t{128});
+    }
+    f.Put(Fixture::base + 0x18c, f.cursor);
+    capture::Session s(Read, {{Fixture::base + 0x100,0x100}},Fixture::base,f.data.size());
+    s.BeginCameraBinding();
+    for (unsigned i = 0; i < 1000 && !s.Done(); ++i) s.Step();
+    camera::MeshDither dither;
+    engine::Bindings bindings{};
+    bindings.mesh_dither_options = true;
+    assert(!dither.Resolve(s,bindings));
+    bindings.mesh_dither = {Fixture::base+0xb000};
+    assert(dither.Resolve(s,bindings));
+    const auto pawn = camera::PlayerView::Identity(s,addr(33));
+    static int calls = 0;
+    const auto set = +[](uintptr_t object, uintptr_t method, void* params) {
+        assert(method == Fixture::Address(31));
+        active->Put(object+144,*static_cast<uint8_t*>(params));
+        ++calls;
+    };
+    const auto mode = [&](int i) { return f.data[addr(i)-Fixture::base+144]; };
+    assert(dither.Update(s,pawn,true,set) && calls == 3);
+    assert(mode(34)==2 && mode(35)==2 && mode(37)==2 && !mode(38) && !mode(39));
+    assert(dither.Update(s,pawn,true,set) && calls == 3);
+    f.Put(addr(34)+144,uint8_t{1}); // A game-side reset without a pawn change.
+    assert(dither.Update(s,pawn,true,set) && mode(34)==2 && calls == 4);
+    f.Put(addr(33)+128,addr(40));
+    f.Put(addr(32)+176,uint32_t{0}); // Stale sparse slot in both sets.
+    f.Put(addr(32)+256,uint32_t{0});
+    assert(dither.Update(s,pawn,true,set));
+    assert(mode(40)==2 && mode(34)==1 && mode(35)==1 && !mode(37));
+    f.Put(addr(40)+144,uint8_t{1});
+    assert(dither.Update(s,{},false,set) && mode(40)==1 && dither.edits.empty());
+    assert(dither.Update(s,pawn,true,set) && mode(40)==2);
+    f.Put(Fixture::base+0x20000+40*sizeof(capture::Slot)+offsetof(capture::Slot,serial),int32_t{2});
+    assert(dither.Update(s,{},false,set) && mode(40)==2 && dither.edits.empty());
+}
+
 void CheckPlayerView() {
     using Player = silverpalace::camera::PlayerView;
     silverpalace::camera::FirstPerson::Settings eyes{96};
@@ -1079,6 +1172,7 @@ int main() {
         assert(!order.World() && !order.Clear(true) && !order.Clear(true) && !order.Composite(true));
     }
     CheckPlayerView();
+    CheckMeshDither();
     CheckFirstPerson(false);
     CheckFirstPerson(true);
     for (bool preserved : {false,true}) for (bool compact : {false,true}) {
@@ -1186,13 +1280,13 @@ int main() {
         requests.clear();
         // A camera mode reset can keep the same pawn, serial and view.
         assert(fade.Update(warm, true, method, pawn, false, 1000));
-        assert(fade.Update(warm, true, method, pawn, false, 2999));
+        assert(fade.Update(warm, true, method, pawn, false, 1249));
         assert(requests.size() == 1);
-        assert(fade.Update(warm, true, method, pawn, false, 3000));
+        assert(fade.Update(warm, true, method, pawn, false, 1250));
         assert(requests.size() == 2);
         auto replacement = pawn;
         ++replacement.serial;
-        assert(fade.Update(warm, true, method, replacement, false, 3001));
+        assert(fade.Update(warm, true, method, replacement, false, 1251));
         assert(fade.Update(warm, false, method, replacement, false, 3002));
         assert(fade.Update(warm, false, method, replacement, false, 9000));
         assert(requests == std::vector<bool>({true, true, true, false}));

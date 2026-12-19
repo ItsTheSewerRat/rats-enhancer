@@ -16,7 +16,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace silverpalace::camera { struct PlayerView; }
+namespace silverpalace::camera { struct PlayerView; struct MeshDither; }
 
 namespace silverpalace::ui_capture {
 using ReadMemory = bool (*)(uintptr_t, void*, size_t);
@@ -515,6 +515,7 @@ private:
     Identity camera_{}, dither_function_{};
     unsigned camera_count_ = 0, dither_count_ = 0;
     friend struct silverpalace::camera::PlayerView;
+    friend struct silverpalace::camera::MeshDither;
     template<class Entry> bool MapEntries(uintptr_t table, std::vector<Entry>* out, int32_t limit = 4096) {
         auto& slots = *out;
         ui_capture::Array array{};
@@ -803,11 +804,14 @@ private:
                         if (kind == "ScriptStruct" && (name == "MinimalViewInfo"
                             || name == "TViewTarget") && ObjectName(object.outer) == "/Script/Engine")
                             player_.types[name] = id;
+                        if (kind == "Class" && (name == "Character" || name == "SkinnedMeshComponent"
+                            || name == "PrimitiveComponent" || name == "SceneComponent")
+                            && ObjectName(object.outer) == "/Script/Engine") player_.types[name] = id;
                         if ((name == "SPCameraSystemContext" || name == "SPCameraCoreModule"
                              || name == "SPCameraRoleSlotManageModule" || name == "SP_EntryPointID"
                              || name == "SPPawnAvatarComponent" || name == "SPCameraProxyComponent"
                              || name == "CameraBasicConfig" || name == "SPZoomInputEntryPointExtConfig"
-                             || name == "SPObserveCameraEntryPointExtConfig")
+                             || name == "SPObserveCameraEntryPointExtConfig" || name == "SPCameraCollisionModule")
                             && ObjectName(object.outer) == "/Script/SPGameFramework") player_.types[name] = id;
                     }
                     if (kind == "Function") {
@@ -817,6 +821,8 @@ private:
                             if ((name == "Vr_IsRidingState" || name == "Ca_GetCurrentCharacter" || name == "GetHorseActor")
                                 && Path(object.outer) == "/Script/SPGameFramework.SPRoleManagerSystem") player_.types[name] = id;
                         }
+                        if (owner == "PrimitiveComponent" && Name(object.name, object.number) == "SetDitherByCameraOption"
+                            && Path(object.outer) == "/Script/Engine.PrimitiveComponent") player_.types["SetDitherByCameraOption"] = id;
                         if (owner == "SceneComponent" || owner == "SPPawnAvatarComponent" || owner == "Actor"
                             || owner == "SkinnedMeshComponent") {
                             const auto name = Name(object.name, object.number);

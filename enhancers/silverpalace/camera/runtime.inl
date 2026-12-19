@@ -4,6 +4,7 @@ constexpr char key[] = "Camera.DisableCharacterDithering";
 bool enabled = false;
 std::unique_ptr<ui_capture::Session> session;
 camera::FadeOverride fade;
+camera::MeshDither meshes;
 camera::DitherMethod setter;
 ULONGLONG next_check = 0;
 std::string status = "Off";
@@ -190,7 +191,7 @@ void Tick() {
     if (running && !view::enabled) third::Tick(!view::Active() && !view::player.HasOverrides());
     // Runtime teardown releases the active override without changing the saved choice.
     const bool requested = running && enabled;
-    if (!requested && !fade.active) {
+    if (!requested && !fade.active && meshes.edits.empty()) {
         if (!running || (session && !session->Done())) {
             session.reset();
             next_check = 0;
@@ -205,10 +206,11 @@ void Tick() {
         status = message;
         runtime_log.push_back("Camera dither: " + status);
     };
-    if (requested && !fade.active && session && session->Done() && !session->CameraFunctionCurrent())
+    if (requested && !fade.active && meshes.edits.empty() && session && session->Done() && !session->CameraFunctionCurrent())
         session.reset();
     if (!session) {
         setter = {};
+        meshes = {};
         session = CreateWidgetSession(false);
         if (!session) {
             next_check = now + 2000;
@@ -222,6 +224,12 @@ void Tick() {
         session->Step();
         if (!session->Done()) return;
     }
+    if ((!requested || !session->CameraCurrent()) && !meshes.Update(*session, {}, false,
+            reinterpret_cast<camera::PlayerView::Event>(setter.dispatch))) {
+        report("Restoring character dithering");
+        next_check = now + 500;
+        return;
+    }
     if (!session->CameraCurrent()) {
         if (fade.active) report("Previous camera retired");
         fade = {};
@@ -230,12 +238,7 @@ void Tick() {
         next_check = now + 2000;
         return;
     }
-    const auto pawn = camera::PlayerView::ControllerPawn(*session);
     const bool first_person = view::Active();
-    if (requested && fade.Matches(pawn, first_person, now)) {
-        next_check = now + 500;
-        return;
-    }
     if (requested && !setter.dispatch) {
         if (const auto error = setter.Resolve(*session)) {
             report(error);
@@ -243,15 +246,25 @@ void Tick() {
             session.reset();
             return;
         }
+        meshes.Resolve(*session, engine::bindings);
+    }
+    const auto event = reinterpret_cast<camera::PlayerView::Event>(setter.dispatch);
+    ui_capture::Identity pawn{};
+    if (requested) {
+        const auto mount = view::mounted ? view::player.mount : camera::PlayerView::Riding(*session, event, engine::bindings);
+        pawn = mount.rider.address ? mount.rider : camera::PlayerView::ControllerPawn(*session);
+        // Read any pending body/arm targets before the camera consumes the ignore request.
+        meshes.Update(*session, pawn, true, event);
     }
     if (!fade.Update(*session, requested, setter, pawn, first_person, now)) {
         report(fade.status);
+        if (!meshes.Update(*session, {}, false, event)) return;
         fade = {};
         next_check = now + 2000;
         session.reset();
         return;
     }
     report(fade.status);
-    next_check = requested ? now + 500 : 0;
+    next_check = requested ? now + 250 : 0;
 }
 }
