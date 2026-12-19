@@ -4,6 +4,12 @@ Customize the HUD, switch to first person and adjust audio and graphics from the
 
 ## Features
 
+**ReShade theme**
+
+- Apply the Silver Palace theme to ReShade and other addons.
+- Choose header artwork for all tabs or customize each tab separately.
+- Preview artwork and controls in the asset browser or use them in another addon through the [theme API](../../docs/shared-ui.md#using-the-theme-from-another-reshade-addon).
+
 **HUD and menus**
 
 - Hide the entire UI or adjust individual elements like the UID, minimap and quest log.
@@ -12,7 +18,7 @@ Customize the HUD, switch to first person and adjust audio and graphics from the
 
 **Camera**
 
-- Switch to first person in exploration and combat.
+- Use first person indoors, outdoors, in combat and on horseback.
 - Adjust field of view, zoom range, height, shoulder offset and view tilt.
 - Unlock the vertical camera angle to look almost straight up or down.
 - Disable sprint zoom and close-up fading for your character and NPCs.
