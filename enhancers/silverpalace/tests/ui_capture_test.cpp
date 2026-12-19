@@ -498,7 +498,14 @@ void CheckPlayerView() {
                      {"ActorOffset","StructProperty",56,24},{"bEnableHorizontalLag","BoolProperty",80,1}});
     f.AddFields(44, {{"bZoomEnabled","BoolProperty",0,1},{"CloseCamera","StructProperty",8,88},
                      {"MidCamera","StructProperty",96,88}});
-    static std::vector<uint64_t> profiles(60);
+    f.Object(56,"SPExploreCameraStateEntryPointConfigStruct",21,10);
+    f.Put(addr(56)+0x58, int32_t{104});
+    f.AddFields(56, {{"bAttachToSocket","BoolProperty",0,1},{"AttachSocketName","NameProperty",8,8},
+                     {"DefaultCamera","StructProperty",16,88}});
+    static std::vector<uint64_t> profiles(74);
+    const float indoor_values[]{150.f,80.f};
+    std::memcpy(&profiles[62], indoor_values, sizeof(indoor_values));
+    profiles[72] = 1;
     const float stock_rates[]{2.f, .5f};
     std::memcpy(&profiles[58], stock_rates, sizeof(stock_rates));
     profiles[20] = profiles[21] = profiles[33] = 1;
@@ -511,17 +518,18 @@ void CheckPlayerView() {
     profiles[5] = 77; // An existing attachment name belongs to the game.
     const auto original = profiles;
     const auto data = Fixture::base+0xa0000;
-    f.Put(addr(32)+128, capture::Array{data,6,6});
+    f.Put(addr(32)+128, capture::Array{data,7,7});
     f.Put(addr(32)+144,uint32_t{31});
-    f.Put(addr(32)+168,int32_t{6}); f.Put(addr(32)+172,int32_t{128});
+    f.Put(addr(32)+168,int32_t{7}); f.Put(addr(32)+172,int32_t{128});
     const std::array keys{"EP_EXPLORE_VELOCITY_STATE","EP_EXPLORE_STRAFE_VELOCITY_STATE",
-        "EP_IN_BATTLE_VELOCITY_STATE","EP_IN_BATTLE_STRAFE_STATE","EP_PHOTO_STATE_FIRST_PERSON","EP_EXPLORE_SPEED_MODIFY"};
+        "EP_IN_BATTLE_VELOCITY_STATE","EP_IN_BATTLE_STRAFE_STATE","EP_PHOTO_STATE_FIRST_PERSON","EP_EXPLORE_SPEED_MODIFY",
+        "EP_EXPLORE_INDOOR"};
     for (size_t i = 0; i < keys.size(); ++i) {
         Player::Slot slot{};
         const auto key = f.Name(keys[i]);
         std::memcpy(slot.key+8,&key,sizeof(key));
-        slot.instance = reinterpret_cast<uintptr_t>(profiles.data()+4*i);
-        slot.type = addr(i == 5 ? 42 : i < 2 ? 25 : 26);
+        slot.instance = reinterpret_cast<uintptr_t>(profiles.data()+(i == 6 ? 60 : 4*i));
+        slot.type = addr(i == 6 ? 56 : i == 5 ? 42 : i < 2 ? 25 : 26);
         f.Put(data + i * sizeof(slot),slot);
     }
     for (const auto* key : Player::keys) f.Name(key);
@@ -645,6 +653,22 @@ void CheckPlayerView() {
     assert(player.Detach(view) && profiles[21] == 1 && profiles[5] == 123 && profiles[4] == 1);
     for (int i : {0,2,3}) assert(!profiles[i*4] && !profiles[i*4+1]);
     for (int i = 20; i < 59; ++i) assert(profiles[i] == (i == 45 ? 123 : original[i]));
+
+    // The office switches to a separate ECS_NONE profile on the same pawn.
+    assert(player.Attach(view));
+    f.Put(addr(32)+144,uint32_t{127});
+    assert(!player.Current(view) && player.Detach(view));
+    const auto outside = profiles;
+    assert(player.Attach(view, {98}) && player.Current(view));
+    assert(profiles[60] == 1 && profiles[61] == player.anchor && !profiles[72]);
+    const auto* indoor = reinterpret_cast<const unsigned char*>(&profiles[62]);
+    assert(capture::At<float>(indoor,0)==0 && capture::At<float>(indoor,4)==98);
+    assert(player.Detach(view) && profiles == outside);
+    assert(player.Attach(view));
+    profiles[62] = original[62];
+    assert(!player.Current(view) && player.Detach(view) && profiles == outside);
+    assert(player.Attach(view, {}, true) && profiles[62] == original[62] && !profiles[60]);
+    assert(player.Detach(view) && profiles == outside);
 
     player.avatar = Player::Identity(view,addr(33));
     player.body = Player::Identity(view,addr(34));

@@ -3,8 +3,8 @@
 #include "state_modifier.hpp"
 
 namespace silverpalace::camera {
-// Use only the four gameplay entry points. Photo mode also takes over input,
-// hides the pawn and owns a separate camera lifecycle.
+// The four modifier IDs cover outdoor exploration and combat. PlayerView
+// also fits the independent indoor profile without entering photo mode.
 struct FirstPerson : StateModifier {
     static constexpr char key[] = "Camera.FirstPerson";
     static constexpr char fov_key[] = "Camera.FirstPerson.FOV";

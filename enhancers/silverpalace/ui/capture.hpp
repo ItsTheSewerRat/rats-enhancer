@@ -806,7 +806,8 @@ private:
                         if ((name == "SPCameraSystemContext" || name == "SPCameraCoreModule"
                              || name == "SPCameraRoleSlotManageModule" || name == "SP_EntryPointID"
                              || name == "SPPawnAvatarComponent" || name == "SPCameraProxyComponent"
-                             || name == "CameraBasicConfig" || name == "SPZoomInputEntryPointExtConfig")
+                             || name == "CameraBasicConfig" || name == "SPZoomInputEntryPointExtConfig"
+                             || name == "SPObserveCameraEntryPointExtConfig")
                             && ObjectName(object.outer) == "/Script/SPGameFramework") player_.types[name] = id;
                     }
                     if (kind == "Function") {

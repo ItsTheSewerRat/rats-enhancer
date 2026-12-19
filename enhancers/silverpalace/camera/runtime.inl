@@ -71,8 +71,11 @@ void Tick(bool running) {
             return;
         }
         if (failed) {
-            report("Camera rejected a modifier. Toggle off to retry.");
-            next_check = now + 1000;
+            // A character or camera transition can reject a modifier while
+            // leaving the camera system itself alive. Retry after rollback.
+            failed = false;
+            report("Waiting for gameplay camera modifiers");
+            next_check = now + 2000;
             return;
         }
     }
@@ -141,7 +144,7 @@ void Tick(bool running) {
     failed = !modifier.Apply(*session);
     if (failed) {
         releasing = !player.Restore(*session) || modifier.Active();
-        report(releasing ? "Camera restoration pending" : "Camera rejected a modifier. Toggle off to retry.");
+        report(releasing ? "Camera restoration pending" : "Waiting for gameplay camera modifiers");
     } else {
         player.HideHead(*session);
         report(player.follow_neck ? "Neck camera" : "Head camera");

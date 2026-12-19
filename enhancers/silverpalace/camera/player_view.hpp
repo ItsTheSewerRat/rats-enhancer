@@ -527,8 +527,10 @@ struct PlayerView {
         Name key, before;
         uint8_t was_enabled;
         std::vector<PositionEdit> position{};
+        bool indoor = false;
     };
     std::vector<SocketEdit> edits;
+    std::ptrdiff_t bound_entries = 0;
     static constexpr float ramp_in = 1.e-10f, ramp_out = 10000.f;
     uintptr_t table = 0;
     int32_t key_offset = 0;
@@ -542,7 +544,7 @@ struct PlayerView {
             || !s.Value(it->second.address + s.super_offset_ + 0x18, &extent) || extent <= 0) return nullptr;
         return FirstPerson::Field(fields, field, "StructProperty", extent, size);
     }
-    void PlanPositions(Session& s, SocketEdit* entry, size_t extent, const FirstPerson::Settings& settings, bool speed_only = false) const {
+    bool PlanPositions(Session& s, SocketEdit* entry, size_t extent, const FirstPerson::Settings& settings, bool speed_only = false) const {
         const auto& fields = s.Properties(entry->type);
         const auto stage = [&](uintptr_t address, const auto& value) {
             PositionEdit edit{address, sizeof(value)};
@@ -555,7 +557,7 @@ struct PlayerView {
         };
         const auto profile = [&](uintptr_t base, const FirstPerson::Fields& parent, size_t limit, const char* name) {
             const auto* basic = Nested(s, parent, limit, name, "CameraBasicConfig");
-            if (!basic) return;
+            if (!basic) return false;
             const auto& props = s.Properties(s.player_.types.at("CameraBasicConfig").address);
             const auto put = [&](const char* key, const char* type, const auto& value) {
                 const auto* p = FirstPerson::Field(props, key, type, sizeof(value), basic->size);
@@ -568,10 +570,12 @@ struct PlayerView {
                 || !put("TargetOffset", "StructProperty", FirstPerson::Vector{})
                 || !put("ActorOffset", "StructProperty", FirstPerson::ActorOffset(settings))) {
                 entry->position.resize(start);
-                return;
+                return false;
             }
+            if (entry->indoor) put("PitchLimit", "StructProperty", std::array{-89.9, 89.9});
             for (const auto* key : {"bEnableHorizontalLag", "bEnableVerticalLag", "bEnableRotLag"})
                 put(key, "BoolProperty", uint8_t{0});
+            return true;
         };
         if (!entry->socket) {
             // The sprint entry is a continuously evaluated layer with its
@@ -590,8 +594,10 @@ struct PlayerView {
                 entry->position.resize(start);
             }
         }
-        if (speed_only) return;
-        profile(entry->instance, fields, extent, "DefaultCamera");
+        if (speed_only) return true;
+        // Indoor exploration uses ECS_NONE. No state modifier will correct a
+        // missing default profile, so never attach just the socket there.
+        if (!profile(entry->instance, fields, extent, "DefaultCamera") && entry->indoor) return false;
         const auto* zoom = Nested(s, fields, extent, "ZoomCfg", "SPZoomInputEntryPointExtConfig");
         if (zoom) {
             const auto& props = s.Properties(s.player_.types.at("SPZoomInputEntryPointExtConfig").address);
@@ -601,19 +607,30 @@ struct PlayerView {
             if (const auto* on = FirstPerson::Field(props, "bZoomEnabled", "BoolProperty", 1, zoom->size))
                 stage(address + on->offset, uint8_t{0});
         }
+        if (entry->indoor) {
+            if (const auto* observe = Nested(s, fields, extent, "ObserveCfg", "SPObserveCameraEntryPointExtConfig"))
+                profile(entry->instance + observe->offset, s.Properties(s.player_.types.at("SPObserveCameraEntryPointExtConfig").address),
+                        observe->size, "ObserveCamera");
+        }
+        return true;
     }
     bool ReadBack(Session& s) const {
+        // A newly streamed profile can occupy a previously empty map slot.
+        if (bound_entries != std::count_if(slots.begin(), slots.end(), [](const Slot& slot) { return slot.type != 0; }))
+            return false;
         for (const auto& edit : edits) {
             if (!Owns(edit)) return false;
-            if (!edit.socket) {
-                if (edits.size() != 1) continue;
-                // Both the speed flag and the running layer can be reactivated.
-                uint8_t speed = 0;
-                if (!s.Value(edit.enabled, &speed) || speed != 0) return false;
+            if (edit.indoor || edits.size() == 1) {
+                // The indoor profile can reload without replacing the pawn,
+                // attachment or proxy. Check the geometry in that case too.
                 for (const auto& change : edit.position) {
                     auto value = change.after;
                     if (!s.Read(change.address, value.data(), change.length) || value != change.after) return false;
                 }
+            }
+            if (!edit.socket) {
+                uint8_t speed = 0;
+                if (edits.size() == 1 && (!s.Value(edit.enabled, &speed) || speed != 0)) return false;
                 continue;
             }
             Name current = 0;
@@ -627,10 +644,10 @@ struct PlayerView {
     static bool Gameplay(const std::string& key, bool battle) {
         if (battle) return key == "EP_IN_BATTLE_VELOCITY_STATE" || key == "EP_IN_BATTLE_STRAFE_STATE";
         return key == "EP_EXPLORE_VELOCITY_STATE" || key == "EP_EXPLORE_STRAFE_VELOCITY_STATE"
-            || key == "EP_EXPLORE_STRAFE_VELOCITY_2_STATE";
+            || key == "EP_EXPLORE_STRAFE_VELOCITY_2_STATE" || key == "EP_EXPLORE_INDOOR";
     }
     bool Entries(Session& s) {
-        return s.CurrentCameraObject(proxy) && s.MapEntries(table, &slots, 512) && !slots.empty();
+        return s.CurrentCameraObject(proxy) && s.MapEntries(table, &slots, 512);
     }
     bool Owns(const SocketEdit& edit) const {
         return std::any_of(slots.begin(), slots.end(), [&](const Slot& slot) {
@@ -697,13 +714,15 @@ struct PlayerView {
                             slot.instance + socket->offset, id, 0, 0};
             if (!s.Value(edit.enabled, &edit.was_enabled) || !s.Value(edit.socket, &edit.before)
                 || edit.was_enabled > 1) return false;
-            if (!battle && !sprint) PlanPositions(s, &edit, size, settings);
+            edit.indoor = name == "EP_EXPLORE_INDOOR";
+            if (!battle && !sprint && !PlanPositions(s, &edit, size, settings)) return false;
             pending.push_back(std::move(edit));
         }
         if (speed_only && pending.size() != 1) return false;
         if (!speed_only && (!seen.contains("EP_EXPLORE_VELOCITY_STATE") || !seen.contains("EP_EXPLORE_STRAFE_VELOCITY_STATE")
             || !seen.contains("EP_IN_BATTLE_VELOCITY_STATE") || !seen.contains("EP_IN_BATTLE_STRAFE_STATE"))) return false;
         edits = std::move(pending);
+        bound_entries = std::count_if(slots.begin(), slots.end(), [](const Slot& slot) { return slot.type != 0; });
         for (const auto& e : edits) {
             for (const auto& change : e.position)
                 std::memcpy(reinterpret_cast<void*>(change.address), change.after.data(), change.length);
