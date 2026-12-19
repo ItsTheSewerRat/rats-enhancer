@@ -7,7 +7,7 @@ float bulk_low=0,bulk_high=0;
 bool DrawFilters() {
     using namespace sound;
     constexpr auto popup="Audio filters";
-    if (ImGui::Button("Edit filters...")) {
+    if (rats::ui::skin::Button("Edit filters...")) {
         checked.clear();
         bulk_low=bulk_high=0;
         ImGui::OpenPopup(popup);
@@ -68,7 +68,7 @@ bool DrawFilters() {
                 ImGui::PushID(p);
                 auto& value=p==1 ? bulk_low : bulk_high;
                 ImGui::SetNextItemWidth(-FLT_MIN);
-                ImGui::SliderFloat("##bulk",&value,0,100,"%.0f",ImGuiSliderFlags_AlwaysClamp);
+                rats::ui::skin::SliderFloat("##bulk",&value,0,100,"%.0f",ImGuiSliderFlags_AlwaysClamp);
                 const bool apply=ImGui::SmallButton("Apply");
                 ImGui::SameLine();
                 const bool reset=ImGui::SmallButton("Reset");
@@ -84,7 +84,7 @@ bool DrawFilters() {
             ImGui::TableSetColumnIndex(0);
             if (element && count>1) {
                 bool pick=checked.contains(id);
-                if (ImGui::Checkbox("##select",&pick)) {
+                if (rats::ui::skin::Checkbox("##select",&pick)) {
                     if (pick) checked.insert(id);
                     else checked.erase(id);
                 }
@@ -100,7 +100,7 @@ bool DrawFilters() {
                 ImGui::PushID(p);
                 float value=FilterIndex::Value(edits,id,game,p);
                 ImGui::SetNextItemWidth((std::max)(1.f,ImGui::GetContentRegionAvail().x-ImGui::GetFrameHeight()-ImGui::GetStyle().ItemSpacing.x));
-                if (ImGui::SliderFloat("##value",&value,0,100,"%.0f",ImGuiSliderFlags_AlwaysClamp))
+                if (rats::ui::skin::SliderFloat("##value",&value,0,100,"%.0f",ImGuiSliderFlags_AlwaysClamp))
                     FilterIndex::Set(&edits,id,game,p,value);
                 changed |= ImGui::IsItemDeactivatedAfterEdit();
                 ImGui::SetItemTooltip("Game %.0f. Zero removes filtering on this object.",game[p]);
@@ -124,7 +124,7 @@ bool DrawFilters() {
         }
         ImGui::EndTable();
     }
-    if (ImGui::Button("Close") || (ImGui::IsKeyPressed(ImGuiKey_Escape) && !ImGui::IsAnyItemActive()))
+    if (rats::ui::skin::Button("Close") || (ImGui::IsKeyPressed(ImGuiKey_Escape) && !ImGui::IsAnyItemActive()))
         ImGui::CloseCurrentPopup();
     ImGui::EndPopup();
     return changed;

@@ -72,7 +72,7 @@ void DrawPresets() {
         ImGui::EndCombo();
     }
     if (inline_actions) ImGui::SameLine();
-    if (ImGui::Button("Presets")) ImGui::OpenPopup("##sound_actions");
+    if (rats::ui::skin::Button("Presets")) ImGui::OpenPopup("##sound_actions");
     const char* dialog = nullptr;
     if (ImGui::BeginPopup("##sound_actions")) {
         if (ImGui::MenuItem("Save as...",nullptr,false,presets.size() < 130)) {
@@ -106,7 +106,7 @@ void DrawPresets() {
         for (const auto& preset : presets) if (!_stricmp(label.c_str(),preset.name.c_str())) duplicate = true;
         if (duplicate) rats::ui::StatusText("That name is already in use");
         ImGui::BeginDisabled(label.empty() || duplicate || label.find("##") != std::string::npos);
-        if (ImGui::Button(rename ? "Rename" : "Save")) {
+        if (rats::ui::skin::Button(rename ? "Rename" : "Save")) {
             if (rename) presets[selected].name = label;
             else { selected = static_cast<int>(presets.size()); presets.push_back({label,mix.settings}); }
             StorePreset(selected);
@@ -115,13 +115,13 @@ void DrawPresets() {
         }
         ImGui::EndDisabled();
         ImGui::SameLine();
-        if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
+        if (rats::ui::skin::Button("Cancel")) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
     for (bool erase : {false,true}) {
         if (!ImGui::BeginPopupModal(erase ? "Delete audio preset" : "Overwrite audio preset",nullptr,ImGuiWindowFlags_AlwaysAutoResize)) continue;
         ImGui::Text("%s %s?",erase ? "Delete" : "Overwrite",presets[selected].name.c_str());
-        if (ImGui::Button(erase ? "Delete" : "Overwrite") && selected >= 2) {
+        if (rats::ui::skin::Button(erase ? "Delete" : "Overwrite") && selected >= 2) {
             if (erase) {
                 presets.erase(presets.begin()+selected);
                 for (size_t i = selected; i <= presets.size(); ++i) StorePreset(i);
@@ -134,7 +134,7 @@ void DrawPresets() {
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
-        if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
+        if (rats::ui::skin::Button("Cancel")) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
 }
@@ -165,7 +165,7 @@ bool DrawSound(reshade::api::effect_runtime*, const char* search) {
         if (!found) query.clear();
     }
     ImGui::PushID("Sound");
-    ImGui::SeparatorText("Mixer");
+    rats::ui::skin::SeparatorText("Mixer");
     DrawFeature(AudioMix,"Toggle live mix changes. Audio HDR and game states require a restart.");
     DrawPresets();
     if (!mix.enabled) rats::ui::StatusText("Live mix disabled.");
@@ -190,8 +190,8 @@ bool DrawSound(reshade::api::effect_runtime*, const char* search) {
             ImGui::PushID(label);
             ImGui::SetNextItemWidth((std::max)(1.f,ImGui::GetContentRegionAvail().x-ImGui::GetFrameHeight()-ImGui::GetStyle().ItemSpacing.x));
             if constexpr (std::is_same_v<decltype(value),int&>)
-                ImGui::SliderInt("##value",&value,static_cast<int>(lo),static_cast<int>(hi),format,ImGuiSliderFlags_AlwaysClamp);
-            else ImGui::SliderFloat("##value",&value,lo,hi,format,ImGuiSliderFlags_AlwaysClamp);
+                rats::ui::skin::SliderInt("##value",&value,static_cast<int>(lo),static_cast<int>(hi),format,ImGuiSliderFlags_AlwaysClamp);
+            else rats::ui::skin::SliderFloat("##value",&value,lo,hi,format,ImGuiSliderFlags_AlwaysClamp);
             changed |= ImGui::IsItemDeactivatedAfterEdit();
             ImGui::SameLine();
             const bool reset=DrawResetCircle("Reset to preset");
@@ -227,14 +227,14 @@ bool DrawSound(reshade::api::effect_runtime*, const char* search) {
             if (browser.DrawGroups(query,ImGui::GetTextLineHeightWithSpacing()*9)) editor();
         }
     }
-    if (ImGui::CollapsingHeader("Global mix settings")) {
-        changed |= ImGui::Checkbox("Keep game-driven EQ and compression",&m.keep_curves);
+    if (rats::ui::skin::CollapsingHeader("Global mix settings")) {
+        changed |= rats::ui::skin::SettingCheckbox("Keep game-driven EQ and compression",&m.keep_curves);
         ImGui::SetItemTooltip("Wwise can still adjust EQ gain and compressor thresholds during playback.");
-        ImGui::SeparatorText("Audio HDR");
+        rats::ui::skin::SeparatorText("Audio HDR");
         ImGui::BeginDisabled(!mix.enabled);
-        changed |= ImGui::Checkbox("Disable HDR mixing",&m.init.bypass);
+        changed |= rats::ui::skin::SettingCheckbox("Disable HDR mixing",&m.init.bypass);
         ImGui::BeginDisabled(m.init.bypass);
-        changed |= ImGui::Checkbox("Override threshold",&m.init.threshold_override);
+        changed |= rats::ui::skin::SettingCheckbox("Override threshold",&m.init.threshold_override);
         rows([&](auto slider) {
             ImGui::BeginDisabled(!m.init.threshold_override);
             slider("Threshold",m.init.threshold,base.init.threshold,-48,48,"%.1f dB");
@@ -243,7 +243,7 @@ bool DrawSound(reshade::api::effect_runtime*, const char* search) {
             slider("Release",m.init.release,base.init.release,10,5000,"%.0f ms");
         });
         ImGui::EndDisabled();
-        ImGui::SeparatorText("Low health and focus");
+        rats::ui::skin::SeparatorText("Low health and focus");
         rows([&](auto slider) {
             slider("Low HP low-pass",m.init.health_low,base.init.health_low,0,100,"%d");
             slider("Low HP high-pass",m.init.health_high,base.init.health_high,0,100,"%d");

@@ -6,17 +6,17 @@ bool DrawCamera(reshade::api::effect_runtime*, const char* search) {
         [](unsigned char a, unsigned char b) { return std::tolower(a) == std::tolower(b); }) == keywords.end()) return false;
     const std::lock_guard lock(probe::callback_mutex);
     namespace view = camera_controls::view;
-    ImGui::SeparatorText("Camera view");
+    rats::ui::skin::SeparatorText("Camera view");
     DrawFeature(FirstPerson, "Use first person during exploration and combat. Horizontal FOV stays fixed across characters.");
     if (view::enabled) {
         ImGui::TextUnformatted("Horizontal FOV");
         ImGui::SetNextItemWidth(-FLT_MIN);
-        if (ImGui::SliderInt("##first_person_fov", &view::settings.fov, 60, 120, "%d°", ImGuiSliderFlags_AlwaysClamp)) {
+        if (rats::ui::skin::SliderInt("##first_person_fov", &view::settings.fov, 60, 120, "%d°", ImGuiSliderFlags_AlwaysClamp)) {
             rats::config::Set(kConfigSection, camera::FirstPerson::fov_key, view::settings.fov);
             view::next_check = GetTickCount64() + 150;
         }
         if (ImGui::IsItemDeactivatedAfterEdit()) view::next_check = 0;
-        if (ImGui::Button("Reset horizontal FOV")) {
+        if (rats::ui::skin::Button("Reset horizontal FOV")) {
             view::settings.fov = camera::FirstPerson::Settings{}.fov;
             rats::config::Set(kConfigSection, camera::FirstPerson::fov_key, view::settings.fov);
             view::next_check = 0;
@@ -26,7 +26,7 @@ bool DrawCamera(reshade::api::effect_runtime*, const char* search) {
     namespace third = camera_controls::third;
     DrawFeature(UnlockPitch, "Look almost straight up or down (±89.9°) with the default or custom camera. Camera collision stays enabled.");
     if (third::settings.unlock_pitch && !third::enabled && !view::enabled) rats::ui::StatusText(third::status);
-    ImGui::SeparatorText("Third-person camera");
+    rats::ui::skin::SeparatorText("Third-person camera");
     DrawFeature(ThirdPerson, "Customize the gameplay camera. First person takes precedence while enabled.");
     if (third::enabled) {
         auto& cfg = third::settings;
@@ -37,24 +37,24 @@ bool DrawCamera(reshade::api::effect_runtime*, const char* search) {
             ImGui::PushID(id);
             const float reserve = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x;
             ImGui::SetNextItemWidth((std::max)(1.f, ImGui::GetContentRegionAvail().x - reserve));
-            bool edited = ImGui::SliderInt("##value", value, lower, upper, format, ImGuiSliderFlags_AlwaysClamp);
+            bool edited = rats::ui::skin::SliderInt("##value", value, lower, upper, format, ImGuiSliderFlags_AlwaysClamp);
             released |= ImGui::IsItemDeactivatedAfterEdit();
             ImGui::SameLine();
             if (DrawResetCircle("Reset")) { reset(); edited = released = true; }
             ImGui::PopID();
             return edited;
         };
-        bool changed = ImGui::Checkbox("Use game camera in combat", &cfg.native_combat);
+        bool changed = rats::ui::skin::SettingCheckbox("Use game camera in combat", &cfg.native_combat);
         ImGui::SetItemTooltip("Apply third-person overrides only during exploration. Combat keeps the game’s camera settings.");
-        changed |= ImGui::Checkbox("Override field of view", &cfg.fov_enabled);
+        changed |= rats::ui::skin::SettingCheckbox("Override field of view", &cfg.fov_enabled);
         if (cfg.fov_enabled)
             changed |= slider("fov", &cfg.fov, 45, 120, "FOV %d°", [&] { cfg.fov = defaults.fov; });
-        changed |= ImGui::Checkbox("Prevent sprint zoom", &cfg.prevent_sprint);
-        changed |= ImGui::Checkbox("Override zoom range", &cfg.distance);
+        changed |= rats::ui::skin::SettingCheckbox("Prevent sprint zoom", &cfg.prevent_sprint);
+        changed |= rats::ui::skin::SettingCheckbox("Override zoom range", &cfg.distance);
         ImGui::SetItemTooltip("Near and Far define the scroll range for all framing controls. Equal distances lock the camera to Near.");
-        changed |= ImGui::Checkbox("Override framing", &cfg.framing);
+        changed |= rats::ui::skin::SettingCheckbox("Override framing", &cfg.framing);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Replaces the camera socket offset.");
-        changed |= ImGui::Checkbox("Override view tilt", &cfg.tilt);
+        changed |= rats::ui::skin::SettingCheckbox("Override view tilt", &cfg.tilt);
         ImGui::SetItemTooltip("Look up (+) or down (-) without moving the camera. Zero keeps the original view.");
         for (const auto& axis : camera::ThirdPerson::axes) {
             const bool distance = axis.field == &camera::ThirdPerson::Settings::length;
@@ -69,7 +69,7 @@ bool DrawCamera(reshade::api::effect_runtime*, const char* search) {
                               [&] { range.Reset(false, defaults.*axis.field, distance); });
             ImGui::PopID();
         }
-        if (ImGui::Button("Reset third-person settings")) { cfg = cfg.Gameplay(false); changed = true; }
+        if (rats::ui::skin::Button("Reset third-person settings")) { cfg = cfg.Gameplay(false); changed = true; }
         if (changed) {
             third::Config(kConfigSection, true);
             third::next_check = GetTickCount64() + 80;
@@ -78,13 +78,13 @@ bool DrawCamera(reshade::api::effect_runtime*, const char* search) {
         ImGui::PopID();
         rats::ui::StatusText(view::enabled ? "Paused during first person" : !cfg.Enabled() ? "Game defaults" : third::status);
     }
-    ImGui::SeparatorText("Camera fade");
+    rats::ui::skin::SeparatorText("Camera fade");
     DrawFeature(CharacterDithering, "Suppress camera dithering for the player and other characters. Camera collision stays enabled.");
     rats::ui::StatusText(dispatch.thread ? camera_controls::status.c_str() : runtime_status.load());
     if (photo_mode::available.load()) {
-        ImGui::SeparatorText("Photo mode");
+        rats::ui::skin::SeparatorText("Photo mode");
         bool save = photo_mode::enabled.load();
-        if (ImGui::Checkbox("Save SDR, HDR and EXR photos", &save)) {
+        if (rats::ui::skin::SettingCheckbox("Save SDR, HDR and EXR photos", &save)) {
             photo_mode::enabled.store(save);
             rats::config::Set(kConfigSection, photo_mode::enabled_key, save);
         }

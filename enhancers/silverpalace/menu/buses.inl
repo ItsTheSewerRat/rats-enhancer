@@ -209,7 +209,7 @@ struct Browser : sound::RouteIndex {
             for (size_t i=1;i<categories.size();++i) {
                 if (mixer.roots[i].empty()) continue;
                 ImGui::SetNextItemOpen(entries.at(group).category==static_cast<Category>(i),ImGuiCond_Once);
-                if (!ImGui::CollapsingHeader(categories[i])) continue;
+                if (!rats::ui::skin::CollapsingHeader(categories[i])) continue;
                 for (auto id:mixer.roots[i]) draw(draw,id,true);
                 if (i==static_cast<size_t>(Category::combat) && !mixer.combatExtras.empty() &&
                     ImGui::TreeNode("Related combat audio")) {
@@ -220,7 +220,7 @@ struct Browser : sound::RouteIndex {
         } else {
             for (auto id:roots) draw(draw,id,true);
             if (category==Category::combat && !mixer.combatExtras.empty()) {
-                ImGui::SeparatorText("Related combat audio");
+                rats::ui::skin::SeparatorText("Related combat audio");
                 for (auto id:mixer.combatExtras) draw(draw,id,true);
             }
         }
@@ -271,7 +271,7 @@ struct Browser : sound::RouteIndex {
         bool first=true;
         for (auto id:current.leaves) {
             if (!mixer.Matches(id,query)) continue;
-            if (first) ImGui::SeparatorText("Elements");
+            if (first) rats::ui::skin::SeparatorText("Elements");
             first=false;
             choose(id);
         }
@@ -303,7 +303,7 @@ struct Browser : sound::RouteIndex {
             }
         }
         if (!matches.empty()) {
-            ImGui::SeparatorText("Sounds");
+            rats::ui::skin::SeparatorText("Sounds");
             ImGuiListClipper clip;
             clip.Begin(static_cast<int>(matches.size()));
             while (clip.Step()) for (int i=clip.DisplayStart;i<clip.DisplayEnd;++i) choose(matches[i]);
@@ -363,7 +363,7 @@ bool DrawRoute(Browser& browser,const sound::Mix& base,auto rows) {
     for (int panel=0;panel<count;++panel) {
         if (!available[panel]) continue;
         if (requested==panel) ImGui::SetNextItemOpen(true);
-        if (!ImGui::CollapsingHeader(panels[panel])) continue;
+        if (!rats::ui::skin::CollapsingHeader(panels[panel])) continue;
         ImGui::PushID(panel);
         // One entry per shared processor in this branch, plus its local physical slots.
         struct Stage { Key key; std::string title; };
@@ -481,7 +481,7 @@ bool DrawRoute(Browser& browser,const sound::Mix& base,auto rows) {
             if (inherited && !active) rats::ui::StatusText("Using the group setting.");
             ImGui::BeginDisabled(!mix.enabled);
             const bool bypass=def.kind==Kind::stretch;
-            if (ImGui::Checkbox(bypass ? "Bypass time stretch" : key.slot==group_slot ? "Override linked sounds" : "Override this slot",&active)) {
+            if (rats::ui::skin::Checkbox(bypass ? "Bypass time stretch" : key.slot==group_slot ? "Override linked sounds" : "Override this slot",&active)) {
                 if (active) edits.effects[key]={def.kind,inherited ? inherited_params : ref};
                 else edits.effects.erase(key);
                 changed=true;
@@ -491,7 +491,7 @@ bool DrawRoute(Browser& browser,const sound::Mix& base,auto rows) {
                 auto display=inherited_params;
                 auto& p=active ? edits.effects.at(key).params : display;
                 if (!fields.empty()) {
-                    changed |= ImGui::Checkbox("Bypass effect",&p.bypass);
+                    changed |= rats::ui::skin::Checkbox("Bypass effect",&p.bypass);
                     ImGui::BeginDisabled(p.bypass);
                     rows([&](auto slider) {
                         for (size_t j=0; j<fields.size(); ++j) {
@@ -508,7 +508,7 @@ bool DrawRoute(Browser& browser,const sound::Mix& base,auto rows) {
                         ImGui::PushID(j);
                         auto& b = p.bands[j];
                         const auto& r = ref.bands[j];
-                        changed |= ImGui::Checkbox(("Band "+std::to_string(j+1)).c_str(),&b.enabled);
+                        changed |= rats::ui::skin::Checkbox(("Band "+std::to_string(j+1)).c_str(),&b.enabled);
                         ImGui::BeginDisabled(!b.enabled);
                         ImGui::SetNextItemWidth(-FLT_MIN);
                         if (ImGui::BeginCombo("##filter_type",types[b.type])) {

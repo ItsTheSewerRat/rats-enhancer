@@ -163,12 +163,14 @@ bool DrawUI(reshade::api::effect_runtime*, const char* search) {
     const bool visibility = matches("UI Visibility Enable UI controls Hide UI Hotkey Reset UI settings");
     const bool widgets = matches("Individual widgets HUD UID Ping separator Minimap Map image Map icons Tracked markers Weather Player marker Battle radar enemy markers Monster radar wave Collection radar wave Quest Log Menu Buttons Tutorials Combat Team List Chat Prompts Story Welcome Screen Walk Run Function Wheel Quest button Transparency Auto-hide Hover Focus Controller Notifications");
     const bool composite = matches("HDR UI composition NPC speech bubbles icons investigation eye markers wall text world labels");
+    const bool artwork = matches("Overlay appearance Use Silver Palace Theme ReShade skin Apply header to addon tab banner Header artwork Munin Hugin Cinderella Red Rose Original panorama Asset browser textures");
+    if (artwork) appearance::Draw();
     const std::lock_guard lock(probe::callback_mutex);
     if (visibility || widgets) {
-        ImGui::SeparatorText("UI Visibility");
+        rats::ui::skin::SeparatorText("UI Visibility");
         if (!dispatch.thread) {
             rats::ui::StatusText(runtime_status.load());
-            if (hook_attempted && !hook_installed && ImGui::Button("Retry game thread")) {
+            if (hook_attempted && !hook_installed && rats::ui::skin::Button("Retry game thread")) {
                 hook_attempted = false; validation_attempts = 0; next_validation = 0;
             }
         }
@@ -186,16 +188,16 @@ bool DrawUI(reshade::api::effect_runtime*, const char* search) {
             whole_ui_hidden = false; whole_ui_hotkey = 0; hotkey_capture.Cancel(); SaveUISettings();
         };
         rats::ui::DrawVisibilityMenu(controls);
-        if (ui_failed && ImGui::Button("Retry UI binding")) { ui_failed = false; ui_next_bind = 0; ui_binding_capture.reset(); }
+        if (ui_failed && rats::ui::skin::Button("Retry UI binding")) { ui_failed = false; ui_next_bind = 0; ui_binding_capture.reset(); }
     }
     if (composite) {
-        ImGui::SeparatorText("HDR UI composition");
+        rats::ui::skin::SeparatorText("HDR UI composition");
         bool enabled = hdr::add_widgets;
-        if (ImGui::Checkbox("Add NPC speech bubbles, icons and wall text", &enabled)) {
+        if (rats::ui::skin::Checkbox("Add NPC speech bubbles, icons and wall text", &enabled)) {
             hdr::Enable(enabled);
             rats::config::Set(kConfigSection, "HDR.WorldLabelLayer", enabled);
         }
         if (enabled) rats::ui::StatusText(hdr::stage.load());
     }
-    return visibility || widgets || composite;
+    return visibility || widgets || composite || artwork;
 }

@@ -116,7 +116,8 @@ void DrawFeature(Feature id, const char* tooltip) {
     ImGui::PushID(feature.key);
     bool enabled = *feature.enabled;
     ImGui::BeginDisabled(!feature.Available());
-    if (ImGui::Checkbox(feature.label, &enabled)) feature.Toggle();
+    if (rats::ui::skin::SettingCheckbox(feature.label, &enabled,
+            width >= row_width ? bind_width + ImGui::GetStyle().ItemSpacing.x : 0.f)) feature.Toggle();
     ImGui::EndDisabled();
     ImGui::SetItemTooltip("%s", tooltip);
     if (width >= row_width) ImGui::SameLine(ImGui::GetCursorPosX() + width - bind_width);
