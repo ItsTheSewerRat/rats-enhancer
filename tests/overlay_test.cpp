@@ -2,6 +2,7 @@
 #include <imgui_internal.h>
 #include <rats/overlay.hpp>
 #include <rats/skin_dock.hpp>
+#include <rats/overlay_exports.inl>
 #include <rats/ui_visibility.hpp>
 #include <rats/widget_menu.hpp>
 #include <cassert>
@@ -261,6 +262,73 @@ int main() {
         panels.BeforeEnd();
         ImGui::End();
         assert(std::memcmp(before.Colors, ImGui::GetStyle().Colors, sizeof(before.Colors)) == 0);
+        ImGui::Render();
+    }
+    // A consumer owns only the parts it requests, for one callback.
+    assert(!rats::overlay::UseAssets(nullptr));
+    assert(!rats::overlay::RatsTextureV1(nullptr, "wordmark", nullptr));
+    assert(!rats::overlay::RatsColorV1(nullptr, "accent"));
+    assert(!rats::overlay::RatsOverrideV1(nullptr, rats::overlay::All));
+    assert(rats::overlay::RatsDrawV1(nullptr,"button","Apply",120,nullptr,0,1) == -1);
+    assert(!rats::overlay::RatsPushColorsV1(nullptr));
+    assert(!rats::overlay::RatsPaintV1(nullptr,"row",0,0,100,20));
+    assert(rats::overlay::RatsComboV1(nullptr,"##combo",100,nullptr,nullptr,0) == -1);
+    ImGui::NewFrame();
+    ImGui::Begin("Widget previews");
+    {
+        skin::Scope scope(&palette);
+        const auto style = ImGui::GetStyle();
+        const auto colors = skin::PushPanelColors(palette);
+        assert(colors > 0);
+        int selected = 1;
+        const char* choices[]{"Low","High"};
+        assert(rats::overlay::detail::Combo("##example",100,&selected,choices,1) == -1);
+        assert(rats::overlay::detail::Combo("##example",100,&selected,choices,2) == 0 && selected == 1);
+        ImGui::PopStyleColor(colors);
+        float level = .65f;
+        for (const auto& entry : rats::overlay::detail::drawings) {
+            ImGui::PushID(entry.name);
+            const auto p = ImGui::GetCursorScreenPos();
+            const auto last = ImGui::GetItemID();
+            entry.Paint(p,{150,24});
+            assert(ImGui::GetCursorScreenPos().x == p.x && ImGui::GetCursorScreenPos().y == p.y);
+            assert(ImGui::GetItemID() == last);
+            assert(entry.Draw(entry.example,150,&level,0,1) == 0);
+            ImGui::PopID();
+            assert(std::memcmp(style.Colors,ImGui::GetStyle().Colors,sizeof(style.Colors)) == 0);
+        }
+        assert(level == .65f);
+    }
+    ImGui::End();
+    ImGui::Render();
+    for (auto mode : {rats::overlay::All, rats::overlay::Controls, rats::overlay::None}) {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowSize({540,410});
+        ImGui::Begin("Asset client");
+        auto* list = ImGui::GetWindowDrawList();
+        const int base = list->VtxBuffer.Size;
+        const auto top = ImGui::GetCursorScreenPos().y;
+        auto* page = panels.Start(palette,"Asset client");
+        const auto* assets = page->Take(mode);
+        const auto browser = rats::ui::skin::ThemeAssets(palette);
+        for (const auto& entry : rats::overlay::detail::textures) {
+            assert((browser.*entry.sprite).texture == (assets->*entry.sprite).texture);
+            for (const auto& other : rats::overlay::detail::textures)
+                if (&entry != &other) assert(entry.sprite != other.sprite && std::strcmp(entry.name,other.name));
+        }
+        assert(assets->wordmark.texture == 202 && assets->panorama.texture == 201);
+        assert(assets->panorama.aspect == 5.7f && !assets->arrow);
+        assert((ImGui::GetCursorScreenPos().y == top) == (mode == rats::overlay::All));
+        assert(panels.IsTooltip("##Tooltip_00") == (mode != rats::overlay::All));
+        const int offset = list->VtxBuffer.Size;
+        const auto color = ImGui::GetColorU32(ImGuiCol_CheckMark);
+        list->AddRectFilled({10,10},{20,20},color);
+        ImGui::Dummy({20,20});
+        panels.BeforeEnd();
+        assert(list->VtxBuffer[offset].col == (mode == rats::overlay::None ? ImGui::GetColorU32(palette.accent) : color));
+        if (mode == rats::overlay::All)
+            for (int i=base; i<offset; ++i) assert(!list->VtxBuffer[i].col);
+        ImGui::End();
         ImGui::Render();
     }
     // Verify that adding a scrollbar changes only the clip edge and usable
