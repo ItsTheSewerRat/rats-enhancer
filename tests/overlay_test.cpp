@@ -1,5 +1,7 @@
 #include <imgui.h>
+#include <imgui_internal.h>
 #include <rats/overlay.hpp>
+#include <rats/skin_dock.hpp>
 #include <rats/ui_visibility.hpp>
 #include <rats/widget_menu.hpp>
 #include <cassert>
@@ -9,10 +11,12 @@ int main() {
     ImGui::CreateContext();
     auto& io = ImGui::GetIO();
     io.IniFilename = nullptr;
+    io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
     io.DisplaySize = {1024, 600};
     unsigned char* pixels;
     int width, height;
     io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
+    io.Fonts->SetTexID(1);
     const rats::ui::Page pages[] = {{"System & About", 0xa6b1c2}, {"UI", 0x27b5ae, true}, {"CVars", 0xf5a524, true}};
     int page = 1;
     char search[64] = {};
@@ -55,6 +59,259 @@ int main() {
         ImGui::End();
         ImGui::Render();
         assert(ImGui::GetDrawData()->TotalVtxCount > 0);
+    }
+    namespace skin = rats::ui::skin;
+    for (bool enabled : {true, false}) {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowSize({540, 440});
+        ImGui::Begin("Overlay skin");
+        const auto before = ImGui::GetStyle();
+        {
+            skin::Skin theme{{}, {.7f,.5f,.2f,1}, {1,.9f,.6f,1}, {.1f,.1f,.1f,1}};
+            for (int i = 0; i < skin::Count; ++i) theme.sprites[i].texture = 100 + i;
+            const skin::Scope scoped(enabled ? &theme : nullptr);
+            rats::ui::Frame frame("1.0.7");
+            search[0] = 0;
+            assert(!rats::ui::Navigation(page, search, pages));
+            skin::SeparatorText("Section");
+            bool checked = true;
+            int amount = 25;
+            assert(!skin::Checkbox("Toggle", &checked));
+            bool off = false;
+            assert(!skin::Checkbox("Disabled toggle", &off));
+            for (auto slot : {skin::HoverTab, skin::HoverAction})
+                skin::Button(slot == skin::HoverTab ? "Tab" : "Action", {100, 25}, slot);
+            ImGui::SetNextItemWidth(213);
+            assert(!skin::SliderInt("##amount", &amount, 0, 100));
+            assert(ImGui::GetItemRectSize().x == 213 && checked && amount == 25);
+            assert(!skin::Button("Reset", {100, 25}));
+            assert(ImGui::GetItemRectSize().x == 100);
+            {
+                const skin::Scope nested(nullptr);
+                assert(!skin::current);
+            }
+            assert(skin::current == (enabled ? &theme : nullptr));
+        }
+        assert(!skin::current);
+        assert(std::memcmp(before.Colors, ImGui::GetStyle().Colors, sizeof(before.Colors)) == 0);
+        ImGui::End();
+        ImGui::Render();
+        bool seen[skin::Count]{};
+        for (auto* list : ImGui::GetDrawData()->CmdLists)
+            for (const auto& cmd : list->CmdBuffer) {
+                const auto id = cmd.GetTexID();
+                if (id >= 100 && id < 100 + skin::Count) seen[id - 100] = true;
+            }
+        for (int i = 0; i <= skin::Checked; ++i) assert(seen[i] == enabled);
+        assert(seen[skin::Wallpaper] == enabled);
+    }
+    // Both sprites belong to the same runtime view. Keep the application
+    // icon and the regular title when the illustration cannot be shown.
+    for (const int width : {140, 510, 990}) {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos({0,0});
+        ImGui::SetNextWindowSize({float(width),500});
+        ImGui::Begin("Illustrated overlay");
+        const auto before = ImGui::GetStyle();
+        {
+            skin::Skin theme{{}, {.7f,.5f,.2f,1}, {1,.9f,.6f,1}, {.1f,.1f,.1f,1}};
+            theme.sprites[skin::Emblem].texture = 200;
+            theme.panorama = {201, {.15f,0}, {1,.7f}, 5.7f};
+            theme.trim = {202, {0,.7f}, {.32f,1}, 5.2f};
+            theme.backdrop = {203, {0,0}, {1,1}, 1.8f};
+            theme.caption = "E N H A N C E R";
+            theme.sprites[skin::Rail].texture = 204;
+            theme.sprites[skin::Halo].texture = 205;
+            theme.sprites[skin::Row].texture = 206;
+            theme.sprites[skin::Arrow].texture = 207;
+            skin::Scope scoped(&theme);
+            assert(!skin::IllustratedHeader("v1.0.0"));
+            theme.wordmark = {201, {.02f,.10f}, {.14f,.22f}, 4.9f};
+            rats::ui::Frame frame(nullptr);
+            const rats::ui::Page illustrated[] = {
+                {"System",0,false,skin::Glyph::Compass}, {"UI",0,false,skin::Glyph::Eye},
+                {"Camera",0,false,skin::Glyph::Camera}, {"Dialogue",0,false,skin::Glyph::Dialogue},
+                {"Sound",0,false,skin::Glyph::Sound}, {"CVars",0,false,skin::Glyph::Sliders}};
+            assert(!rats::ui::Navigation(page,search,illustrated));
+            skin::SeparatorText("Section");
+            bool checked = true;
+            assert(!skin::SettingCheckbox("Example", &checked) && checked);
+            ImGui::SetNextItemWidth(-1);
+            assert(!skin::BeginCombo("##example", "Choice"));
+            assert(!skin::CollapsingHeader("Artwork settings"));
+            float value = .5f;
+            assert(!skin::SliderFloat("##level",&value,0,1));
+            assert(!skin::SliderFloat("##fixed",&value,.5f,.5f));
+        }
+        assert(!skin::current && ImGui::GetStyle().FrameBorderSize == before.FrameBorderSize);
+        assert(std::memcmp(before.Colors, ImGui::GetStyle().Colors, sizeof(before.Colors)) == 0);
+        ImGui::End();
+        ImGui::Render();
+        bool icon = false, art = false, backdrop = false, rail = false, ring = false, row = false, arrow = false;
+        for (auto* list : ImGui::GetDrawData()->CmdLists)
+            for (const auto& cmd : list->CmdBuffer) {
+                icon |= cmd.GetTexID() == 200;
+                art |= cmd.GetTexID() == 201;
+                backdrop |= cmd.GetTexID() == 203;
+                rail |= cmd.GetTexID() == 204;
+                ring |= cmd.GetTexID() == 205;
+                row |= cmd.GetTexID() == 206;
+                arrow |= cmd.GetTexID() == 207;
+            }
+        assert(art == (width > 140) && icon != art && backdrop);
+        assert(rail && ring);
+        assert(row && arrow);
+    }
+
+    // Reproduce ReShade's dock before and after the add-on overlay callback.
+    ImGui::StyleColorsDark();
+    skin::Skin palette{{}, {.7f,.5f,.2f,1}, {1,.9f,.6f,1}, {.04f,.05f,.12f,1}};
+    skin::HostPanels panels;
+    assert(skin::HostPanels::IsDock("##DockNode_01"));
+    assert(!skin::HostPanels::IsDock("Viewport"));
+    for (int pass = 0; pass < 4; ++pass) {
+        ImGui::NewFrame();
+        const auto root = ImGui::GetID("ViewportDockspace");
+        if (!pass) {
+            ImGui::DockBuilderAddNode(root, ImGuiDockNodeFlags_DockSpace);
+            ImGui::DockBuilderSetNodeSize(root, io.DisplaySize);
+            ImGui::DockBuilderDockWindow("Home###home", root);
+            ImGui::DockBuilderDockWindow("Enhancer", root);
+            ImGui::DockBuilderFinish(root);
+        }
+        ImGui::SetNextWindowPos({0,0});
+        ImGui::SetNextWindowSize(io.DisplaySize);
+        ImGui::Begin("Viewport", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoDocking);
+        ImGui::DockSpace(root, {0,0}, ImGuiDockNodeFlags_PassthruCentralNode);
+        ImGui::End();
+        for (auto label : {"Home###home", "Enhancer"}) {
+            ImGui::Begin(label);
+            ImGui::TextUnformatted("Window contents");
+            ImGui::End();
+        }
+        const auto before = ImGui::GetStyle();
+        auto* window = ImGui::DockBuilderGetNode(root)->HostWindow;
+        auto* host = window->DrawList;
+        assert(skin::HostPanels::IsDock(window->Name));
+        const auto has = [&](ImVec4 color) {
+            const auto ink = ImGui::GetColorU32(color);
+            for (const auto& v : host->VtxBuffer) if (v.col == ink) return true;
+            return false;
+        };
+        assert(!has(palette.panel) && !has(palette.accent));
+        if (pass == 2) {
+            ImGui::Begin(window->Name);
+            panels.Start(palette,window->Name);
+            panels.BeforeEnd();
+            ImGui::End();
+            assert(has(palette.panel) && has(palette.accent));
+            assert(has(before.Colors[ImGuiCol_WindowBg]));
+            assert(std::memcmp(before.Colors, ImGui::GetStyle().Colors, sizeof(before.Colors)) == 0);
+        }
+        ImGui::Render();
+    }
+    palette.panorama = {201, {0,0}, {1,1}, 5.7f};
+    palette.wordmark = {202, {0,0}, {1,1}, 4.9f};
+    // ReShade's standard checkmark is distinct from its hovered button.
+    ImGui::GetStyle().Colors[ImGuiCol_CheckMark] = {.392157f,.588235f,.941176f,.80f};
+    for (bool enabled : {false,true,true,false}) {
+        ImGui::NewFrame();
+        const auto before = ImGui::GetStyle();
+        const auto flags = ImGuiWindowFlags_NoFocusOnAppearing;
+        panels.Finish(enabled);
+        assert(panels.IsPage("RenoDX",nullptr,flags) == enabled);
+        assert(panels.IsPage("Settings###settings",nullptr,flags) == enabled);
+        assert(!panels.IsPage("OSD",nullptr,flags));
+        assert(panels.IsPage("Enhancer",nullptr,flags) == enabled);
+        assert(!panels.IsPage("Popup",nullptr,flags | ImGuiWindowFlags_NoInputs));
+        ImGui::SetNextWindowSize({540,410});
+        ImGui::Begin("RenoDX",nullptr,flags);
+        const auto top = ImGui::GetCursorPosY();
+        if (enabled) panels.Start(palette,"RenoDX");
+        const auto below = ImGui::GetCursorPosY();
+        assert((below > top) == enabled);
+        assert(!panels.IsPage("Nested",nullptr,flags));
+        assert(panels.IsTooltip("##Tooltip_00") == enabled);
+        assert(!panels.IsTooltip("##Tooltip_DragDrop_00"));
+        if (enabled) {
+            const auto tip_flags = ImGuiWindowFlags_Tooltip | ImGuiWindowFlags_NoDecoration |
+                ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings;
+            panels.BeginTooltip(palette,ImGui::Begin,"##Tooltip_00",nullptr,tip_flags);
+            ImGui::TextUnformatted("A tooltip that should wrap over multiple lines rather than filling the available screen width with one long line of text.");
+            assert(ImGui::GetItemRectSize().y > ImGui::GetTextLineHeight());
+            panels.BeforeEnd();
+            ImGui::End();
+        }
+        auto* list = ImGui::GetWindowDrawList();
+        const int offset = list->VtxBuffer.Size;
+        list->AddRectFilled({10,10},{20,20},ImGui::GetColorU32(ImGuiCol_CheckMark));
+        list->AddRectFilled({25,25},{30,30},IM_COL32(34,12,56,255));
+        ImGui::BeginChild("Settings");
+        ImGui::TextUnformatted("Nested controls");
+        panels.BeforeEnd();
+        ImGui::EndChild();
+        panels.BeforeEnd();
+        assert(list->VtxBuffer[offset].col == (enabled ? ImGui::GetColorU32(palette.accent) : ImGui::GetColorU32(ImGuiCol_CheckMark)));
+        assert(list->VtxBuffer[offset+4].col == IM_COL32(34,12,56,255));
+        ImGui::End();
+        ImGui::Begin("RenoDX",nullptr,flags);
+        const float previous = ImGui::GetCursorPosY();
+        if (enabled) panels.Start(palette,"RenoDX");
+        assert(ImGui::GetCursorPosY() == previous);
+        panels.BeforeEnd();
+        ImGui::End();
+        assert(std::memcmp(before.Colors, ImGui::GetStyle().Colors, sizeof(before.Colors)) == 0);
+        ImGui::Render();
+    }
+    // Verify that adding a scrollbar changes only the clip edge and usable
+    // width. Artwork positions and crop coordinates must be identical.
+    palette.backdrop = {203, {0,0}, {1,1}, 1.8f};
+    palette.panel_opacity = .90f;
+    palette.framed = true;
+    std::array<ImDrawVert,12> baseline{};
+    float original_width = 0;
+    for (int pass = 0; pass < 3; ++pass) {
+        const bool scrolling = pass != 0;
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos({40,20});
+        ImGui::SetNextWindowSize({688,480});
+        ImGui::Begin("Panel geometry",nullptr,scrolling ? ImGuiWindowFlags_AlwaysVerticalScrollbar : 0);
+        const auto available = ImGui::GetContentRegionAvail().x;
+        if (scrolling) assert(available < original_width);
+        else original_width = available;
+        {
+            skin::Scope scope(&palette);
+            skin::DrawPanel();
+            assert(skin::IllustratedHeader("v1.0"));
+        }
+        auto* list = ImGui::GetWindowDrawList();
+        int images = 0;
+        for (const auto& cmd : list->CmdBuffer) {
+            if (cmd.GetTexID() < 201 || cmd.GetTexID() > 203) continue;
+            const unsigned id = unsigned(cmd.GetTexID())-201;
+            if (id == 0) assert(cmd.ClipRect.z <= ImGui::GetCursorScreenPos().x + available);
+            ++images;
+            for (int j=0;j<4;++j) {
+                const auto& v = list->VtxBuffer[list->IdxBuffer[cmd.IdxOffset]+j];
+                auto& b = baseline[id*4+j];
+                if (!scrolling) b = v;
+                else assert(v.pos.x==b.pos.x && v.pos.y==b.pos.y && v.uv.x==b.uv.x && v.uv.y==b.uv.y);
+            }
+        }
+        assert(images == 3 && !ImGui::GetCurrentWindow()->ScrollbarX);
+        // The faded skyline sits on the bottom edge at its native aspect.
+        const auto top = baseline[8].pos, bottom = baseline[10].pos;
+        assert(baseline[0].uv.x == palette.panorama.begin.x && baseline[2].uv.x == palette.panorama.end.x);
+        assert(baseline[0].uv.y == palette.panorama.begin.y && baseline[2].uv.y == palette.panorama.end.y);
+        const auto a = baseline[0].pos, b = baseline[2].pos;
+        assert(b.x == ImGui::GetCursorScreenPos().x + original_width);
+        assert(std::abs((b.x-a.x)/(b.y-a.y)-palette.panorama.aspect) < .001f);
+        assert(bottom.y == 500 && top.y > 20);
+        assert(std::abs((bottom.x-top.x)/(bottom.y-top.y) - palette.backdrop.aspect) < .001f);
+        // ImGui calculates scroll bounds from the previous frame's content.
+        if (pass == 2) assert(ImGui::GetScrollMaxX()==0);
+        ImGui::End();
+        ImGui::Render();
     }
     ImGui::DestroyContext();
 }

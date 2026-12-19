@@ -1,11 +1,13 @@
 #pragma once
 #include <rats/addon.hpp>
+#include <rats/skin.hpp>
 #include <rats/updates.hpp>
 #include <windows.h>
 #include <shellapi.h>
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdio>
 #include <iterator>
 
 namespace rats::ui {
@@ -19,6 +21,7 @@ struct Page {
     const char* label;
     unsigned tint;
     bool balance_fills = false;
+    skin::Glyph icon = skin::Glyph::None;
 };
 
 inline constexpr char risk_text[] =
@@ -27,23 +30,54 @@ inline constexpr char risk_text[] =
     "the addon can result in an account warning or ban.";
 
 class Frame {
+    const int panel_colors = skin::BeginPanel();
 public:
     explicit Frame(const char* update = updates::Available(addon::slug, addon::version)) {
         ImGui::PushID("RatsEnhancer");
         ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 2.0f);
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6.0f, 2.0f));
-        ImGui::TextUnformatted(addon::name);
-        ImGui::SameLine();
-        ImGui::TextDisabled("v%s", addon::version);
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6.0f, skin::current ? ImGui::GetFontSize()*.27f : 2.0f));
+        char version[48];
+        std::snprintf(version, sizeof(version), "v%s", addon::version);
+        if (!skin::IllustratedHeader(version)) {
+            skin::Header();
+            if (skin::current) ImGui::PushStyleColor(ImGuiCol_Text, skin::current->accent);
+            ImGui::TextUnformatted(addon::name);
+            if (skin::current) ImGui::PopStyleColor();
+            ImGui::SameLine();
+            ImGui::TextDisabled("%s", version);
+        }
         if (update) {
-            ImGui::TextWrapped("Update available (v%s)", update);
             const float width = ImGui::GetContentRegionAvail().x;
+            if (const auto* theme = skin::current) {
+                char notice[96];
+                std::snprintf(notice, sizeof(notice), "Update available (v%s)", update);
+                const float em = ImGui::GetFontSize();
+                const skin::Label title(notice, true, em*1.08f);
+                if (title.Fits(width-4*em)) {
+                    const auto p = ImGui::GetCursorScreenPos();
+                    const float x = p.x+width*.5f, y = p.y+em*.82f;
+                    const auto gold = ImGui::GetColorU32(theme->accent);
+                    auto* list = ImGui::GetWindowDrawList();
+                    for (float side : {-1.f,1.f}) {
+                        const float tip = x+side*(title.width*.5f+em*.82f);
+                        skin::Diamond(list,tip,y,em*.26f,gold);
+                        list->AddLine({tip+side*em*.55f,y},{x+side*(width*.5f-em*.35f),y},
+                                      ImGui::GetColorU32(theme->rim));
+                    }
+                    title.Draw(x-title.width*.5f,y,gold);
+                    ImGui::Dummy({width,em*1.64f});
+                } else {
+                    ImGui::PushStyleColor(ImGuiCol_Text,theme->accent);
+                    ImGui::TextWrapped("%s",notice);
+                    ImGui::PopStyleColor();
+                }
+            } else ImGui::TextWrapped("Update available (v%s)", update);
             const float gap = ImGui::GetStyle().ItemSpacing.x;
             const bool stack = width < 2 * (ImGui::CalcTextSize("Release notes").x + 2 * ImGui::GetStyle().FramePadding.x) + gap;
             const ImVec2 size{stack ? -FLT_MIN : (width - gap) * .5f, 0};
             for (bool download : {true, false}) {
                 if (!download && !stack) ImGui::SameLine();
-                if (ImGui::Button(download ? "Download" : "Release notes", size)) {
+                if (skin::Button(download ? "Download" : "Release notes", size)) {
                     const auto url = updates::ReleaseUrl(addon::slug, update, download);
                     ShellExecuteA(nullptr, "open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
                 }
@@ -53,11 +87,16 @@ public:
     }
     Frame(const Frame&) = delete;
     Frame& operator=(const Frame&) = delete;
-    ~Frame() { ImGui::PopStyleVar(2); ImGui::PopID(); }
+    ~Frame() {
+        ImGui::PopStyleVar(panel_colors ? 5 : 2);
+        if (panel_colors) ImGui::PopStyleColor(panel_colors);
+        ImGui::PopID();
+    }
 };
 
 inline ImVec4 TintColor(ImGuiCol base, unsigned tint, bool balance_fill = false) {
     ImVec4 color = ImGui::GetStyleColorVec4(base);
+    if (skin::current) return color;
     const auto luma = [](const ImVec4& c) { return .2126f * c.x + .7152f * c.y + .0722f * c.z; };
     const float original = luma(color);
     float hue, saturation, value, accent_hue, unused_s, unused_v;
@@ -99,17 +138,71 @@ inline int PushPageTint(const Page& page) {
 template<std::size_t N, std::size_t P>
 bool Navigation(int& page, char (&search)[N], const Page (&pages)[P],
                 const char* search_hint = "Search all settings...", const char* clear_label = "Clear search") {
+    if (skin::current) {
+        ImGui::PushStyleColor(ImGuiCol_FrameBg, skin::current->panel);
+        ImGui::PushStyleColor(ImGuiCol_Border, skin::current->rim);
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.f);
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8.f,4.f));
+    }
     ImGui::SetNextItemWidth(-1.f);
     bool changed = ImGui::InputTextWithHint("##search", search_hint, search, N);
+    if (skin::current) { ImGui::PopStyleVar(2); ImGui::PopStyleColor(2); }
     if (search[0]) {
         if (ImGui::SmallButton(clear_label)) { search[0] = '\0'; changed = true; }
+        ImGui::Spacing();
+        return changed;
+    }
+    const float available = std::max(1.f, ImGui::GetContentRegionAvail().x);
+    const float em = ImGui::GetFontSize();
+    if (skin::current) {
+        // Keep category labels visible. Wrap whole buttons when the overlay narrows.
+        const float spacing = ImGui::GetStyle().ItemInnerSpacing.x;
+        const float height = em * 2.2f;
+        std::array<float, P> widths{};
+        for (size_t i = 0; i < P; ++i) {
+            const skin::Label title(pages[i].label, true, em);
+            const float text = title.width > 0 ? title.width : ImGui::CalcTextSize(pages[i].label, nullptr, true).x;
+            widths[i] = text + em * (pages[i].icon == skin::Glyph::None ? 1.f : 2.75f);
+        }
+        size_t columns = P;
+        for (size_t i = 0; i < P; ) {
+            float used = 0;
+            size_t end = i;
+            while (end < P && end - i < columns) {
+                const float next = used + (end == i ? 0 : spacing) + widths[end];
+                if (next > available && end > i) break;
+                used = next;
+                ++end;
+            }
+            if (end < P && end-i > (P-i+1)/2) {
+                // Balance a second row instead of leaving a single wide tab.
+                columns = (P-i+1)/2;
+                continue;
+            }
+            const float extra = (available - used) / float(end-i);
+            for (size_t j = i; j < end; ++j) {
+                if (j != i) ImGui::SameLine(0, spacing);
+                const auto& item = pages[j];
+                const bool selected = int(j) == page;
+                if (skin::Button(item.label, {widths[j]+extra, height},
+                                 selected ? skin::SelectedTab : skin::Tab, item.icon) && !selected) {
+                    page = static_cast<int>(j);
+                    changed = true;
+                }
+            }
+            i = end;
+        }
+        const auto& strip = skin::current->sprites[skin::Rail];
+        if (strip) {
+            const auto p = ImGui::GetCursorScreenPos();
+            skin::Cover(strip, {p.x,p.y-em*.36f}, {p.x+available,p.y+em*.36f});
+        }
         ImGui::Spacing();
         return changed;
     }
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.f);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8.f, 3.f));
     ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(.5f, .5f));
-    const float available = std::max(1.f, ImGui::GetContentRegionAvail().x);
     const float spacing = ImGui::GetStyle().ItemInnerSpacing.x;
     std::array<float, P> widths{};
     float total = spacing * static_cast<float>(P - 1);
@@ -146,7 +239,7 @@ bool Navigation(int& page, char (&search)[N], const Page (&pages)[P],
     return changed;
 }
 inline void About(const char* heading = "Account risk", const char* body = risk_text) {
-    ImGui::SeparatorText(heading);
+    skin::SeparatorText(heading);
     ImGui::TextWrapped("%s", body);
 }
 }

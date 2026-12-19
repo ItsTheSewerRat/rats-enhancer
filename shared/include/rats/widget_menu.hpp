@@ -23,7 +23,7 @@ struct MenuState { int group = 0; std::string selection; char filter[128]{}; };
 
 inline bool Checkbox(const char* id, const char* text, bool* value) {
     ImGui::PushID(id); ImGui::BeginGroup();
-    bool changed = ImGui::Checkbox("##value", value);
+    bool changed = rats::ui::skin::Checkbox("##value", value);
     ImGui::SameLine(0, ImGui::GetStyle().ItemInnerSpacing.x);
     ImGui::TextWrapped("%s", text);
     if (ImGui::IsItemClicked()) { *value = !*value; changed = true; }
@@ -42,7 +42,7 @@ inline bool DrawRule(Rule* rule, unsigned capabilities, const char* (*translate)
     // Labels above controls also work in very narrow ReShade panels.
     if (capabilities & Transparency) {
         ImGui::TextUnformatted(tr("Transparency")); ImGui::SetNextItemWidth(-1.f);
-        changed |= ImGui::SliderInt("##transparency", &rule->transparency, 0, 100, tr("%d%%"));
+        changed |= rats::ui::skin::SliderInt("##transparency", &rule->transparency, 0, 100, tr("%d%%"));
         ImGui::SetItemTooltip("%s", tr("Transparency when shown, including automatic reveals."));
     }
     changed |= check("Hide", &hidden);
@@ -51,7 +51,7 @@ inline bool DrawRule(Rule* rule, unsigned capabilities, const char* (*translate)
         changed |= check("Auto-hide", &automatic);
         if (automatic) {
             ImGui::TextUnformatted(tr("Hide delay (seconds)")); ImGui::SetNextItemWidth(-1.f);
-            changed |= ImGui::SliderInt("##delay", &rule->delay_seconds, 3, 300);
+            changed |= rats::ui::skin::SliderInt("##delay", &rule->delay_seconds, 3, 300);
             if (capabilities & Hover) {
                 changed |= check("Reveal on hover", &rule->reveal_hover);
                 ImGui::SetItemTooltip("%s", tr("Reveal only this element while the pointer is over it."));
@@ -125,7 +125,7 @@ void DrawMenu(MenuState* state, const std::vector<const char*>& groups, std::vec
     }
     if (selected < 0) return;
     auto& row = (*rows)[selected];
-    ImGui::PushID(row.id); ImGui::SeparatorText(tr(row.label));
+    ImGui::PushID(row.id); rats::ui::skin::SeparatorText(tr(row.label));
     if (!row.defaults && Checkbox(label ? label("Override group settings") : tr("Override group settings"),
         tr("Override group settings"), &row.independent)) changed(selected, true);
     ImGui::BeginDisabled(!row.defaults && !row.independent);

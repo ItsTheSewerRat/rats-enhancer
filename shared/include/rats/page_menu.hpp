@@ -16,7 +16,7 @@ public:
     void Draw(reshade::api::effect_runtime* runtime, const std::array<GamePage, N>& additional,
               const SystemExtensions& extra = {}) {
         const auto tr = [&](const char* text) { return extra.translate ? extra.translate(text) : text; };
-        Page tabs[N + 1] = {{tr("System & About"), 0xA6B1C2}};
+        Page tabs[N + 1] = {{tr("System & About"), 0xA6B1C2, false, skin::Glyph::Compass}};
         for (std::size_t i = 0; i < N; ++i) tabs[i + 1] = additional[i].tab;
 
         ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase);
