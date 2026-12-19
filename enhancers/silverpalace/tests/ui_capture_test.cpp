@@ -433,7 +433,7 @@ void CheckPlayerView() {
     f.Object(76,"PlayerCameraManager",1,70);
     f.Object(77,"LocalView",76,75);
     for (int i : {72,73,74,76}) f.Put(addr(i)+0x58, i==72 ? 64 : i==73 ? 80 : 256);
-    f.AddFields(72,{{"Rotation","StructProperty",24,24}});
+    f.AddFields(72,{{"Location","StructProperty",0,24},{"Rotation","StructProperty",24,24},{"FOV","FloatProperty",48,4}});
     f.AddFields(73,{{"Target","ObjectProperty",0,8},{"Pov","StructProperty",16,64}});
     f.AddFields(74,{{"PlayerCameraManager","ObjectProperty",88,8}});
     f.Object(78,"SPCameraManagerProxyActor",1,10);
@@ -470,7 +470,25 @@ void CheckPlayerView() {
     f.Object(54,"UnHideBoneByName",22,14);
     f.Object(55,"IsBoneHiddenByName",22,14);
     f.Put(addr(45)+0x58, int32_t{192});
-    f.AddFields(20, {{"SystemCtx","StructProperty",128,40},{"CoreModule","StructProperty",176,192}});
+    f.Object(83,"SPRoleManagerSystem",1,10);
+    f.Object(84,"Roles",83,140);
+    f.Object(85,"Vr_IsRidingState",22,83);
+    f.Object(86,"Ca_GetCurrentCharacter",22,83);
+    f.Object(87,"GetHorseActor",22,83);
+    f.Object(88,"Horse",29,140);
+    f.Put(addr(22)+0x58, int32_t{256});
+    for (int i : {85,86,87}) {
+        const int size = i == 85 ? 1 : 8;
+        f.Put(addr(i)+0x58, size);
+        f.AddFields(i, {{"ReturnValue", i == 85 ? "BoolProperty" : "ObjectProperty",0,size,0x580}});
+        f.Put(addr(i)+0xc0, uint32_t{i == 87 ? 0x20401u : 0x54020401u});
+        f.Put(addr(i)+0xc4, uint8_t{1});
+        f.Put(addr(i)+0xc6, static_cast<uint16_t>(size));
+        f.Put(addr(i)+0xf8, Fixture::base+0xb000+8*i);
+    }
+    f.Put(addr(30)+368,std::array<int32_t,2>{84,1});
+    f.AddFields(20, {{"SystemCtx","StructProperty",128,40},{"CoreModule","StructProperty",176,192},
+                     {"RoleManagerCache","WeakObjectProperty",368,8}});
     f.AddFields(45, {{"CameraActor","WeakObjectProperty",0,8},
                      {"PlayerController","WeakObjectProperty",8,8},{"PlayerCameraManager","WeakObjectProperty",16,8}});
     f.Put(addr(30)+176, std::array<int32_t,6>{82,1,75,1,77,1});
@@ -607,6 +625,65 @@ void CheckPlayerView() {
         f.Put(addr(30)+i,int32_t{2});
         assert(player.Tilt(view,player.actor,10.) && !player.pitch.address);
         f.Put(addr(30)+i,int32_t{1});
+    }
+    // The controller can possess the mount. Fit the rider only, and leave
+    // camera rotation, unrelated targets and the next on-foot frame alone.
+    {
+        silverpalace::engine::Bindings riding{};
+        riding.riding = {Fixture::base+0xb000+8*85};
+        riding.current_character = {Fixture::base+0xb000+8*86};
+        riding.horse = {Fixture::base+0xb000+8*87};
+        static bool riding_now = true;
+        const auto dispatch = +[](uintptr_t object, uintptr_t method, void* params) {
+            if (method == Fixture::Address(49)) {
+                assert(object == Fixture::Address(34));
+                const Player::Vec head{100,200,300};
+                std::memcpy(static_cast<unsigned char*>(params)+8,head.data(),sizeof(head));
+                return;
+            }
+            assert(object == Fixture::Address(84));
+            if (method == Fixture::Address(85)) *static_cast<uint8_t*>(params) = riding_now;
+            else *static_cast<uintptr_t*>(params) = Fixture::Address(method == Fixture::Address(86) ? 31 : 88);
+        };
+        assert(!Player::Riding(view,dispatch,{}).rider.address);
+        Player rider;
+        rider.mount = Player::Riding(view,dispatch,riding);
+        assert(rider.mount.rider.address == addr(31) && rider.mount.horse.address == addr(88));
+        rider.actor = rider.mount.rider;
+        rider.body = Player::Identity(view, addr(34));
+        rider.socket_location = Player::Identity(view, addr(49));
+        rider.location_ready = true;
+        rider.event = dispatch;
+        rider.anchor = player.names[Player::Head];
+        f.Put(addr(31)+144,uintptr_t{0});
+        const auto saved = local_view;
+        for (int index : {88,79,82,31}) {
+            target(index);
+            assert(!rider.Tilt(view,rider.actor,0.) && rider.Current(view));
+            const auto update = [&] { return rider.RideView(view,manager_address,manager_address+112,{96}); };
+            const double yaw = 90.;
+            std::memcpy(local_view.data()+144,&yaw,8);
+            const auto before = local_view;
+            assert(!rider.RideView(view,manager_address,manager_address+128,{96}) && local_view == before);
+            assert(update());
+            assert(capture::At<double>(local_view.data(),112)==100.);
+            assert(std::abs(capture::At<double>(local_view.data(),120)-203.6)<1.e-6);
+            assert(capture::At<double>(local_view.data(),128)==304.);
+            assert(capture::At<float>(local_view.data(),160)==96.f);
+            for (size_t j=0; j<before.size(); ++j)
+                if (j<112 || (j>=136 && j<160) || j>=164) assert(before[j]==local_view[j]);
+            target(80);
+            assert(!update() && !rider.Current(view));
+        }
+        assert(rider.Tilt(view,rider.actor,0.));
+        target(79);
+        assert(!rider.Tilt(view,rider.actor,0.));
+        const auto dismount = local_view;
+        riding_now = false;
+        assert(!rider.RideView(view,manager_address,manager_address+112,{96}) && local_view == dismount);
+        assert(!Player::Riding(view,dispatch,riding).rider.address);
+        std::copy(saved.begin(),saved.end(),local_view.begin());
+        f.Put(addr(31)+144,addr(75));
     }
     target(31);
     player.proxy = Player::Identity(view, addr(32));

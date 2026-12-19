@@ -50,21 +50,24 @@ thread_local bool tilt_active = false;
 
 void FinishView(uintptr_t manager, float dt, uintptr_t pov) {
     native_pass(manager, dt, pov);
-    if (!tilt_active || !runtime_active.load()) return;
+    if ((!tilt_active && !view::mounted) || !runtime_active.load()) return;
     engine::ReadScope reads;
-    if (!engine::IsGameThread() || GetCurrentThreadId() != dispatch.thread || !session || !player.pitch.Apply(*session, manager, pov)) return;
-    last_tilt = GetTickCount64();
+    if (!engine::IsGameThread() || GetCurrentThreadId() != dispatch.thread) return;
+    if (view::mounted) {
+        if (view::session && view::player.RideView(*view::session, manager, pov, view::modifier.settings))
+            view::last_ride = GetTickCount64();
+    } else if (session && player.pitch.Apply(*session, manager, pov)) last_tilt = GetTickCount64();
 }
 
-const char* BindTilt() {
+const char* BindPass(const camera::PlayerView::PitchEdit& target) {
     uintptr_t table = 0;
-    if (!engine::Read(player.pitch.owner.address, &table, sizeof(table)) || !table)
-        return "View tilt: camera manager unavailable";
+    if (!engine::Read(target.owner.address, &table, sizeof(table)) || !table)
+        return "Camera manager unavailable";
     if (pass_table == table) return pass_error;
-    if (native_pass) return "View tilt paused on a different camera manager";
+    if (native_pass) return "Camera pass unavailable on a different manager";
     pass_table = table;
-    auto* method = reinterpret_cast<void*>(Modifier::FindModifierPass(table, player.pitch.list));
-    if (!method) return pass_error = "View tilt: modifier pass not recognized";
+    auto* method = reinterpret_cast<void*>(Modifier::FindModifierPass(table, target.list));
+    if (!method) return pass_error = "Camera modifier pass not recognized";
     // The existing engine callback owns MinHook and the addon's pinned lifetime.
     void* original = nullptr;
     auto result = MH_CreateHook(method, reinterpret_cast<void*>(&FinishView), &original);
@@ -203,7 +206,7 @@ void Tick(bool running) {
     const auto previous_route = player.tilt_route;
     const auto previous_type = player.tilt_type;
     const auto* tilt_error = player.Tilt(s, pawn, pitch);
-    if (!tilt_error && player.pitch.address) tilt_error = BindTilt();
+    if (!tilt_error && player.pitch.address) tilt_error = BindPass(player.pitch);
     if (tilt_error) {
         message = tilt_error;
         player.pitch = {};

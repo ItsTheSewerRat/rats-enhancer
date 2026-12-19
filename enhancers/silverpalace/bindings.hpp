@@ -74,6 +74,7 @@ struct Bindings {
     std::vector<uintptr_t> navigation, in_fight, ignore_dither;
     std::vector<uintptr_t> add_view, remove_view, zoom_info, mesh_part, mesh_visible, mesh_visibility, socket_exists;
     std::vector<uintptr_t> component_by_class, socket_location;
+    std::vector<uintptr_t> riding, current_character, horse;
     std::vector<uintptr_t> hide_bone, show_bone, bone_hidden;
     std::vector<uintptr_t> bone_index;
     bool visual_bone_option = false;
@@ -119,6 +120,7 @@ struct Bindings {
         add_view.clear(); remove_view.clear(); zoom_info.clear(); view_states = {}; view_tag = 0;
         mesh_part.clear(); mesh_visible.clear(); mesh_visibility.clear(); socket_exists.clear();
         component_by_class.clear(); socket_location.clear();
+        riding.clear(); current_character.clear(); horse.clear();
         hide_bone.clear(); show_bone.clear(); bone_hidden.clear();
         bone_index.clear();
         visual_bone_option = false;
@@ -197,6 +199,9 @@ struct Bindings {
             const bool remove = named(i, "StopStateEntryPointModify") && nearby("ResetAllCameraState")
                 && nearby("UnMarkResetCameraRotation");
             std::vector<uintptr_t>* view_method = nullptr;
+            if (named(i, "Vr_IsRidingState") && nearby("Vr_IsVehicleInFloatState")) view_method = &riding;
+            if (named(i, "Ca_GetCurrentCharacter") && nearby("Ca_GetCurrentCharacterID")) view_method = &current_character;
+            if (named(i, "GetHorseActor") && nearby("GetHeroSkinNameByID")) view_method = &horse;
             if (named(i, "GetZoomInfo") && nearby("GetArmOrigin") && nearby("MarkInBattleZoomInput")) view_method = &zoom_info;
             if (named(i, "GetSkeletalMeshPartComponent") && nearby("HasPawnPartVisibilityGroup")) view_method = &mesh_part;
             if (named(i, "IsVisible") && nearby("IsSimulatingPhysics")) view_method = &mesh_visible;

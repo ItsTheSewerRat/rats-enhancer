@@ -8,12 +8,17 @@ camera::DitherMethod setter;
 ULONGLONG next_check = 0;
 std::string status = "Off";
 
+namespace third { const char* BindPass(const camera::PlayerView::PitchEdit& target); }
+
 namespace view {
 bool enabled = false, failed = false, releasing = false, fresh = false;
 std::unique_ptr<ui_capture::Session> session;
 camera::FirstPerson modifier;
 camera::PlayerView player;
 camera::FirstPerson::Settings settings;
+thread_local bool mounted = false;
+ULONGLONG last_ride = 0;
+bool Active() { return mounted || modifier.Active(); }
 ULONGLONG next_check = 0;
 std::string status = "Off";
 
@@ -25,7 +30,7 @@ void Load(const char* section) {
 
 void Tick(bool running) {
     const bool requested = running && enabled;
-    if (!requested && !modifier.Active() && !player.HasOverrides()) {
+    if (!requested && !Active() && !player.HasOverrides()) {
         if (failed || status != "Off" || (!running && session)) {
             if (!running || failed || player.issue || (session && !session->Done())) {
                 fresh = running && player.issue;
@@ -45,11 +50,14 @@ void Tick(bool running) {
         status = message;
     };
     const bool retired = session && session->Done() && !session->CameraCurrent();
-    const bool changed = modifier.Active() && !retired && !failed && !releasing && !player.Current(*session);
-    const bool drift = requested && modifier.Active() && !retired && !changed && !failed && !releasing
+    const bool changed = requested && Active() && !retired && !failed && !releasing
+        && (player.mount != camera::PlayerView::Riding(*session, player.event, engine::bindings) || !player.Current(*session));
+    const bool drift = requested && Active() && !retired && !changed && !failed && !releasing
         && player.CheckNeck(*session);
-    const bool reconfigure = drift || (modifier.Active() && modifier.settings.fov != settings.fov);
+    const bool reconfigure = drift || (Active() && modifier.settings.fov != settings.fov);
     if (retired || changed || !requested || failed || releasing || reconfigure) {
+        mounted = false;
+        last_ride = 0;
         // Revert the local profile before removing the modifiers that refresh it.
         releasing = !player.Restore(*session);
         if (!retired && modifier.Active() && !modifier.Release(*session)) releasing = true;
@@ -78,6 +86,17 @@ void Tick(bool running) {
             next_check = now + 2000;
             return;
         }
+    }
+    if (mounted) {
+        if (last_ride && now - last_ride < 500) {
+            player.HideHead(*session);
+            report("Mounted first person");
+        } else {
+            player.RestoreHead(*session);
+            report("Waiting for mounted camera pass");
+        }
+        next_check = now + 250;
+        return;
     }
     if (modifier.Active()) {
         player.HideHead(*session);
@@ -112,6 +131,7 @@ void Tick(bool running) {
         next_check = now + 5000;
     };
     if (const auto error = modifier.Resolve(*session)) { retry(error); return; }
+    player.mount = camera::PlayerView::Riding(*session, reinterpret_cast<camera::PlayerView::Event>(modifier.dispatch), engine::bindings);
     player.issue = player.Bind(*session, modifier);
     if (player.NeedsPlayerRefresh()) {
         auto updated = CreateWidgetSession(false);
@@ -129,6 +149,14 @@ void Tick(bool running) {
         return;
     }
     player.FitCamera(*session, &modifier.settings);
+    if (player.mount.rider.address) {
+        const auto* error = player.Tilt(*session, player.actor, 0.);
+        if (!error) error = third::BindPass(player.pitch);
+        mounted = !error;
+        report(error ? error : "Waiting for mounted camera pass");
+        next_check = now + 250;
+        return;
+    }
     if (!player.Attach(*session, modifier.settings)) {
         releasing = !player.Restore(*session);
         report(releasing ? "Camera restoration pending" : "Waiting for character camera profile");
@@ -159,7 +187,7 @@ void Tick() {
     const bool running = runtime_active.load();
     if (!running || view::enabled) third::Tick(false);
     if (!third::Active()) view::Tick(running);
-    if (running && !view::enabled) third::Tick(!view::modifier.Active() && !view::player.HasOverrides());
+    if (running && !view::enabled) third::Tick(!view::Active() && !view::player.HasOverrides());
     // Runtime teardown releases the active override without changing the saved choice.
     const bool requested = running && enabled;
     if (!requested && !fade.active) {
@@ -203,7 +231,7 @@ void Tick() {
         return;
     }
     const auto pawn = camera::PlayerView::ControllerPawn(*session);
-    const bool first_person = view::modifier.Active();
+    const bool first_person = view::Active();
     if (requested && fade.Matches(pawn, first_person, now)) {
         next_check = now + 500;
         return;

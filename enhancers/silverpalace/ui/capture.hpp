@@ -812,6 +812,11 @@ private:
                     }
                     if (kind == "Function") {
                         const auto owner = ClassName(object.outer);
+                        if (owner == "SPRoleManagerSystem") {
+                            const auto name = Name(object.name, object.number);
+                            if ((name == "Vr_IsRidingState" || name == "Ca_GetCurrentCharacter" || name == "GetHorseActor")
+                                && Path(object.outer) == "/Script/SPGameFramework.SPRoleManagerSystem") player_.types[name] = id;
+                        }
                         if (owner == "SceneComponent" || owner == "SPPawnAvatarComponent" || owner == "Actor"
                             || owner == "SkinnedMeshComponent") {
                             const auto name = Name(object.name, object.number);

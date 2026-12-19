@@ -660,6 +660,7 @@ void CheckFile(const wchar_t* path) {
     assert(result.visual_bone_option && !result.hide_bone.empty() && !result.show_bone.empty() && !result.bone_hidden.empty());
     assert(!result.bone_index.empty());
     assert(!result.component_by_class.empty() && !result.socket_location.empty());
+    assert(!result.riding.empty() && !result.current_character.empty() && !result.horse.empty());
     assert(std::find(result.view_states.begin(), result.view_states.end(), 0) == result.view_states.end());
     assert(std::set<uint8_t>(result.view_states.begin(), result.view_states.end()).size() == result.view_states.size());
     assert(result.tls_index && result.sinks && tables == 1 && result.predicate && result.release_string);

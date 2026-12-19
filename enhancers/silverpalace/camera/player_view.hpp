@@ -13,11 +13,15 @@ struct PlayerView {
     using Name = uint64_t;
     using Event = FirstPerson::ProcessEvent;
     Id actor{}, proxy{}, avatar{}, body{};
+    struct Mount {
+        Id rider{}, horse{}, role{}, state{};
+        bool operator==(const Mount&) const = default;
+    } mount;
     Id refreshed_for{};
     // Even a full scan can be stale if it completed before the player
     // spawned. Allow one new scan per missing pawn, never every frame.
     bool NeedsPlayerRefresh() {
-        if (!actor.address || (avatar.address && proxy.address)) {
+        if (!actor.address || (avatar.address && (proxy.address || mount.rider.address))) {
             refreshed_for = {};
             return false;
         }
@@ -120,12 +124,15 @@ struct PlayerView {
             || !s.GetObject(weak.index, &slot, &object) || slot.serial != weak.serial) return 0;
         return slot.object;
     }
-    static Id ControllerPawn(Session& s) {
+    static bool RefreshObjects(Session& s) {
         // Refresh on initial acquisition too. The welcome screen's cached
         // object table need not include the player or their mesh yet.
         int32_t count = 0;
-        if (s.Value(s.array_address_ + offsetof(ui_capture::ObjectArray, count), &count)
-            && count > s.array_.count && !s.CheckArray(s.array_address_)) return {};
+        return s.Value(s.array_address_ + offsetof(ui_capture::ObjectArray, count), &count)
+            && (count <= s.array_.count || s.CheckArray(s.array_address_));
+    }
+    static Id ControllerPawn(Session& s) {
+        if (!RefreshObjects(s)) return {};
         const auto& camera = s.Camera();
         const auto& fields = s.Properties(camera.type);
         const auto nested = [&](uintptr_t address, const auto& members, const char* field,
@@ -155,19 +162,54 @@ struct PlayerView {
         }
         return pawn ? Identity(s, pawn) : Id{};
     }
+    // The vehicle can own the controller and camera while the visible rider
+    // remains the role manager's current character. Never use a horse's skull.
+    static Mount Riding(Session& s, Event dispatch, const engine::Bindings& bindings) {
+        if (!dispatch || !s.CameraCurrent() || !s.player_.types.contains("Vr_IsRidingState")) return {};
+        const auto& camera = s.Camera();
+        const auto& fields = s.Properties(camera.type);
+        auto role = Identity(s, WeakField(s, camera.address, fields, "RoleManagerCache"));
+        if (!role.address) {
+            if (const auto* core = Nested(s, fields, 0x100000, "CoreModule", "SPCameraCoreModule"))
+                role = Identity(s, WeakField(s, camera.address + core->offset,
+                    s.Properties(s.player_.types.at("SPCameraCoreModule").address), "CachedRoleManager"));
+        }
+        if (!role.address) return {};
+        const auto get = [&](const char* name, const auto& entries, const char* type, auto* result) {
+            const auto it = s.player_.types.find(name);
+            if (it == s.player_.types.end() || !s.CurrentCameraObject(it->second, role.type)) return false;
+            const auto& args = s.Properties(it->second.address);
+            const auto* ret = FirstPerson::Field(args, "ReturnValue", type, sizeof(*result), sizeof(*result));
+            if (args.size() != 1 || !ret || ret->owner != it->second.address || (ret->flags & 0x580) != 0x580
+                || !s.FunctionFlags(it->second, entries, 1, sizeof(*result), 0)) return false;
+            dispatch(role.address, it->second.address, result);
+            return true;
+        };
+        uint8_t riding = 0;
+        uintptr_t rider = 0, horse = 0;
+        if (!get("Vr_IsRidingState", bindings.riding, "BoolProperty", &riding) || riding != 1 || !RefreshObjects(s)
+            || !get("Ca_GetCurrentCharacter", bindings.current_character, "ObjectProperty", &rider)
+            || !get("GetHorseActor", bindings.horse, "ObjectProperty", &horse) || !rider || rider == horse) return {};
+        const auto character = Identity(s, rider);
+        return character.address ? Mount{character, Identity(s, horse), role, s.player_.types.at("Vr_IsRidingState")} : Mount{};
+    }
     struct PitchEdit {
         Id owner{}, target{};
         uintptr_t address = 0, pov = 0, target_field = 0;
         uint32_t list = 0;
         double degrees = 0;
+        uintptr_t location = 0, fov = 0;
         // Only the local player's live ViewTarget.POV is eligible. A blend's
         // pending view, a capture or another manager must pass through unchanged.
-        bool Apply(Session& s, uintptr_t manager, uintptr_t output) const {
+        bool Matches(Session& s, uintptr_t manager, uintptr_t output) const {
             if (!address || manager != owner.address || output != pov || !s.CurrentCameraObject(owner)
                 || !s.CurrentCameraObject(target)) return false;
             uintptr_t active = 0;
+            return s.Value(target_field, &active) && active == target.address;
+        }
+        bool Apply(Session& s, uintptr_t manager, uintptr_t output) const {
             double input = 0;
-            if (!s.Value(target_field, &active) || active != target.address || !s.Value(address, &input)
+            if (!Matches(s, manager, output) || !s.Value(address, &input)
                 || !std::isfinite(input) || std::abs(input) > 360. || !Writable(address, sizeof(input))) return false;
             const double adjusted = Adjust(input, degrees);
             if (input == adjusted) return false;
@@ -188,9 +230,17 @@ struct PlayerView {
     const char* Tilt(Session& s, const Id& pawn, double degrees) {
         tilt_route = nullptr;
         pitch = {};
-        if (!degrees) return nullptr;
+        if (!degrees && !mount.rider.address) return nullptr;
         if (!s.CurrentCameraObject(pawn)) return "Waiting for player view";
-        const auto controller = Identity(s, s.ObjectField(pawn.address, s.Properties(pawn.type), "Controller"));
+        auto controller = Identity(s, s.ObjectField(pawn.address, s.Properties(pawn.type), "Controller"));
+        if (mount.rider.address) {
+            const auto& camera = s.Camera();
+            if (const auto* core = Nested(s, s.Properties(camera.type), 0x100000, "CoreModule", "SPCameraCoreModule")) {
+                const auto& props = s.Properties(s.player_.types.at("SPCameraCoreModule").address);
+                const auto local = Identity(s, WeakField(s, camera.address + core->offset, props, "PlayerController"));
+                if (local.address) controller = local;
+            }
+        }
         if (!controller.address) return "Waiting for player controller";
         const auto manager = Identity(s, s.ObjectField(controller.address, s.Properties(controller.type), "PlayerCameraManager"));
         if (!manager.address) return "Waiting for camera manager";
@@ -206,6 +256,7 @@ struct PlayerView {
         // The camera system can present a separate actor on behalf of the local
         // pawn. Match live owners rather than accepting every camera of its class.
         if (active.address == pawn.address) tilt_route = "Pawn";
+        else if (active == mount.horse) tilt_route = "Horse";
         else if (active.address == s.ObjectField(manager.address, fields, "CameraManagerProxyActor"))
             tilt_route = "CameraManagerProxyActor";
         else {
@@ -248,10 +299,21 @@ struct PlayerView {
         const auto base = manager.address + target->offset;
         pitch = {manager, active, base + pov->offset + rotation->offset, base + pov->offset,
                  base + target_actor->offset, static_cast<uint32_t>(list->offset), degrees};
+        if (mount.rider.address) {
+            const auto* location = member(view, "Location", "StructProperty", sizeof(FirstPerson::Vector), pov->size);
+            const auto* fov = member(view, "FOV", "FloatProperty", sizeof(float), pov->size);
+            if (!location || !fov || location->offset + location->size > rotation->offset
+                || rotation->offset + rotation->size > fov->offset) return "Mounted view fields unavailable";
+            pitch.location = pitch.pov + location->offset;
+            pitch.fov = pitch.pov + fov->offset;
+        }
         return nullptr;
     }
     bool Current(Session& s) {
-        if (!s.CameraCurrent() || ControllerPawn(s).address != actor.address) return false;
+        if (!s.CameraCurrent()) return false;
+        if (mount.rider.address) {
+            if (mount.rider != actor || !pitch.Matches(s, pitch.owner.address, pitch.pov)) return false;
+        } else if (ControllerPawn(s).address != actor.address) return false;
         if (!actor.address) return true;
         if (!s.CurrentCameraObject(actor) || (avatar.address && !s.CurrentCameraObject(avatar))
             || (body.address && !s.CurrentCameraObject(body)) || (proxy.address && !s.CurrentCameraObject(proxy))) return false;
@@ -354,6 +416,35 @@ struct PlayerView {
         struct { Name key; Vec point; } args{key, {}};
         event(body.address, socket_location.address, &args);
         return args.point;
+    }
+    // Vehicle exploration has no EModifyCameraStateAvailableEPID. Use the
+    // current frame's native rotation and the rider's animated world socket.
+    bool RideView(Session& s, uintptr_t manager, uintptr_t output, const FirstPerson::Settings& settings) const {
+        if (!mount.rider.address || actor != mount.rider || !anchor || !location_ready || !pitch.location || !pitch.fov
+            || !pitch.Matches(s, manager, output) || !s.CameraCurrent() || !s.CurrentCameraObject(actor)
+            || (mount.horse.address && !s.CurrentCameraObject(mount.horse))
+            || !s.CurrentCameraObject(body) || !s.CurrentCameraObject(socket_location) || !event) return false;
+        Vec rotation{}, previous{};
+        if (!s.Value(pitch.address, &rotation) || !s.Value(pitch.location, &previous)
+            || !std::isfinite(rotation[1]) || !Writable(pitch.location, sizeof(Vec)) || !Writable(pitch.fov, sizeof(float))) return false;
+        // Dismount can happen between the periodic owner checks. Stop at
+        // once even when the game retains its proxy as the live view target.
+        if (!s.CurrentCameraObject(mount.role) || !s.CurrentCameraObject(mount.state, mount.role.type)) return false;
+        uint8_t riding = 0;
+        event(mount.role.address, mount.state.address, &riding);
+        if (riding != 1) return false;
+        auto eye = SocketLocation(anchor);
+        if (eye == Vec{}) return false;
+        const auto yaw = rotation[1] * (3.141592653589793 / 180.);
+        eye[0] += std::cos(yaw) * settings.forward * .60;
+        eye[1] += std::sin(yaw) * settings.forward * .60;
+        eye[2] += settings.height;
+        const auto distance = std::hypot(eye[0]-previous[0], eye[1]-previous[1], eye[2]-previous[2]);
+        if (!std::isfinite(distance) || distance > 2000) return false;
+        const auto fov = static_cast<float>(settings.fov);
+        std::memcpy(reinterpret_cast<void*>(pitch.location), &eye, sizeof(eye));
+        std::memcpy(reinterpret_cast<void*>(pitch.fov), &fov, sizeof(fov));
+        return true;
     }
     void FitEyes(Session& s, FirstPerson::Settings* result) const {
         result->height = 4;
@@ -774,7 +865,7 @@ struct PlayerView {
         hide_ready = false;
         anchor = 0;
         const auto previous = actor;
-        actor = ControllerPawn(s);
+        actor = mount.rider.address ? mount.rider : ControllerPawn(s);
         if (!actor.address) return "Waiting for the local player";
         if (actor.address != previous.address || actor.serial != previous.serial) {
             // Character assets and field names may have been appended since
@@ -786,7 +877,7 @@ struct PlayerView {
             s.properties_.clear();
         }
         const bool has_socket_method = Methods(s, engine::bindings);
-        proxy = Component(s, "SPCameraProxyComponent");
+        if (!mount.rider.address) proxy = Component(s, "SPCameraProxyComponent");
         const auto local = [&](const Id& id) {
             if (!id.address || !s.CurrentCameraObject(id)) return false;
             const auto& fields = s.Properties(id.type);
@@ -794,7 +885,7 @@ struct PlayerView {
                 && s.ObjectField(id.address, fields, "CameraSystem") == s.Camera().address;
         };
         if (!local(proxy)) proxy = {};
-        if (!proxy.address) {
+        if (!proxy.address && !mount.rider.address) {
             for (const auto& id : s.player_.proxies) {
                 if (!local(id)) continue;
                 if (proxy.address) return "Multiple local camera proxies";
@@ -823,7 +914,8 @@ struct PlayerView {
             if (bone.result < 0) return "Waiting for head bone";
         }
         anchor = names[Head];
-        if (!proxy.address) return "Local camera proxy unavailable";
+        if (mount.rider.address && (!location_ready || !CanCall(s, body, socket_location))) return "Rider socket location unavailable";
+        if (!proxy.address && !mount.rider.address) return "Local camera proxy unavailable";
         if (!avatar.address) return "Local avatar unavailable";
         if (!hide_ready) return "Avatar visibility method unavailable";
         return nullptr;
