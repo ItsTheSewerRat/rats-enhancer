@@ -228,20 +228,20 @@ void PollHotkeys(reshade::api::effect_runtime* runtime) {
 }
 
 bool DrawCVars(reshade::api::effect_runtime*, const char* search) {
-    ImGui::SeparatorText("CVars");
+    rats::ui::skin::SeparatorText("CVars");
     rats::ui::StatusText(runtime_status.load());
     bool can_retry = false;
     {
         const std::lock_guard lock(probe::callback_mutex);
         can_retry = hook_attempted && (!hook_installed || (dispatch.thread && !lookup_ready));
     }
-    if (can_retry && ImGui::Button("Retry interface")) {
+    if (can_retry && rats::ui::skin::Button("Retry interface")) {
         const std::lock_guard lock(probe::callback_mutex);
         if (hook_installed) { next_lookup = 0; cvar_pending = true; }
         else { hook_attempted = false; validation_attempts = 0; next_validation = 0; }
     }
     bool enabled = editor_enabled.load();
-    if (ImGui::Checkbox("Enable live CVar editing", &enabled)) {
+    if (rats::ui::skin::SettingCheckbox("Enable live CVar editing", &enabled)) {
         const std::lock_guard lock(probe::callback_mutex);
         editor_enabled.store(enabled);
         cvar_pending = true;
@@ -249,8 +249,7 @@ bool DrawCVars(reshade::api::effect_runtime*, const char* search) {
         for (auto& entry : console_graphics_settings) { entry.refresh = true; entry.failed = false; }
     }
     ImGui::SetItemTooltip("Off restores owned values and their SetBy priority. Saved controls are retained.");
-    ImGui::SetNextWindowContentSize(ImVec2(std::max(620.f, ImGui::GetContentRegionAvail().x), 0));
-    if (ImGui::BeginChild("##cvar_editor", ImVec2(0, 0), ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar)) {
+    if (ImGui::BeginChild("##cvar_editor")) {
         if (DrawCVarEditor(search)) cvar_pending = true;
     }
     ImGui::EndChild();

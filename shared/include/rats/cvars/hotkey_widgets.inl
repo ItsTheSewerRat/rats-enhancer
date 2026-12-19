@@ -83,13 +83,13 @@ void DrawShareHotkey(hotkeys::Capture* capture, const char* shortcut, Save save)
   }
   ImGui::EndChild();
   ImGui::TextUnformatted(i18n::Tr("Toggle this action too?"));
-  if (ImGui::Button(i18n::Label("Cancel")) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+  if (rats::ui::skin::Button(i18n::Label("Cancel")) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
     capture->Cancel();
     ImGui::CloseCurrentPopup();
   }
   ImGui::SetItemDefaultFocus();
   ImGui::SameLine();
-  if (ImGui::Button(i18n::Label("Share hotkey"))) {
+  if (rats::ui::skin::Button(i18n::Label("Share hotkey"))) {
     const std::lock_guard lock(probe::callback_mutex);
     capture->Confirm(save);
     ImGui::CloseCurrentPopup();
@@ -106,41 +106,18 @@ void BeginGraphicsRow(size_t index, bool cvar_actions=false) {
   ImGui::SetNextItemWidth(std::max(80.f,ImGui::GetContentRegionAvail().x*.52f));
 }
 bool DrawResetCircle(const char* tooltip) {
-  const float size=ImGui::GetFrameHeight();
-  const ImVec2 origin=ImGui::GetCursorScreenPos();
-  const bool clicked=ImGui::InvisibleButton("Reset value",ImVec2(size,size));
+  const bool clicked=rats::ui::skin::ActionButton(rats::ui::skin::Glyph::Reset,"Reset value");
   ImGui::SetItemTooltip(i18n::Tr("%s"),i18n::Tr(tooltip));
-  auto* draw=ImGui::GetWindowDrawList();
-  const ImVec2 center(origin.x+size*.5f,origin.y+size*.5f);
-  const float radius=size*.23f;
-  const ImU32 color=ImGui::GetColorU32(ImGui::IsItemHovered()?ImGuiCol_Text:ImGuiCol_TextDisabled);
-  draw->PathArcTo(center,radius,.6f,5.5f,16);draw->PathStroke(color,0,1.5f);
-  const ImVec2 tip(center.x+radius*.71f,center.y-radius*.71f);
-  draw->AddTriangleFilled(tip,ImVec2(tip.x-size*.17f,tip.y),ImVec2(tip.x,tip.y-size*.17f),color);
   return clicked;
 }
 bool DrawCVarActionIcon(bool remove) {
-  const float size=ImGui::GetFrameHeight();
-  const ImVec2 origin=ImGui::GetCursorScreenPos();
-  const bool clicked=ImGui::InvisibleButton(remove?"Remove CVar":"Configure CVar",ImVec2(size,size));
+  using rats::ui::skin::Glyph;
+  const bool clicked=rats::ui::skin::ActionButton(remove?Glyph::Delete:Glyph::Configure,remove?"Remove CVar":"Configure CVar");
   ImGui::SetItemTooltip(i18n::Tr("%s"),i18n::Tr(remove?"Delete":"Config"));
-  auto* draw=ImGui::GetWindowDrawList();
-  const ImU32 color=ImGui::GetColorU32(ImGui::IsItemHovered()?ImGuiCol_Text:ImGuiCol_TextDisabled);
-  if(remove) {
-    draw->AddRect(ImVec2(origin.x+size*.32f,origin.y+size*.36f),ImVec2(origin.x+size*.68f,origin.y+size*.76f),color,1.f,0,1.5f);
-    draw->AddLine(ImVec2(origin.x+size*.24f,origin.y+size*.29f),ImVec2(origin.x+size*.76f,origin.y+size*.29f),color,1.5f);
-    draw->AddLine(ImVec2(origin.x+size*.42f,origin.y+size*.21f),ImVec2(origin.x+size*.58f,origin.y+size*.21f),color,1.5f);
-  } else {
-    for(int line=0;line<3;++line) {
-      const float y=origin.y+size*(.28f+.22f*line);
-      draw->AddLine(ImVec2(origin.x+size*.22f,y),ImVec2(origin.x+size*.78f,y),color,1.5f);
-      draw->AddCircleFilled(ImVec2(origin.x+size*(line==1?.62f:.38f),y),size*.075f,color);
-    }
-  }
   return clicked;
 }
 void DrawHotkeyBinding(int id,uint32_t chord) {
-  if(ImGui::Button((chord?HotkeyLabel(chord):i18n::Label("Bind")).c_str(),ImVec2(-1,0)))ImGui::OpenPopup("shortcut");
+  if(rats::ui::skin::Button((chord?HotkeyLabel(chord):i18n::Label("Bind")).c_str(),ImVec2(-1,0)))ImGui::OpenPopup("shortcut");
   ImGui::SetItemTooltip("%s",i18n::Tr("Configure hotkey."));
   if(ImGui::BeginPopup("shortcut")) {
     if(hotkey_capture.id==id && hotkey_capture.pending) {
@@ -150,10 +127,10 @@ void DrawHotkeyBinding(int id,uint32_t chord) {
       ImGui::TextUnformatted(HotkeyLabel(chord).c_str());
       if(hotkey_capture.id==id) {
         ImGui::TextUnformatted(i18n::Tr("Press a key..."));ImGui::SetNextFrameWantCaptureKeyboard(true);
-        if(ImGui::Button(i18n::Label("Cancel")))hotkey_capture.Cancel();
-      } else if(ImGui::Button(i18n::Label("Set hotkey")))hotkey_capture.Begin(id,ImGui::GetFrameCount());
+        if(rats::ui::skin::Button(i18n::Label("Cancel")))hotkey_capture.Cancel();
+      } else if(rats::ui::skin::Button(i18n::Label("Set hotkey")))hotkey_capture.Begin(id,ImGui::GetFrameCount());
       ImGui::SameLine();
-      if(ImGui::Button(i18n::Label("Clear"))){const std::lock_guard lock(probe::callback_mutex);SetControlHotkey(id,0);hotkey_capture.Cancel();ImGui::CloseCurrentPopup();}
+      if(rats::ui::skin::Button(i18n::Label("Clear"))){const std::lock_guard lock(probe::callback_mutex);SetControlHotkey(id,0);hotkey_capture.Cancel();ImGui::CloseCurrentPopup();}
     }
     ImGui::EndPopup();
   } else if(hotkey_capture.id==id)hotkey_capture.Cancel();

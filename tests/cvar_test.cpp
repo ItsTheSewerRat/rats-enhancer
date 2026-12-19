@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include <imgui.h>
+#include <rats/skin.hpp>
 #include <Windows.h>
 #include <rats/cvars/hotkeys.hpp>
 #include <algorithm>
