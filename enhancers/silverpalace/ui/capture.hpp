@@ -16,7 +16,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace silverpalace::camera { struct PlayerView; struct MeshDither; }
+namespace silverpalace::camera { struct PlayerView; struct MeshDither; struct MaterialDither; struct PedestrianFade; }
 
 namespace silverpalace::ui_capture {
 using ReadMemory = bool (*)(uintptr_t, void*, size_t);
@@ -128,11 +128,13 @@ public:
         }
         return true;
     }
-    void RefreshPlayerObjects(Session& fresh) {
-        if (fresh.image_ == image_ && fresh.array_address_ == array_address_ && fresh.pool_address_ == pool_address_
+    void RefreshPlayerObjects(const Session& fresh) {
+        if (fresh.camera_complete_ && camera_ == fresh.camera_ && CameraCurrent()
+            && fresh.image_ == image_ && fresh.array_address_ == array_address_ && fresh.pool_address_ == pool_address_
             && CheckArray(array_address_) && CheckPool(pool_address_)) {
-            player_ = std::move(fresh.player_);
+            player_ = fresh.player_;
             properties_.clear();
+            classes_.clear();
         }
     }
     bool ZoomCurrent() {
@@ -529,6 +531,8 @@ private:
     unsigned camera_count_ = 0, dither_count_ = 0;
     friend struct silverpalace::camera::PlayerView;
     friend struct silverpalace::camera::MeshDither;
+    friend struct silverpalace::camera::MaterialDither;
+    friend struct silverpalace::camera::PedestrianFade;
     template<class Entry> bool MapEntries(uintptr_t table, std::vector<Entry>* out, int32_t limit = 4096) {
         auto& slots = *out;
         ui_capture::Array array{};
@@ -556,7 +560,7 @@ private:
     }
     struct PlayerObjects {
         std::map<std::string, Identity> types;
-        std::vector<Identity> proxies, avatars;
+        std::vector<Identity> proxies, avatars, systems, managers;
     } player_;
     bool binding_only_ = false, view_only_ = false;
     std::array<Identity, ViewCount> view_objects_{};
@@ -803,6 +807,12 @@ private:
                 slot = slots[batch];
                 if (!ReadSlot(static_cast<int32_t>(visited_), slot, &object)) continue;
             } else if (!GetObject(static_cast<int32_t>(visited_), &slot, &object)) continue;
+            // Static Blueprint calls use the native class default object.
+            // Keep this one receiver separate from all gameplay instances.
+            if ((binding_only_ || root_only_) && (object.flags & 0x10)
+                && Name(object.name, object.number) == "Default__SilverUtility"
+                && Path(object.type) == "/Script/SPGameFramework.SilverUtility")
+                player_.types["Default__SilverUtility"] = {slot.object,object.index,slot.serial,object.type};
             if (binding_only_ && (object.flags & 0x30)) continue;
             const auto kind = ClassName(object.type);
             if (photo_only_) {
@@ -815,23 +825,34 @@ private:
                     const Identity id{slot.object, object.index, slot.serial, object.type};
                     if (kind == "SPCameraProxyComponent") player_.proxies.push_back(id);
                     if (kind == "SPPawnAvatarComponent") player_.avatars.push_back(id);
+                    if (kind == "NPCFlowManager" || kind == "NPCCrowdManager" || kind == "SPRoleManagerSystem")
+                        player_.systems.push_back(id);
+                    if (kind == "SPGameSystemManager" && Path(object.type) == "/Script/SPGameCore.SPGameSystemManager")
+                        player_.managers.push_back(id);
                     if (kind == "ScriptStruct" || kind == "Class") {
                         const auto name = Name(object.name, object.number);
                         if (kind == "ScriptStruct" && (name == "MinimalViewInfo"
                             || name == "TViewTarget") && ObjectName(object.outer) == "/Script/Engine")
                             player_.types[name] = id;
-                        if (kind == "Class" && (name == "Character" || name == "SkinnedMeshComponent"
+                        if (kind == "Class" && !_stricmp(name.c_str(), "Character")
+                            && ObjectName(object.outer) == "/Script/Engine") player_.types["Character"] = id;
+                        if (kind == "Class" && (name == "SkinnedMeshComponent"
                             || name == "PrimitiveComponent" || name == "SceneComponent")
                             && ObjectName(object.outer) == "/Script/Engine") player_.types[name] = id;
                         if ((name == "SPCameraSystemContext" || name == "SPCameraCoreModule"
                              || name == "SPCameraRoleSlotManageModule" || name == "SP_EntryPointID"
                              || name == "SPPawnAvatarComponent" || name == "SPCameraProxyComponent"
+                             || name == "SceneNPCActor" || name == "HumanFlowActor"
+                             || name == "NPCFlowConfig" || name == "NPCFlowManager" || name == "SPRoleManagerSystem"
+                             || name == "NPCCrowdManager" || name == "NPCCrowdConfig"
                              || name == "CameraBasicConfig" || name == "SPZoomInputEntryPointExtConfig"
                              || name == "SPObserveCameraEntryPointExtConfig" || name == "SPCameraCollisionModule")
                             && ObjectName(object.outer) == "/Script/SPGameFramework") player_.types[name] = id;
                     }
                     if (kind == "Function") {
                         const auto owner = ClassName(object.outer);
+                        if (owner == "SilverUtility" && Name(object.name, object.number) == "SetCameraDitherState"
+                            && Path(object.outer) == "/Script/SPGameFramework.SilverUtility") player_.types["SetCameraDitherState"] = id;
                         if (owner == "SPRoleManagerSystem") {
                             const auto name = Name(object.name, object.number);
                             if ((name == "Vr_IsRidingState" || name == "Ca_GetCurrentCharacter" || name == "GetHorseActor")

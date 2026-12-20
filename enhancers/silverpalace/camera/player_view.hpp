@@ -131,6 +131,61 @@ struct PlayerView {
         return s.Value(s.array_address_ + offsetof(ui_capture::ObjectArray, count), &count)
             && (count <= s.array_.count || s.CheckArray(s.array_address_));
     }
+    // The local controller and its system registry can be created after the
+    // login scan. Verify the camera in the registry before following a class.
+    static Id CameraController(Session& s) {
+        const auto& camera = s.Camera();
+        const auto* core = Nested(s, s.Properties(camera.type), 0x100000, "CoreModule", "SPCameraCoreModule");
+        if (!core) return {};
+        const auto& props = s.Properties(s.player_.types.at("SPCameraCoreModule").address);
+        return Identity(s, WeakField(s, camera.address + core->offset, props, "PlayerController"));
+    }
+    static Id GameSystem(Session& s, const char* name, const Id& cached = {}) {
+        const auto type = s.player_.types.find(name);
+        Object camera{};
+        if (type == s.player_.types.end() || !s.CurrentCameraObject(type->second)
+            || !s.Live(s.Camera(), &camera) || !camera.outer) return {};
+        if (cached.type == type->second.address && s.CurrentCameraObject(cached, camera.outer)) return cached;
+
+        struct Entry { uintptr_t type, instance; int32_t next, hash; };
+        std::vector<Entry> entries;
+        const auto lookup = [&](const Id& manager) -> Id {
+            if (!manager.address || !s.CurrentCameraObject(manager)) return {};
+            const auto& fields = s.Properties(manager.type);
+            for (const char* table : {"m_mapGameSystem", "CollectedGameSystem"}) {
+                const auto* map = FirstPerson::Field(fields, table, "MapProperty", 80, 0x100000);
+                if (!map || !s.MapEntries(manager.address + map->offset, &entries)) continue;
+                bool local = false;
+                Id candidate{};
+                for (const auto& entry : entries) {
+                    if (entry.instance == s.Camera().address && entry.type == camera.type) local = true;
+                    if (entry.type == type->second.address) candidate = Identity(s, entry.instance);
+                }
+                if (local && candidate.type == type->second.address) return candidate;
+            }
+            return {};
+        };
+        const auto registry = [&](const Id& owner) -> Id {
+            if (!owner.address) return {};
+            const auto manager = Identity(s, s.ObjectField(owner.address, s.Properties(owner.type), "GameSystemManager"));
+            if (!manager.address || s.Path(manager.type) != "/Script/SPGameCore.SPGameSystemManager") return {};
+            return manager;
+        };
+        auto live = registry(CameraController(s));
+        if (!live.address) live = registry(Identity(s, camera.outer));
+        if (const auto system = lookup(live); system.address) return system;
+        for (const auto& manager : s.player_.managers) {
+            if (manager == live) continue;
+            if (const auto system = lookup(manager); system.address) return system;
+        }
+        Id found{};
+        for (const auto& system : s.player_.systems) {
+            if (system.type != type->second.address || !s.CurrentCameraObject(system, camera.outer)) continue;
+            if (found.address) return {};
+            found = system;
+        }
+        return found;
+    }
     static Id ControllerPawn(Session& s) {
         if (!RefreshObjects(s)) return {};
         const auto& camera = s.Camera();
@@ -363,6 +418,29 @@ struct PlayerView {
         Object fn{};
         return event && object.address && method.address && s.CurrentCameraObject(object)
             && s.CurrentCameraObject(method) && s.Live(method.address, &fn) && s.IsA(object.type, fn.outer);
+    }
+    static Id Component(Session& s, const Id& owner, Event dispatch, const char* type,
+                        const engine::Bindings& bindings = engine::bindings) {
+        const auto it = s.player_.types.find(type);
+        const auto method = s.player_.types.find("GetComponentByClass");
+        if (!dispatch || it == s.player_.types.end() || method == s.player_.types.end()
+            || !s.CurrentCameraObject(it->second) || !s.CurrentCameraObject(owner)) return {};
+        const auto& fn = method->second;
+        Object native{};
+        if (!s.Live(fn, &native) || !s.IsA(owner.type, native.outer)) return {};
+        const auto& fields = s.Properties(fn.address);
+        const auto* cls = FirstPerson::Field(fields, "ComponentClass", "ClassProperty", 8, 16);
+        const auto* ret = FirstPerson::Field(fields, "ReturnValue", "ObjectProperty", 8, 16);
+        if (fields.size() != 2 || !cls || !ret || cls->owner != fn.address || ret->owner != fn.address
+            || cls->offset != 0 || ret->offset != 8 || (cls->flags & 0x580) != 0x80 || (ret->flags & 0x580) != 0x580
+            || !s.FunctionFlags(fn, bindings.component_by_class, 2, 16, 0x4000000)) return {};
+        struct { uintptr_t type, result; } args{it->second.address, 0};
+        dispatch(owner.address, fn.address, &args);
+        const auto id = Identity(s, args.result);
+        Object object{};
+        if (!id.address || !s.IsA(id.type, args.type) || !s.Live(id.address, &object)
+            || object.outer != owner.address) return {};
+        return id;
     }
     Id Component(Session& s, const char* type) const {
         const auto it = s.player_.types.find(type);

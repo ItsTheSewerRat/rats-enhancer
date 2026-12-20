@@ -71,7 +71,8 @@ struct Bindings {
     uintptr_t get_opacity = 0, set_opacity = 0, visibility = 0;
     uintptr_t hover = 0, focus = 0, descendants = 0;
     uintptr_t paint_geometry = 0;
-    std::vector<uintptr_t> navigation, in_fight, ignore_dither, mesh_dither;
+    std::vector<uintptr_t> navigation, in_fight, ignore_dither, mesh_dither, material_dither;
+    uint8_t material_reason = 0;
     bool mesh_dither_options = false;
     std::vector<uintptr_t> add_view, remove_view, zoom_info, mesh_part, mesh_visible, mesh_visibility, socket_exists;
     std::vector<uintptr_t> component_by_class, socket_location;
@@ -118,6 +119,8 @@ struct Bindings {
         bool duplicate_dialogue_function = false;
         bool duplicate_resolution_function = false;
         navigation.clear(); in_fight.clear(); ignore_dither.clear(); mesh_dither.clear();
+        material_dither.clear();
+        material_reason = 0;
         mesh_dither_options = false;
         add_view.clear(); remove_view.clear(); zoom_info.clear(); view_states = {}; view_tag = 0;
         mesh_part.clear(); mesh_visible.clear(); mesh_visibility.clear(); socket_exists.clear();
@@ -144,6 +147,13 @@ struct Bindings {
                 && named(i+2, "EDitherByCameraOption::ForceOn") && words[i+3] == 1
                 && named(i+4, "EDitherByCameraOption::ForceOff") && words[i+5] == 2)
                 mesh_dither_options = true;
+            // The material collection has its own mask. Reserve a separate bit
+            // only for the known layout, never borrow a story or inspect bit.
+            if (i + 9 < words.size() && named(i, "ECameraIgnoreUpdateDitherMPCReason::None") && !words[i+1]
+                && named(i+2, "ECameraIgnoreUpdateDitherMPCReason::Dialogue") && words[i+3] == 1
+                && named(i+4, "ECameraIgnoreUpdateDitherMPCReason::Scenario") && words[i+5] == 2
+                && named(i+6, "ECameraIgnoreUpdateDitherMPCReason::CaseInspect") && words[i+7] == 4
+                && !data.Contains(words[i+8])) material_reason = 8;
             // Keep the camera override independent of dialogue and homestead.
             if (words[i+1] && words[i+1] <= 255 && !(words[i+1] & (words[i+1]-1))
                 && named(i, "ECameraIgnoreDitherReason::CameraDebugger"))
@@ -205,6 +215,8 @@ struct Bindings {
             const bool remove = named(i, "StopStateEntryPointModify") && nearby("ResetAllCameraState")
                 && nearby("UnMarkResetCameraRotation");
             std::vector<uintptr_t>* view_method = nullptr;
+            if (named(i, "SetCameraDitherState") && nearby("GetSPCharacterPawnID") && nearby("SetCharacterChargeAttackEffect"))
+                view_method = &material_dither;
             if (named(i, "Vr_IsRidingState") && nearby("Vr_IsVehicleInFloatState")) view_method = &riding;
             if (named(i, "Ca_GetCurrentCharacter") && nearby("Ca_GetCurrentCharacterID")) view_method = &current_character;
             if (named(i, "GetHorseActor") && nearby("GetHeroSkinNameByID")) view_method = &horse;

@@ -650,6 +650,7 @@ void CheckFile(const wchar_t* path) {
     std::fflush(stdout);
     assert(result.ignore_dither.size() >= 1 && result.dither_reason);
     assert(!result.mesh_dither.empty() && result.mesh_dither_options);
+    assert(!result.material_dither.empty() && result.material_reason == 8);
     std::printf("First person add=%zu remove=%zu tag=%u states=%u,%u,%u,%u\n",
         result.add_view.size(), result.remove_view.size(), result.view_tag, result.view_states[0],
         result.view_states[1], result.view_states[2], result.view_states[3]);

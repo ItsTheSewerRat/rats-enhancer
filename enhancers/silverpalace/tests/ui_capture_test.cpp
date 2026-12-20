@@ -406,7 +406,7 @@ void CheckMeshDither() {
     f.Object(27,"SceneComponent",1,26);
     f.Object(28,"PrimitiveComponent",1,26);
     f.Object(29,"SkinnedMeshComponent",1,26);
-    f.Object(30,"Character",1,26);
+    f.Object(30,"CHARACTER",1,26);
     f.Object(31,"SetDitherByCameraOption",22,28);
     f.Object(32,"Camera",20,140);
     f.Object(33,"Player",30,140);
@@ -417,6 +417,66 @@ void CheckMeshDither() {
     f.Object(38,"Prop",28,33);
     f.Object(39,"Unrelated",29,140);
     f.Object(40,"Replacement",29,33);
+    f.Object(41,"SPPawnAvatarComponent",1,10);
+    f.Object(42,"HeroAvatar",41,33);
+    f.Object(43,"RenderedBody",29,42);
+    f.Object(44,"Cape",29,42);
+    f.Object(45,"Root",27,33);
+    f.Object(46,"Sibling",29,33);
+    f.Object(47,"SilverUtility",1,10);
+    f.Object(48,"Default__SilverUtility",47,10,0x30);
+    f.Object(49,"SetCameraDitherState",22,47);
+    f.Object(50,"SceneNPCActor",1,10);
+    f.Object(51,"HumanFlowActor",1,10);
+    f.Object(52,"Vendor",50,140);
+    f.Object(53,"LeaderMesh",29,52);
+    f.Object(54,"FollowMesh",29,52);
+    f.Object(55,"Pedestrian",51,140);
+    f.Object(56,"CollisionCylinder",28,55);
+    f.Object(57,"CrowdMesh",29,55);
+    f.Object(58,"NPCFlowManager",1,10);
+    f.Object(59,"NPCFlowConfig",1,10);
+    f.Object(60,"CityPedestrians",59,140);
+    f.Object(61,"OtherDistrict",59,140);
+    f.Object(62,"/Script/SPGameCore",2,-1);
+    f.Object(63,"SPGameSystemManager",1,62);
+    f.Object(64,"Systems",63,140);
+    f.Object(65,"Flow",58,140,0x10); // Not live during the login scan.
+    f.Object(66,"NPCCrowdManager",1,10);
+    f.Object(67,"NPCCrowdConfig",1,10);
+    f.Object(68,"CityCrowds",66,140);
+    f.Object(69,"CityCrowdConfig",67,140);
+    f.Object(70,"NPCDataManager",1,10);
+    f.Object(71,"NPCShowManager",1,10);
+    f.Object(72,"WalkData",70,65);
+    f.Object(73,"WalkDisplay",71,65);
+    f.Object(74,"WalkProfile_C",1,10);
+    f.Object(75,"WalkProfile",74,140);
+    f.Object(76,"SPPlayerController",1,10);
+    f.Object(77,"Controller",76,140,0x10);
+    f.Object(78,"LocalSystems",63,140,0x10);
+    f.Object(79,"NewWalkers",58,140,0x10);
+    f.Object(80,"NewCrowds",66,140,0x10);
+    f.Put(addr(76)+0x58,int32_t{256});
+    f.AddFields(76, {{"GameSystemManager","ObjectProperty",96,8}});
+    f.Put(addr(74)+0x40,addr(59));
+    for (int i : {70,71,74}) f.Put(addr(i)+0x58,int32_t{256});
+    for (int i : {70,71}) f.AddFields(i, {{"NPCFlowConfig","WeakObjectProperty",104,8}});
+    f.Put(addr(66)+0x58,int32_t{320});
+    f.AddFields(66, {{"CrowdConfig","ObjectProperty",96,8},{"CameraFadeCrowdIDs","MapProperty",128,80},
+                     {"CachedGroupToCameraDistanceSq","FloatProperty",208,4},{"CachedCrowdToCameraDistanceSq","FloatProperty",212,4}});
+    f.Put(addr(68)+96,addr(69));
+    f.Put(addr(68)+208,90000.f);
+    f.Put(addr(68)+212,2500.f);
+    for (int i : {58,59,63}) f.Put(addr(i)+0x58,int32_t{256});
+    f.AddFields(58, {{"NPCFlowConfig","ObjectProperty",128,8},{"NPCDataManager","ObjectProperty",136,8},
+                     {"NPCShowManager","ObjectProperty",144,8}});
+    f.AddFields(59, {{"CameraHideCheckRadius","FloatProperty",152,4},{"CollisionFadeRadius","FloatProperty",156,4},
+                     {"HorseCollisionFadeRadius","FloatProperty",160,4},{"CameraAroundCheckRadius","FloatProperty",164,4}});
+    f.AddFields(63, {{"m_mapGameSystem","MapProperty",88,80},{"CollectedGameSystem","MapProperty",168,80}});
+    for (int i : {50,51}) f.Put(addr(i)+0x58,int32_t{256});
+    f.AddFields(50, {{"LeaderMesh","ObjectPtrProperty",128,8},{"FollowMeshes","ArrayProperty",136,16}});
+    f.AddFields(51, {{"RootComponent","ObjectProperty",128,8}});
     f.Put(addr(28)+0x40,addr(27));
     f.Put(addr(29)+0x40,addr(28));
     for (int i : {20,22,24,25,27,28,29,30}) f.Put(addr(i)+0x58,int32_t{256});
@@ -426,11 +486,20 @@ void CheckMeshDither() {
     f.Put(addr(31)+0x58,int32_t{1});
     f.AddFields(20, {{"CoreModule","StructProperty",128,256}});
     f.AddFields(23, {{"In_IgnoreDither","BoolProperty",0,1,0x80},{"Reason","EnumProperty",1,1,0x80}});
-    f.AddFields(24, {{"CollisionModule","StructProperty",32,160}});
+    f.AddFields(24, {{"CollisionModule","StructProperty",32,160},{"PlayerController","WeakObjectProperty",208,8}});
     f.AddFields(25, {{"ActorsNeedDitherBody","SetProperty",0,80},{"ActorsNeedDitherArm","SetProperty",80,80}});
     f.AddFields(27, {{"AttachChildren","ArrayProperty",128,16}});
     f.AddFields(28, {{"DitherByCameraOption","EnumProperty",144,1}});
-    f.AddFields(30, {{"Mesh","ObjectProperty",128,8}});
+    f.AddFields(30, {{"mesh","ObjectProperty",128,8},{"RootComponent","ObjectProperty",136,8},
+                     {"PawnAvatarComponent","WeakObjectProperty",152,8}});
+    f.Put(addr(41)+0x58,int32_t{256});
+    f.AddFields(41, {{"CharaMeshComp","ObjectPtrProperty",128,8}});
+    f.Put(addr(49)+0x58,int32_t{2});
+    f.AddFields(49, {{"State","BoolProperty",0,1,0x82},{"Reason","EnumProperty",1,1,0x8000182}});
+    f.Put(addr(49)+0xc0, uint32_t{0x4422401});
+    f.Put(addr(49)+0xc4, uint8_t{2});
+    f.Put(addr(49)+0xc6, uint16_t{2});
+    f.Put(addr(49)+0xf8, Fixture::base+0xc000);
     f.AddFields(31, {{"NewOption","EnumProperty",0,1,0x80}});
     f.Put(addr(31)+0xc0, uint32_t{0x4020401});
     f.Put(addr(31)+0xc4, uint8_t{1});
@@ -482,6 +551,178 @@ void CheckMeshDither() {
     assert(dither.Update(s,pawn,true,set) && mode(40)==2);
     f.Put(Fixture::base+0x20000+40*sizeof(capture::Slot)+offsetof(capture::Slot,serial),int32_t{2});
     assert(dither.Update(s,{},false,set) && mode(40)==2 && dither.edits.empty());
+    // The avatar can supply its own body and children independently of Character.Mesh.
+    f.Put(addr(33)+128,uintptr_t{0});
+    f.Put(addr(33)+136,addr(45));
+    f.Put(addr(33)+152,std::array<int32_t,2>{42,1});
+    f.Put(addr(42)+128,addr(43));
+    f.Put(addr(43)+128,capture::Array{data,2,2});
+    f.Put(data,std::array{addr(44),addr(39)});
+    f.Put(addr(45)+128,capture::Array{data+16,2,2});
+    f.Put(data+16,std::array{addr(46),addr(43)});
+    assert(dither.Update(s,pawn,true,set) && mode(43)==2 && mode(44)==2 && mode(46)==2 && !mode(39));
+    f.Put(addr(33)+156,int32_t{2});
+    assert(dither.Update(s,pawn,true,set) && !mode(43) && !mode(44) && mode(46)==2);
+    assert(dither.Update(s,{},false,set) && !mode(46) && dither.edits.empty());
+
+    // Neither scene NPCs nor crowd actors require a Character.Mesh field.
+    f.Put(addr(32)+176,uint32_t{1});
+    f.Put(data+64,addr(52));
+    f.Put(addr(52)+128,addr(53));
+    f.Put(addr(52)+136,capture::Array{data,2,2});
+    f.Put(data,std::array{addr(54),addr(39)});
+    f.Put(addr(54)+144,uint8_t{1});
+    assert(dither.Update(s,{},true,set) && mode(53)==2 && mode(54)==2 && !mode(39));
+    f.Put(data+64,addr(55));
+    f.Put(addr(55)+128,addr(56));
+    f.Put(addr(56)+128,capture::Array{data,1,1});
+    f.Put(data,addr(57));
+    assert(dither.Update(s,{},true,set) && !mode(53) && mode(54)==1 && !mode(56) && mode(57)==2);
+    f.Put(addr(32)+176,uint32_t{0});
+    assert(dither.Update(s,{},true,set) && !mode(57) && dither.edits.empty());
+
+    camera::PedestrianFade walkers;
+    int writes = 0;
+    const auto write = [&](uintptr_t address, float value) {
+        assert((address>=addr(60)+152 && address<=addr(60)+160) || address==addr(61)+152
+               || (address>=addr(75)+152 && address<=addr(75)+160));
+        ++writes;
+        f.Put(address,value);
+        return true;
+    };
+    const auto radius = [&](int i) { return capture::At<float>(f.data.data(),addr(i)-Fixture::base+152); };
+    f.Put(addr(60)+152,40.f);
+    f.Put(addr(60)+156,15.f);
+    f.Put(addr(60)+160,65.f);
+    f.Put(addr(60)+164,110.f);
+    f.Put(addr(61)+152,80.f);
+    f.Put(addr(65)+128,addr(60));
+    f.Put(addr(64)+88,capture::Array{data+256,2,2});
+    f.Put(addr(64)+104,uint32_t{3});
+    f.Put(addr(64)+128,int32_t{2});
+    f.Put(addr(64)+132,int32_t{128});
+    f.Put(data+256,std::array<uintptr_t,6>{addr(20),addr(32),0,addr(58),addr(65),0});
+    assert(!walkers.Update(s,true,write) && !writes);
+    f.Put(addr(65)+8,uint32_t{0});
+    f.Put(addr(64)+104,uint32_t{2}); // Map no longer owns this camera.
+    assert(!walkers.Update(s,true,write) && !writes);
+    f.Put(addr(64)+104,uint32_t{3});
+    assert(walkers.Update(s,true,write) && radius(60)==0 && writes==3);
+    assert(walkers.Update(s,true,write) && writes==3);
+    assert(capture::At<float>(f.data.data(),addr(60)-Fixture::base+156)==0);
+    assert(capture::At<float>(f.data.data(),addr(60)-Fixture::base+160)==0);
+    assert(capture::At<float>(f.data.data(),addr(60)-Fixture::base+164)==110.f);
+    f.Put(addr(60)+152,60.f);
+    assert(walkers.Update(s,true,write) && radius(60)==0 && writes==4);
+    f.Put(addr(65)+128,addr(61));
+    assert(walkers.Update(s,true,write) && radius(60)==60 && radius(61)==0);
+    assert(!walkers.Update(s,false,[](uintptr_t,float){return false;}) && !walkers.edits.empty());
+    assert(walkers.Update(s,false,write) && radius(61)==80 && walkers.edits.empty());
+    assert(capture::At<float>(f.data.data(),addr(60)-Fixture::base+160)==65.f);
+    assert(walkers.Update(s,true,write));
+    f.Put(addr(61)+152,20.f);
+    assert(walkers.Update(s,false,write) && radius(61)==20);
+    assert(capture::At<float>(f.data.data(),addr(60)-Fixture::base+156)==15.f);
+    camera::PedestrianFade crowds{camera::PedestrianFade::Kind::Groups};
+    const auto set_group = [&](uintptr_t address, float value) {
+        assert(address == addr(68)+212);
+        f.Put(address,value);
+        return true;
+    };
+    const auto group_value = [&](int offset) { return capture::At<float>(f.data.data(),addr(68)-Fixture::base+offset); };
+    assert(walkers.Update(s,true,write) && crowds.Update(s,true,set_group));
+    assert(radius(61)==0 && group_value(212)==0 && group_value(208)==90000);
+    f.Put(addr(65)+136,addr(72));
+    f.Put(addr(65)+144,addr(73));
+    f.Put(addr(72)+104,std::array<int32_t,2>{75,1});
+    f.Put(addr(73)+104,std::array<int32_t,2>{61,1});
+    f.Put(addr(75)+152,55.f);
+    assert(walkers.Update(s,true,write) && radius(75)==0 && walkers.edits.size()==2);
+    f.Put(addr(65)+128,uintptr_t{0}); // Simultaneous weak configs during asset replacement.
+    assert(walkers.Update(s,true,write) && radius(61)==0 && radius(75)==0 && group_value(212)==0);
+    f.Put(addr(72)+104,std::array<int32_t,2>{75,2}); // Mismatched serial must release the old profile.
+    assert(walkers.Update(s,true,write) && radius(75)==55 && radius(61)==0);
+    f.Put(addr(68)+212,3600.f); // A performance profile repopulated the cache.
+    assert(crowds.Update(s,true,set_group) && group_value(212)==0);
+    assert(walkers.Update(s,false,write) && group_value(212)==0 && radius(61)==20);
+    assert(crowds.Update(s,false,set_group) && group_value(212)==3600);
+    assert(crowds.Update(s,true,set_group));
+    f.Put(Fixture::base+0x20000+68*sizeof(capture::Slot)+offsetof(capture::Slot,serial),int32_t{2});
+    assert(crowds.Update(s,false,set_group) && group_value(212)==0); // Never restore into a replacement.
+
+    // The local controller and its registry can both arrive after login.
+    // The old system and its map can remain readable in the previous district.
+    f.Put(addr(32)+128+208,std::array<int32_t,2>{77,1});
+    for (int i : {77,78,79,80}) f.Put(addr(i)+8,uint32_t{0});
+    f.Put(addr(77)+96,addr(78));
+    f.Put(addr(78)+168,capture::Array{data+512,3,3});
+    f.Put(addr(78)+184,uint32_t{7});
+    f.Put(addr(78)+208,int32_t{3});
+    f.Put(addr(78)+212,int32_t{128});
+    f.Put(data+512,std::array<uintptr_t,9>{addr(20),addr(32),0,addr(58),addr(79),0,addr(66),addr(80),0});
+    f.Put(addr(79)+128,addr(60));
+    f.Put(addr(80)+96,addr(69));
+    f.Put(addr(80)+212,1600.f);
+    const auto set_live_group = [&](uintptr_t address, float value) {
+        assert(address == addr(80)+212);
+        f.Put(address,value);
+        return true;
+    };
+    assert(walkers.Update(s,true,write) && crowds.Update(s,true,set_live_group));
+    assert(radius(60)==0 && radius(61)==20 && capture::At<float>(f.data.data(),addr(80)-Fixture::base+212)==0);
+    // Swap only the walker system. The previous actor and config remain
+    // valid and must be released without restoring stationary groups.
+    f.Put(data+512+4*sizeof(uintptr_t),addr(65));
+    assert(walkers.Update(s,true,write) && radius(60)==60 && radius(61)==0);
+    assert(crowds.Update(s,true,set_live_group) && capture::At<float>(f.data.data(),addr(80)-Fixture::base+212)==0);
+    assert(walkers.Update(s,false,write) && radius(61)==20);
+    assert(crowds.Update(s,false,set_live_group) && capture::At<float>(f.data.data(),addr(80)-Fixture::base+212)==1600);
+    // Ignore a map that no longer contains our camera.
+    f.Put(addr(78)+184,uint32_t{6});
+    f.Put(data+512+4*sizeof(uintptr_t),addr(79));
+    assert(walkers.Update(s,true,write) && radius(60)==60 && radius(61)==0);
+    assert(walkers.Update(s,false,write) && radius(61)==20);
+    // No controller link or usable registry at login. Recover both
+    // systems after a fresh scan without replacing the bound camera.
+    f.Put(addr(64)+104,uint32_t{0});
+    f.Put(addr(77)+96,uintptr_t{0});
+    f.Put(addr(65)+8,uint32_t{0x10});
+    f.Put(addr(68)+8,uint32_t{0x10});
+    assert(!walkers.Update(s,true,write) && !crowds.Update(s,true,set_live_group));
+    capture::Session refreshed(Read, {{Fixture::base + 0x100,0x100}},Fixture::base,f.data.size());
+    refreshed.BeginCameraBinding(&s,false,false);
+    for (unsigned i=0; i<1000 && !refreshed.Done(); ++i) refreshed.Step(std::chrono::microseconds(400));
+    assert(refreshed.CameraFunctionCurrent() && refreshed.Camera()==s.Camera());
+    s.RefreshPlayerObjects(refreshed);
+    assert(walkers.Update(s,true,write) && crowds.Update(s,true,set_live_group));
+    assert(radius(60)==0 && capture::At<float>(f.data.data(),addr(80)-Fixture::base+212)==0);
+    assert(walkers.Update(s,false,write) && crowds.Update(s,false,set_live_group));
+    assert(radius(60)==60 && capture::At<float>(f.data.data(),addr(80)-Fixture::base+212)==1600);
+
+    camera::MaterialDither material;
+    static int changes = 0;
+    static uint8_t mask = 1 | 4;
+    const auto apply = +[](uintptr_t object, uintptr_t fn, void* params) {
+        assert(object == Fixture::Address(48) && fn == Fixture::Address(49));
+        const auto* p = static_cast<uint8_t*>(params);
+        assert(p[0] <= 1 && p[1] == 8);
+        if (p[0]) mask &= ~p[1];
+        else mask |= p[1];
+        ++changes;
+    };
+    bindings.material_reason = 8;
+    assert(!material.Update(s,bindings,true,apply) && !changes);
+    bindings.material_dither = {Fixture::base+0xc000};
+    assert(material.Update(s,bindings,true,apply) && mask == 13 && changes == 1);
+    mask = 2; // The game cleared its material state without changing the camera.
+    assert(material.Update(s,bindings,true,apply) && mask == 10 && changes == 2);
+    assert(material.Update(s,bindings,false,apply) && mask == 2 && changes == 3);
+    assert(material.Update(s,bindings,false,apply) && changes == 3);
+    f.Put(addr(49)+0xc0,uint32_t{0x4420401}); // A non-static method must never be called on a CDO.
+    assert(!material.Update(s,bindings,true,apply) && changes == 3);
+    f.Put(addr(49)+0xc0,uint32_t{0x4422401});
+    f.Put(addr(48)+8,uint32_t{0});
+    assert(!material.Update(s,bindings,true,apply) && changes == 3);
 }
 
 void CheckPlayerView() {
