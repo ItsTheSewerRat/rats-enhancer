@@ -61,7 +61,8 @@ end
 
 local hidden, scaled, attached = {}, {}, {}
 local unavailable = setmetatable({}, {__mode="k"})
-local world, actors, player, cursor, revision, wait, last = nil, nil, nil, 1, 0, 0, 100
+local world, groups, player, groupIndex, cursor
+local revision, wait, last = 0, 0, 100
 
 local function adjust(mid, rec, strength)
   if rec.lost then return false end
@@ -165,7 +166,7 @@ local function update(strength, dt)
   local live = _SP.GetWorld()
   if strength == 100 or live ~= world or (strength == 0) ~= (last == 0) then
     restore(true)
-    actors, player, world, wait = nil, nil, live, 0
+    groups, player, world, wait = nil, nil, live, 0
   end
   local changed = strength ~= last
   last = strength
@@ -192,34 +193,38 @@ local function update(strength, dt)
     local ok, n = pcall(visit, actor, strength)
     if ok then total = total + n else errors = true end
   end
-  if not actors then
-    revision, cursor, total, errors = revision + 1, 1, 0, false
+  if not groups then
+    revision, groupIndex, cursor, total, errors = revision + 1, 1, 1, 0, false
     player = UE.UGameplayStatics.GetPlayerCharacter(live, 0)
-    local list = UE.TArray(UE.AActor)
+    -- Retain the native query results so each actor crosses into Lua only
+    -- when its turn arrives, including on the first frame of a scan.
+    groups = {}
     -- Same character classes as the game's character mesh inspector.
     for _, className in ipairs({"ASPGameCharacterBase", "APlotActorBase"}) do
       local class = UE[className]
       if class and class.StaticClass then
         local group = UE.TArray(UE.AActor)
         UE.UGameplayStatics.GetAllActorsOfClass(live, class.StaticClass(), group)
-        for i = 1, group:Length() do list:Add(group:Get(i)) end
+        groups[#groups + 1] = group
       end
     end
-    actors = list
     apply(player)
   elseif changed then
-    cursor, total, errors = 1, 0, false
+    groupIndex, cursor, total, errors = 1, 1, 0, false
     apply(player)
   end
   -- Spread scene maintenance across ticks. The local player always goes first.
   for _ = 1, 3 do
-    if cursor > actors:Length() then
+    while groups[groupIndex] and cursor > groups[groupIndex]:Length() do
+      groupIndex, cursor = groupIndex + 1, 1
+    end
+    if not groups[groupIndex] then
       restore(false)
-      actors, player, wait = nil, nil, 0.65
+      groups, player, wait = nil, nil, 0.65
       request(strength, total > 0 and total or errors and -3 or 0)
       return
     end
-    local actor = actors:Get(cursor)
+    local actor = groups[groupIndex]:Get(cursor)
     cursor = cursor + 1
     if actor ~= player then apply(actor) end
   end
@@ -229,7 +234,7 @@ local function tick(_, dt)
   local strength = request()
   if strength == 100 and last == 100 and not next(hidden) and not next(scaled) and not next(attached) then return end
   if not pcall(update, strength, type(dt) == "number" and dt > 0 and dt or 0.016) then
-    actors, player = nil, nil
+    groups, player = nil, nil
     pcall(restore, true)
     request(strength, -3)
   end

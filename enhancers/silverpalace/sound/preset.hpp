@@ -28,7 +28,9 @@ struct AudioPreset {
             ok=false;
             return -1;
         };
-        if (enable) {
+        // A successful full apply already seeded both maps. The periodic
+        // streaming check only revisits objects that can unload.
+        if (enable && !streaming) {
             for (const auto& [id,v]:loaded.levels) applied.try_emplace(id,inherited_levels);
             for (const auto& [key,id]:active.assignments) assigned.try_emplace(key,0);
         }

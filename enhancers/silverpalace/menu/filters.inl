@@ -2,6 +2,7 @@
 // Filter data and selection stay local to the on-demand editor.
 sound::FilterIndex filters;
 std::set<Id> checked;
+Id checked_group=0;
 float bulk_low=0,bulk_high=0;
 
 bool DrawFilters() {
@@ -22,8 +23,8 @@ bool DrawFilters() {
     if (!ImGui::BeginPopupModal(popup,&open,ImGuiWindowFlags_NoSavedSettings)) return false;
 
     auto& edits=mix.settings.routes.levels;
-    filters.Refresh(catalog,edits,mix.enabled);
-    if (revision!=catalog.revision) Index(catalog);
+    const bool rebuilt=filters.Refresh(catalog,edits,mix.enabled);
+    RefreshRoutes();
     bool changed=false;
     const bool bus=catalog.IsBus(selected);
     const auto group_it=filters.groups.find(selected);
@@ -31,7 +32,14 @@ bool DrawFilters() {
     const auto& group_filters=group_it==filters.groups.end() ? empty : group_it->second;
     const auto& sources=group_filters.sources;
     const auto count=sources.size()-(bus ? filters.sources.count(selected) : 0);
-    std::erase_if(checked,[&](Id id){return std::find(sources.begin(),sources.end(),id)==sources.end();});
+    if (checked_group!=selected) {
+        checked_group=selected;
+        checked.clear();
+    } else if (rebuilt && !checked.empty()) {
+        std::set<Id> retained;
+        for (auto id:sources) if (checked.contains(id)) retained.insert(id);
+        checked.swap(retained);
+    }
     ImGui::TextWrapped("%s",Title(selected).c_str());
     if (bus) {
         ImGui::TextDisabled("Nonzero filters    Low-pass %u    High-pass %u",group_filters.low,group_filters.high);

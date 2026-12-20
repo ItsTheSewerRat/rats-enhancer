@@ -227,7 +227,8 @@ void CheckFilterSources() {
     FilterIndex filters;
     Mix mix;
     auto& edits=mix.routes.levels;
-    filters.Refresh(bank,edits,true);
+    assert(filters.Refresh(bank,edits,true));
+    assert(!filters.Refresh(bank,edits,true));
     const auto gun=ShortId("Char_Skill_Guns");
     const auto shot=ShortId("Char_Skill_Guns_Normal_Shoot");
     const auto id=filters.groups.at(shot).sources.at(0);
@@ -249,7 +250,7 @@ void CheckFilterSources() {
     bank.nodes[101].output=ShortId("Imp_Firearm");
     bank.nodes[101].initial={0,0,9};
     ++bank.revision;
-    filters.Refresh(bank,edits,true);
+    assert(filters.Refresh(bank,edits,true));
     assert(!filters.sources.at(id).cached && filters.sources.at(id).game[1]==22);
     assert(filters.groups.at(gun).low==0 && filters.groups.at(gun).high==5);
     assert(filters.Parents(bank,101).contains(id));
@@ -596,7 +597,11 @@ void CheckAudioRoutes() {
     assert(preset.Apply(catalog,api,true) && posted.size()==1 && assigned.size()==2);
     availability=1;
     assert(preset.Apply(catalog,api,true,true) && posted.size()==2);
-    assert(preset.Apply(catalog,api,false) && posted.size()==4 && assigned.size()==4);
+    availability=15;
+    assert(preset.Apply(catalog,api,true,true) && posted.size()==2 && assigned.size()==2);
+    availability=1;
+    assert(preset.Apply(catalog,api,true,true) && posted.size()==3 && assigned.size()==2);
+    assert(preset.Apply(catalog,api,false) && posted.size()==5 && assigned.size()==4);
     assert(assigned[2]==777 && assigned[3]==777 && preset.applied.empty() && preset.assigned.empty());
 
     // Removed settings still need a valid reset action on the next bank.

@@ -8,9 +8,13 @@ function ticker:RegisterLuaCoreTick_FastTick(ref, callback)
   return 42
 end
 _SP = {GetWorld=function() return world end, LuaCoreTicker=ticker}
+local actorReads = 0
 local function array(t)
   function t:Add(obj) self[#self+1] = obj end
-  function t:Get(i) return self[i] end
+  function t:Get(i)
+    if self[i] and self[i].kind then actorReads = actorReads + 1 end
+    return self[i]
+  end
   function t:Length() return #self end
   return t
 end
@@ -116,4 +120,17 @@ step(0)
 assert(not unsupported.bCastOutline)
 step(100)
 assert(unsupported.bCastOutline)
+for i=1,300 do
+  actors[i] = character(i <= 150 and "plot" or "character", {mesh({},true)})
+end
+strength, result = 0, nil
+for i=1,101 do
+  actorReads = 0
+  tick(ticker,.016)
+  assert(actorReads <= 3, "actor reads per tick: "..actorReads)
+end
+assert(result == 301)
+for _, actor in ipairs(actors) do assert(not actor.parts[1].bCastOutline) end
+step(100)
+for _, actor in ipairs(actors) do assert(actor.parts[1].bCastOutline) end
 print("Character outline controls, shared slots, replacements and restoration passed")

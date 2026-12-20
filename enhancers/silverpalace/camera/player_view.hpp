@@ -120,12 +120,12 @@ struct PlayerView {
         return true;
     }
 
-    static Id Identity(Session& s, uintptr_t address) {
-        Object object{};
+    static Id Identity(Session& s, uintptr_t address, Object* confirmed = nullptr) {
+        Object local{};
+        auto* object = confirmed ? confirmed : &local;
         ui_capture::Slot slot{};
-        if (!s.Live(address, &object) || !s.GetObject(object.index, &slot, &object) || slot.object != address
-            || (object.flags & 0x30)) return {};
-        return {address, object.index, slot.serial, object.type};
+        if (!s.Live(address, object, &slot) || (object->flags & 0x30)) return {};
+        return {address, object->index, slot.serial, object->type};
     }
     static uintptr_t WeakField(Session& s, uintptr_t address, const FirstPerson::Fields& props, const char* child) {
         auto value = props.find(child);

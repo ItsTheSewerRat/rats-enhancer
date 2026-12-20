@@ -107,12 +107,16 @@ void CheckBoolBinding() {
         for (int i = 0; !browser.published && i < 256; ++i) browser.Tick(true, 2);
         assert(browser.published && browser.published->size()==3 && !browser.limited);
         assert((*browser.published)[1].read_only && (*browser.published)[2].name=="r.E");
-        browser.visible = {0,2};
+        browser.SetVisible({0,2});
         browser.Tick(true, 3);
-        assert(browser.values.at(0)=="1");
+        assert(browser.values.at(0).value=="1" && browser.values.at(1).id==2);
         variables[0].current = 0;
         browser.Tick(true, 504);
-        assert(browser.values.at(0)=="0");
+        assert(browser.values.at(0).value=="0");
+        browser.SetVisible({2,0});
+        assert(browser.values.empty());
+        browser.Tick(true, 505);
+        assert(browser.values.at(0).id==2 && browser.values.at(1).value=="0");
         browser.Tick(false, 505);
         assert(!browser.published && browser.visible.empty() && browser.values.empty());
         console::manager = console::lookup_slot = console::lookup = slots[1] = 0;
@@ -174,6 +178,11 @@ void CheckBrowser() {
     assert((list.filtered == std::vector<size_t>{5}));
     list.Rebuild(rows, {});
     assert(list.available.size() == 5 && list.filtered.empty());
+    list.Rebuild(std::make_shared<Rows>(Rows{{"r.New", Kind::Float}}), {});
+    list.Filter("NEW", 0, false);
+    assert((list.filtered == std::vector<size_t>{0}));
+    list.Rebuild(nullptr, {});
+    assert(list.available.empty() && list.filtered.empty() && list.keys.empty());
 }
 
 int main() {

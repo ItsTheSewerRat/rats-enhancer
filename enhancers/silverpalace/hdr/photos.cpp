@@ -176,7 +176,10 @@ bool WritePNG(IWICImagingFactory* factory, const std::filesystem::path& path, co
     };
     const auto* png = static_cast<const uint8_t*>(GlobalLock(buffer));
     bool ok = png && write(png, 33) && (hdr ? write(cicp, sizeof(cicp)) : write(srgb, sizeof(srgb)));
-    for (DWORD pos = 33; ok && pos < stat.cbSize.LowPart;) {
+    // WIC may split the image over many IDAT chunks. Write each contiguous
+    // run in one operation, retaining the original bytes and chunk checks.
+    DWORD start = 33;
+    for (DWORD pos = start; ok && pos < stat.cbSize.LowPart;) {
         const auto remaining = stat.cbSize.LowPart - pos;
         if (remaining < 12) { ok = false; break; }
         uint32_t length{};
@@ -184,10 +187,13 @@ bool WritePNG(IWICImagingFactory* factory, const std::filesystem::path& path, co
         length = _byteswap_ulong(length);
         if (length > remaining-12) { ok = false; break; }
         const std::string_view type(reinterpret_cast<const char*>(png+pos+4), 4);
-        if (type != "sRGB" && type != "gAMA" && type != "iCCP" && type != "cHRM" && type != "cICP")
-            ok = write(png+pos, length+12);
+        if (type == "sRGB" || type == "gAMA" || type == "iCCP" || type == "cHRM" || type == "cICP") {
+            if (pos > start) ok = write(png+start, pos-start);
+            start = pos+length+12;
+        }
         pos += length+12;
     }
+    if (ok && start < stat.cbSize.LowPart) ok = write(png+start, stat.cbSize.LowPart-start);
     if (png) GlobalUnlock(buffer);
     if (!ok) {
         FILE_DISPOSITION_INFO discard{TRUE};

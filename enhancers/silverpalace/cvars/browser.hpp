@@ -4,7 +4,6 @@
 #include <chrono>
 #include <cwchar>
 #include <memory>
-#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -25,20 +24,37 @@ inline std::string Lower(std::string name) {
 // immutable snapshot, so no frame has to lock the game while drawing rows.
 struct Index {
     std::shared_ptr<const Rows> rows;
-    std::vector<size_t> available, filtered;
+    std::vector<std::string> keys;
+    std::vector<size_t> sorted, available, filtered;
     void Rebuild(std::shared_ptr<const Rows> source, const std::vector<std::string>& settings) {
-        rows = std::move(source);
+        if (source != rows) {
+            rows = std::move(source);
+            keys.clear();
+            sorted.clear();
+            if (rows) {
+                keys.reserve(rows->size());
+                sorted.reserve(rows->size());
+                for (const auto& row : *rows) {
+                    sorted.push_back(keys.size());
+                    keys.push_back(Lower(row.name));
+                }
+                // Keep the first registry entry for case-insensitive duplicates.
+                std::sort(sorted.begin(), sorted.end(), [&](size_t a, size_t b) {
+                    const int order = keys[a].compare(keys[b]);
+                    return order ? order < 0 : a < b;
+                });
+                sorted.erase(std::unique(sorted.begin(), sorted.end(),
+                    [&](size_t a, size_t b) { return keys[a] == keys[b]; }), sorted.end());
+            }
+        }
         available.clear();
         filtered.clear();
         if (!rows) return;
         std::unordered_set<std::string> used;
-        used.reserve(rows->size() + settings.size());
+        used.reserve(settings.size());
         for (const auto& name : settings) used.insert(Lower(name));
-        for (size_t i = 0; i < rows->size(); ++i)
-            if (used.insert(Lower((*rows)[i].name)).second) available.push_back(i);
-        std::sort(available.begin(), available.end(), [&](size_t a, size_t b) {
-            return _stricmp((*rows)[a].name.c_str(), (*rows)[b].name.c_str()) < 0;
-        });
+        for (const auto i : sorted)
+            if (!used.contains(keys[i])) available.push_back(i);
     }
     void Filter(const std::string& search, int type, bool writable) {
         const auto key = Lower(search);
@@ -47,7 +63,7 @@ struct Index {
             const auto& row = (*rows)[i];
             if (writable && row.read_only) continue;
             if (type && type != 1 + static_cast<int>(row.kind)) continue;
-            if (key.empty() || Lower(row.name).find(key) != std::string::npos) filtered.push_back(i);
+            if (key.empty() || keys[i].find(key) != std::string::npos) filtered.push_back(i);
         }
     }
 };
@@ -191,17 +207,23 @@ struct Catalog {
     std::string hover;
     Details detail;
     std::vector<size_t> visible;
-    std::unordered_map<size_t, std::string> values;
+    struct Sample { size_t id; std::string value; };
+    std::vector<Sample> values;
     ULONGLONG read_at = 0;
     size_t cursor = 0;
+
+    void SetVisible(const std::vector<size_t>& ids) {
+        visible = ids;
+        values.clear();
+        cursor = read_at = 0;
+    }
 
     void Tick(bool ready, ULONGLONG now) {
         if (!ready || owner != manager) {
             if (owner) {
                 published.reset();
                 building.reset();
-                visible.clear();
-                values.clear();
+                SetVisible({});
                 detail = {};
                 refresh_at = 0;
                 owner = 0;
@@ -221,8 +243,9 @@ struct Catalog {
         }
         if (published && !visible.empty() && now >= read_at) {
             for (int n = 0; n < 12 && cursor < visible.size(); ++n) {
-                const auto i = visible[cursor++];
-                values[i] = Inspect((*published)[i].name, false).value;
+                const auto i = visible[cursor];
+                if (cursor == values.size()) values.emplace_back();
+                values[cursor++] = {i, Inspect((*published)[i].name, false).value};
             }
             if (cursor >= visible.size()) { cursor = 0; read_at = now + 500; }
         }
@@ -261,8 +284,7 @@ struct Catalog {
         }
         limited = !map.address;
         published = std::move(building);
-        visible.clear();
-        values.clear();
+        SetVisible({});
         refresh_at = now + (limited ? 30000 : 6000);
     }
 };

@@ -156,13 +156,19 @@ bool DrawSound(reshade::api::effect_runtime*, const char* search) {
     const std::lock_guard lock(probe::callback_mutex);
     using namespace sound_controls;
     static Browser browser;
-    browser.RefreshGroups();
+    const bool refreshed=browser.RefreshGroups();
+    static std::string last_search;
+    static bool search_match=false;
+    if (refreshed) last_search.clear();
     auto query=Browser::Words(search);
     if (!query.empty()) {
         const auto& tree=browser.mixer;
-        const bool found=std::any_of(tree.searchable.begin(),tree.searchable.end(),[&](sound::Id id){return tree.Matches(id,query);});
-        if (!found && keywords.find(query)==keywords.npos) return false;
-        if (!found) query.clear();
+        if (last_search!=query) {
+            last_search=query;
+            search_match=std::any_of(tree.searchable.begin(),tree.searchable.end(),[&](sound::Id id){return tree.Matches(id,query);});
+        }
+        if (!search_match && keywords.find(query)==keywords.npos) return false;
+        if (!search_match) query.clear();
     }
     ImGui::PushID("Sound");
     rats::ui::skin::SeparatorText("Mixer");

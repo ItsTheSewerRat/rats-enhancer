@@ -103,7 +103,7 @@ void Present(command_queue*, swapchain* chain, const rect*, const rect*, uint32_
     const bool hdr = space == color_space::hdr10_pq || space == color_space::scrgb;
     const bool loaded = hdr && RendererLoaded();
     if (!loaded || !enabled.load()) {
-        Stop();
+        if (owner) Stop();
         available.store(loaded);
         next_check = now + 1000;
         return;

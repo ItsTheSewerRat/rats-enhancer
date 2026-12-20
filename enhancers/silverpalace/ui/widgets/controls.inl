@@ -385,7 +385,11 @@ void Tick() {
         return input.hovered.Read(widget) || (pointer && input.bounds.Contains(widget, cursor.ptScreenPos));
     };
     unsigned quest_changes = 0;
-    std::unordered_map<uintptr_t, bool> game_visible;
+    // Keep common quest and notification paths on the stack. Larger trees
+    // can spill to the heap. No visibility result survives this tick.
+    std::byte storage[2048];
+    std::pmr::monotonic_buffer_resource scratch(storage, sizeof(storage));
+    std::pmr::unordered_map<uintptr_t, bool> game_visible(&scratch);
     const ui_hide::Target* verified = nullptr;
     for (auto& [address, instance] : instances) {
         const auto& rule = rules[instance.control];

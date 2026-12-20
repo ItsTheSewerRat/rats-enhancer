@@ -402,16 +402,23 @@ bool Copy(device* dev, uint32_t n, const descriptor_table_copy* entries) {
         return false;
     constexpr uint32_t batch = 32;
     Entry sources[batch], destinations[batch];
-    while (n) {
-        const auto count = (std::min)(n, batch);
+    for (uint32_t count; n; n -= count, entries += count) {
+        count = (std::min)(n, batch);
+        bool any = false;
         for (uint32_t i = 0; i < count; ++i) {
+            destinations[i] = entries[i].count ? Locate(dev, entries[i].dest_table, entries[i].dest_binding) : Entry{};
+            if (!destinations[i].heap) continue;
             sources[i] = Locate(dev, entries[i].source_table, entries[i].source_binding);
-            destinations[i] = Locate(dev, entries[i].dest_table, entries[i].dest_binding);
+            any = true;
         }
+        if (!any) continue;
         std::unique_lock lock(d->mutex);
+        // Copies cannot introduce a tracked SRV into an empty map.
+        if (d->descriptors.empty()) continue;
         for (uint32_t i = 0; i < count; ++i) {
-            auto src = sources[i], dst = destinations[i];
+            auto dst = destinations[i];
             if (!dst.heap) continue;
+            auto src = sources[i];
             for (uint32_t j = 0; j < entries[i].count; ++j, ++src.index, ++dst.index) {
                 auto v = d->descriptors.find(src);
                 if (v == d->descriptors.end())
@@ -422,8 +429,6 @@ bool Copy(device* dev, uint32_t n, const descriptor_table_copy* entries) {
                 }
             }
         }
-        entries += count;
-        n -= count;
     }
     return false;
 }

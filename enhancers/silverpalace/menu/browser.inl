@@ -58,7 +58,7 @@ void DrawCVarBrowser() {
     changed |= rats::ui::skin::Checkbox("Editable only", &editable);
 
     std::shared_ptr<const browser::Rows> rows;
-    std::unordered_map<size_t, std::string> values;
+    static std::vector<browser::Catalog::Sample> values;
     std::vector<std::string> saved;
     bool limited, scanning, rebuild;
     {
@@ -83,7 +83,7 @@ void DrawCVarBrowser() {
     if (rebuild || changed) index.Filter(filter, type, editable);
     if (!rows || index.filtered.empty()) {
         const std::lock_guard lock(probe::callback_mutex);
-        cvar_browser.visible.clear();
+        cvar_browser.SetVisible({});
         cvar_browser.hover.clear();
     }
     if (!rows) {
@@ -101,7 +101,8 @@ void DrawCVarBrowser() {
     constexpr auto flags = ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg | ImGuiTableFlags_NoSavedSettings
         | ImGuiTableFlags_SizingStretchProp;
     std::string hover;
-    std::vector<size_t> visible;
+    static std::vector<size_t> visible;
+    visible.clear();
     if (ImGui::BeginTable("##registered_cvars", show_values ? 4 : wide ? 3 : 2, flags)) {
         ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch);
         if (wide) ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthFixed, 6 * em);
@@ -145,9 +146,10 @@ void DrawCVarBrowser() {
                     if (row.read_only) ImGui::TextDisabled("-");
                     else if (row.kind == console::Kind::String) ImGui::TextDisabled("Hover");
                     else {
+                        const auto pos = visible.size();
                         visible.push_back(id);
-                        const auto value = values.find(id);
-                        ImGui::TextUnformatted(value == values.end() ? "..." : value->second.c_str());
+                        ImGui::TextUnformatted(pos < values.size() && values[pos].id == id
+                            ? values[pos].value.c_str() : "...");
                     }
                 }
                 ImGui::TableNextColumn();
@@ -162,9 +164,6 @@ void DrawCVarBrowser() {
     }
     const std::lock_guard lock(probe::callback_mutex);
     cvar_browser.hover = std::move(hover);
-    if (rows == cvar_browser.published && visible != cvar_browser.visible) {
-        cvar_browser.visible = std::move(visible);
-        cvar_browser.values.clear();
-        cvar_browser.read_at = cvar_browser.cursor = 0;
-    }
+    if (rows == cvar_browser.published && visible != cvar_browser.visible)
+        cvar_browser.SetVisible(visible);
 }

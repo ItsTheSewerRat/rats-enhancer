@@ -113,12 +113,14 @@ struct MeshDither {
         if (enable && s.CameraCurrent()) {
             struct ActorSlot { uintptr_t actor; int32_t next, hash; };
             std::vector<ActorSlot> entries;
-            std::set<uintptr_t> actors;
-            if (pawn.address && s.CurrentCameraObject(pawn)) actors.insert(pawn.address);
+            std::vector<uintptr_t> actors, pending;
+            if (pawn.address && s.CurrentCameraObject(pawn)) actors.push_back(pawn.address);
             for (auto offset : targets) {
                 if (!offset || !s.MapEntries(s.Camera().address + offset, &entries, 128)) continue;
-                for (const auto& entry : entries) if (entry.actor) actors.insert(entry.actor);
+                for (const auto& entry : entries) if (entry.actor) actors.push_back(entry.actor);
             }
+            std::sort(actors.begin(), actors.end());
+            actors.erase(std::unique(actors.begin(), actors.end()), actors.end());
             for (auto actor : actors) {
                 const auto owner = PlayerView::Identity(s, actor);
                 if (!owner.address) continue;
@@ -126,7 +128,7 @@ struct MeshDither {
                 const bool npc = (scene_npc.address && s.CurrentCameraObject(scene_npc) && s.IsA(owner.type, scene_npc.address))
                     || (crowd.address && s.CurrentCameraObject(crowd) && s.IsA(owner.type, crowd.address));
                 if (!standard && !npc) continue;
-                std::vector<uintptr_t> pending;
+                pending.clear();
                 const auto add = [&](uintptr_t part) {
                     if (part && pending.size() < 96 && std::find(pending.begin(), pending.end(), part) == pending.end())
                         pending.push_back(part);
@@ -162,9 +164,9 @@ struct MeshDither {
                     add(s.ObjectField(avatar, s.Properties(component.type), "CharaMeshComp"));
                 } else avatar = 0;
                 for (size_t i = 0; i < pending.size(); ++i) {
-                    const auto id = PlayerView::Identity(s, pending[i]);
                     ui_capture::Object object{};
-                    if (!id.address || !s.Live(id, &object) || (object.outer != actor && (!avatar || object.outer != avatar))
+                    const auto id = PlayerView::Identity(s, pending[i], &object);
+                    if (!id.address || (object.outer != actor && (!avatar || object.outer != avatar))
                         || !s.IsA(id.type, scene.address)) continue;
                     if (s.IsA(id.type, skinned.address)) wanted.push_back(id);
                     add_list(id.address + children);

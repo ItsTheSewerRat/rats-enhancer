@@ -569,7 +569,11 @@ void CheckMeshDither() {
     assert(!dither.Resolve(s,bindings));
     bindings.mesh_dither = {Fixture::base+0xb000};
     assert(dither.Resolve(s,bindings));
-    const auto pawn = camera::PlayerView::Identity(s,addr(33));
+    const auto reads_before = read_count;
+    capture::Object confirmed{};
+    const auto pawn = camera::PlayerView::Identity(s,addr(33), &confirmed);
+    assert(pawn.address == addr(33) && confirmed.index == pawn.index && confirmed.type == pawn.type);
+    assert(read_count - reads_before == 3); // Initial header, slot and confirmed header.
     static int calls = 0;
     const auto set = +[](uintptr_t object, uintptr_t method, void* params) {
         assert(method == Fixture::Address(31));
@@ -2813,7 +2817,9 @@ int main() {
         std::unordered_map<uintptr_t, capture::WidgetNode> tree{{Fixture::Address(145), *root},
             {Fixture::Address(147), panel.front()}, {Fixture::Address(148), buttons.front()}};
         const auto unmodified = [](uintptr_t, silverpalace::ui_hide::State state) { return state; };
-        std::unordered_map<uintptr_t, bool> cache;
+        std::byte storage[2048];
+        std::pmr::monotonic_buffer_resource scratch(storage, sizeof(storage), std::pmr::null_memory_resource());
+        std::pmr::unordered_map<uintptr_t, bool> cache(&scratch);
         assert(silverpalace::ui_widgets::GameVisible(Read, tree, Fixture::Address(148), &cache, unmodified));
         assert(!silverpalace::ui_widgets::FocusPath(Read, tree, Fixture::Address(148)).empty());
         fixture.Put(Fixture::Address(147) + 0x200, int32_t{1}); cache.clear();

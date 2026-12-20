@@ -11,6 +11,8 @@ struct Browser : sound::RouteIndex {
     sound::Key focus{};
     size_t filtered_revision=0,fx_revision=0;
     std::map<Id,std::vector<sound::Key>> stages;
+    struct Stage { sound::Key key; std::string title; };
+    std::map<int,std::vector<Stage>> stage_titles;
     std::string filtered_query;
     char sound_filter[128]{}, group_filter[112]{};
 
@@ -25,6 +27,12 @@ struct Browser : sound::RouteIndex {
     unsigned retries=0;
     size_t checked_revision=0, generation=0;
     bool missing=false;
+    void RefreshRoutes() {
+        if (revision==catalog.revision) return;
+        Index(catalog);
+        filtered_group=0;
+        stage_titles.clear();
+    }
     bool RefreshGroups() {
         const auto now=GetTickCount64();
         bool updated=false;
@@ -59,6 +67,7 @@ struct Browser : sound::RouteIndex {
         }
         if (updated || mixer.revision!=catalog.bus_revision) {
             mixer.Rebuild(catalog,*names);
+            stage_titles.clear();
             refresh_list=true;
             if (!mixer.entries.contains(group)) {
                 Select(0);
@@ -123,6 +132,7 @@ struct Browser : sound::RouteIndex {
         active=selected;
         fx_revision=catalog.revision;
         stages.clear();
+        stage_titles.clear();
         for (auto owner:catalog.processors) {
             bool member=false;
             catalog.Ancestors(owner,[&](Id id){member=id==selected; return !member;});
@@ -275,10 +285,7 @@ struct Browser : sound::RouteIndex {
             first=false;
             choose(id);
         }
-        if (revision!=catalog.revision) {
-            Index(catalog);
-            filter=true;
-        }
+        RefreshRoutes();
         if (filter || filtered_group!=group || filtered_revision!=revision || filtered_query!=query) {
             filtered_group=group;
             filtered_revision=revision;
@@ -366,9 +373,8 @@ bool DrawRoute(Browser& browser,const sound::Mix& base,auto rows) {
         if (!rats::ui::skin::CollapsingHeader(panels[panel])) continue;
         ImGui::PushID(panel);
         // One entry per shared processor in this branch, plus its local physical slots.
-        struct Stage { Key key; std::string title; };
-        std::vector<Stage> stages;
-        for (const auto& [id,slots]:browser.stages) {
+        auto& stages=browser.stage_titles[panel];
+        if (stages.empty()) for (const auto& [id,slots]:browser.stages) {
             const auto& fx=catalog.effects.at(id);
             if (panel_for(fx.kind)!=panel) continue;
             auto name=std::string(EffectName(fx.kind));
@@ -408,7 +414,7 @@ bool DrawRoute(Browser& browser,const sound::Mix& base,auto rows) {
             static std::map<std::pair<Id,int>,Key> selection;
             auto& key=selection[{selected,panel}];
             if (requested==panel) key=focus;
-            auto it=std::find_if(stages.begin(),stages.end(),[&](const Stage& x){return x.key==key;});
+            auto it=std::find_if(stages.begin(),stages.end(),[&](const auto& x){return x.key==key;});
             if (it==stages.end()) { it=stages.begin(); key=it->key; }
             if (stages.size()==1) {
                 ImGui::TextWrapped("%s",it->title.c_str());

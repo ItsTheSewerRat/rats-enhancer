@@ -8,7 +8,7 @@ namespace skin = rats::ui::skin;
 
 // Exact object names shared by StartUpDev/UI/Atlas and UI/Common/Atlas/Sprites.
 // Prefer complete frames over their individual glow, focus, fill and mask layers.
-struct Asset { const char* name; skin::Slot slot; unsigned priority; };
+struct Asset { std::string_view name; skin::Slot slot; unsigned priority; };
 inline constexpr Asset assets[] = {
     {"T_Common_Title_1_Bg", skin::Banner, 100},
     {"T_SidePopup_TitleBg", skin::Banner, 90},
@@ -106,8 +106,8 @@ inline skin::Match Identify(std::string_view label, const skin::Image& image) {
         if (slash != label.npos) label.remove_prefix(slash + 1);
         if (const auto end = label.find_first_of(".' ("); end != label.npos) label = label.substr(0, end);
         for (const auto& a : assets)
-            if (label.size() == std::char_traits<char>::length(a.name) &&
-                _strnicmp(label.data(), a.name, label.size()) == 0) return {a.slot, a.priority};
+            if (label.size() == a.name.size() &&
+                _strnicmp(label.data(), a.name.data(), label.size()) == 0) return {a.slot, a.priority};
         if (label != "Texture2D" && label != "Texture" && label != "Unnamed") return {};
     }
     const auto bytes = reshade::api::format_slice_pitch(image.format, image.pitch, image.height);

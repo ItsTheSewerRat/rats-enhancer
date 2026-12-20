@@ -634,10 +634,14 @@ private:
             && Value(chunks_[index / 65536] + (index % 65536) * sizeof(Slot), slot)
             && ReadSlot(index, *slot, object);
     }
+    bool Live(uintptr_t address, Object* object, Slot* slot) {
+        Object initial{};
+        return RawObject(address, &initial) && GetObject(initial.index, slot, object) && slot->object == address
+            && initial.type == object->type && initial.name == object->name && initial.outer == object->outer;
+    }
     bool Live(uintptr_t address, Object* object) {
-        Slot slot{}; Object confirmed{};
-        return RawObject(address, object) && GetObject(object->index, &slot, &confirmed) && slot.object == address
-            && confirmed.type == object->type && confirmed.name == object->name && confirmed.outer == object->outer;
+        Slot slot{};
+        return Live(address, object, &slot);
     }
     bool Live(const Identity& id, Object* object) {
         Slot slot{};
