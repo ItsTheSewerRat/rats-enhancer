@@ -49,6 +49,7 @@ struct Preview {
 struct Frame {
     unsigned width{}, height{};
     std::vector<uint8_t> sdr;
+    std::vector<float> linear;
     std::vector<uint16_t> hdr;
     std::filesystem::path source;
     struct FileId {

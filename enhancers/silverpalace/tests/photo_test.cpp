@@ -130,7 +130,7 @@ int main() {
     Frame frame;
     Preview preview;
     Capture(exr,1.f);
-    assert(Prepare(exr,nits,&frame,&preview) == Result::ready && !preview.pixels.empty());
+    assert(Prepare(exr,nits,&frame,&preview) == Result::ready && !preview.pixels.empty() && frame.hdr.empty());
     assert(Prepare(dir / "photo.png",nits,&frame,&preview) == Result::unsupported);
     Capture(exr,4.f);
     assert(Prepare(exr,nits,&frame,&preview) == Result::ready);
