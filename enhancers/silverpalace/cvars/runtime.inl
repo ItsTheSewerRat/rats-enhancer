@@ -32,9 +32,18 @@ void ConsoleTick() {
             entry.variable = 0; entry.owned = false; entry.original_valid = false;
             if (entry.text) entry.text->original.clear();
         }
-        if (!address) { entry.failed = true; entry.refresh = false; entry.status = "Not registered"; continue; }
         console::Variable binding;
-        if (!console::Bind(address, &binding)) { entry.failed = true; entry.refresh = false; entry.status = "Unsupported native interface or value type"; continue; }
+        if (const auto* error = console::Bind(address, &binding, enabled || entry.owned)) {
+            if (address && entry.status != error) {
+                char message[384]{};
+                std::snprintf(message, sizeof(message), "CVar %s: %s", entry.name.c_str(), error);
+                reshade::log::message(reshade::log::level::warning, message);
+            }
+            entry.failed = true;
+            entry.refresh = false;
+            entry.status = error;
+            continue;
+        }
         if (!entry.variable) { entry.variable = address; entry.kind = binding.kind; entry.description = console::Help(binding); }
         const auto previous = entry.status;
         if (binding.kind == console::Kind::String) {
@@ -49,7 +58,7 @@ void ConsoleTick() {
             UpdateOverride(&entry, entry.text.get(), enabled,
                 [&](auto* value, auto* flags) { return console::ReadValue(binding, value, flags); },
                 [&](const auto& value, auto priority) { console::Set(binding, value, priority); },
-                [&](auto priority) { console::Unset(binding, priority); });
+                [&](auto priority) { console::Unset(binding, priority); }, binding.unsetter != 0);
         } else {
             if (entry.text) { entry.failed = true; entry.refresh = false; entry.status = "This CVar requires a numeric value"; continue; }
             if (enabled && entry.value_valid) {
@@ -62,7 +71,7 @@ void ConsoleTick() {
             UpdateOverride(&entry, &entry, enabled,
                 [&](auto* value, auto* flags) { return console::ReadValue(binding, value, flags); },
                 [&](const auto& value, auto priority) { console::Set(binding, value, priority); },
-                [&](auto priority) { console::Unset(binding, priority); });
+                [&](auto priority) { console::Unset(binding, priority); }, binding.unsetter != 0);
         }
         if (entry.failed) entry.refresh = false;
         if (entry.status != previous && (entry.owned || !enabled || entry.failed)) {

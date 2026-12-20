@@ -14,7 +14,7 @@ inline const char* CVarRestriction(uint32_t flags) {
 // Read/write/restore all execute on the owning engine thread. Reader returns both
 // value and complete flags; restoring a new priority removes its native history entry.
 template<class Control, class Values, class Reader, class Setter, class Unsetter>
-void UpdateOverride(Control* control, Values* values, bool enabled, Reader read, Setter set, Unsetter unset) {
+void UpdateOverride(Control* control, Values* values, bool enabled, Reader read, Setter set, Unsetter unset, bool can_unset = true) {
     constexpr uint32_t mask = 0xff000000, code = 0x0d000000;
     using T = decltype(values->value);
     T current{};
@@ -46,7 +46,16 @@ void UpdateOverride(Control* control, Values* values, bool enabled, Reader read,
         control->original_flags = flags;
         control->original_priority = flags & mask;
     }
-    const uint32_t priority = std::max(control->original_priority, code);
+    // Without Unset we can only replace and restore an existing priority.
+    // Keep the original write strategy even if method availability changes.
+    const uint32_t priority = control->owned ? control->priority :
+        (can_unset ? std::max(control->original_priority, code) : control->original_priority);
+    if (priority > control->original_priority && !can_unset) {
+        control->failed = true;
+        control->status = "CVar priority restoration unavailable";
+        control->refresh = false;
+        return;
+    }
     const auto restore = [&]() {
         if (priority > control->original_priority) unset(priority);
         else set(values->original, control->original_priority);
