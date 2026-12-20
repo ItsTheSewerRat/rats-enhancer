@@ -159,6 +159,7 @@ void Init(reshade::api::effect_runtime* runtime) {
     if (!shortcut_runtime.load() && runtime->get_hwnd()) {
         ConfigureShortcuts();
         shortcut_runtime.store(runtime);
+        rats::updates::Available(rats::addon::slug, rats::addon::version);
         reshade::log::message(reshade::log::level::info, "Shortcuts: ReShade keyboard and mouse input");
     }
     if (!windowed::window.load()) windowed::window.store(static_cast<HWND>(runtime->get_hwnd()));
@@ -213,6 +214,13 @@ void Present(reshade::api::effect_runtime* runtime) {
 void DrawOverlay(reshade::api::effect_runtime* runtime) {
     PollHotkeys(runtime);
     appearance::Overlay(runtime);
+    static rats::ui::StartupUpdate notice;
+    if (runtime != shortcut_runtime.load() || notice.Finished()) return;
+    const auto* update = rats::updates::Available(rats::addon::slug, rats::addon::version);
+    if (!update || GetForegroundWindow() != runtime->get_hwnd()) return;
+    const auto theme = appearance::Prepare(runtime);
+    const rats::ui::skin::Scope skin(appearance::enabled ? &theme : nullptr);
+    if (notice.Draw(update) && !overlay_open.load()) runtime->block_input_next_frame();
 }
 bool Overlay(reshade::api::effect_runtime* runtime, bool open, reshade::api::input_source) {
     if (shortcut_runtime.load() != runtime) return false;

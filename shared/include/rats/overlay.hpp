@@ -94,6 +94,59 @@ public:
     }
 };
 
+// Opt in from reshade_overlay so an update is visible even with the menu
+// closed. Keep this state across swapchain and effect runtime recreation.
+class StartupUpdate {
+    static constexpr float duration = 20.f;
+    float remaining = duration;
+public:
+    bool Finished() const { return remaining <= 0.f; }
+
+    // Returns whether the pointer is over the notice, for ReShade input routing.
+    bool Draw(const char* update) {
+        if (!update || Finished()) return false;
+        const auto& io = ImGui::GetIO();
+        const float em = ImGui::GetFontSize();
+        if (io.DisplaySize.x < 16*em || io.DisplaySize.y < 12*em) return false;
+        const float width = std::min(32*em, io.DisplaySize.x - 2*em);
+        ImGui::SetNextWindowPos({io.DisplaySize.x-em, em}, ImGuiCond_Always, {1,0});
+        ImGui::SetNextWindowSize({width,0});
+        ImGui::SetNextWindowSizeConstraints({width,0}, {width,io.DisplaySize.y-2*em});
+        if (skin::current) ImGui::PushStyleColor(ImGuiCol_WindowBg, skin::current->panel);
+        const bool visible = ImGui::Begin("##RatsUpdate", nullptr,
+            ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
+            ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
+            ImGuiWindowFlags_AlwaysAutoResize);
+        if (skin::current) ImGui::PopStyleColor();
+        bool hovered = false;
+        if (visible) {
+            Frame frame(update);
+            hovered = ImGui::IsWindowHovered();
+            if (skin::Button("Dismiss", {-FLT_MIN,0})) remaining = 0;
+            if (!hovered) remaining -= std::clamp(io.DeltaTime, 0.f, .25f);
+            const auto p = ImGui::GetCursorScreenPos();
+            const auto color = skin::current ? ImGui::GetColorU32(skin::current->accent) : ImGui::GetColorU32(ImGuiCol_ButtonHovered);
+            const float length = ImGui::GetContentRegionAvail().x * std::max(remaining, 0.f) / duration;
+            auto* draw = ImGui::GetWindowDrawList();
+            draw->AddLine(p, {p.x+length,p.y}, color, 2.f);
+            ImGui::Dummy({0,2});
+
+            // Draw outside the content clip so the border surrounds the entire notice.
+            const auto corner = ImGui::GetWindowPos();
+            const auto size = ImGui::GetWindowSize();
+            const ImVec2 end{corner.x+size.x, corner.y+size.y};
+            const float stroke = std::clamp(em*.08f, 1.25f, 2.5f);
+            const auto rim = ImGui::GetColorU32(color, .86f);
+            draw->PushClipRect({0,0}, io.DisplaySize, false);
+            draw->AddRect(corner, end, IM_COL32(3,4,12,235), 3.f, 0, stroke+3.f);
+            draw->AddRect(corner, end, rim, 3.f, 0, stroke);
+            draw->PopClipRect();
+        }
+        ImGui::End();
+        return hovered;
+    }
+};
+
 inline ImVec4 TintColor(ImGuiCol base, unsigned tint, bool balance_fill = false) {
     ImVec4 color = ImGui::GetStyleColorVec4(base);
     if (skin::current) return color;

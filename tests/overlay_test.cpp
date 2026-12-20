@@ -381,5 +381,40 @@ int main() {
         ImGui::End();
         ImGui::Render();
     }
+    rats::ui::StartupUpdate notice;
+    const auto draw_notice = [&](const char* version) {
+        ImGui::NewFrame();
+        const bool hovered = notice.Draw(version);
+        ImGui::Render();
+        return hovered;
+    };
+    io.DeltaTime = .25f;
+    io.MousePos = {-1,-1};
+    assert(!draw_notice(nullptr) && !ImGui::FindWindowByName("##RatsUpdate"));
+    for (int i = 0; i < 3; ++i) draw_notice("1.10.0");
+    auto* popup = ImGui::FindWindowByName("##RatsUpdate");
+    assert(popup && popup->Active && popup->Pos.x > 0 && popup->Pos.x + popup->Size.x <= io.DisplaySize.x);
+    io.MousePos = {popup->Pos.x + popup->Size.x*.5f, popup->Pos.y + popup->Size.y*.5f};
+    for (int i = 0; i < 90; ++i) assert(draw_notice("1.10.0"));
+    assert(!notice.Finished());
+    io.MousePos = {-1,-1};
+    for (int i = 0; i < 90; ++i) draw_notice("1.10.0");
+    assert(notice.Finished() && !popup->Active);
+    {
+        skin::Scope scope(&palette);
+        notice = {};
+        for (int i = 0; i < 3; ++i) draw_notice("1.10.0");
+        assert(popup->Active && !popup->ScrollbarX && !popup->ScrollbarY);
+        io.MousePos = {popup->Pos.x + popup->Size.x*.5f,
+            popup->Pos.y + popup->Size.y - ImGui::GetStyle().WindowPadding.y - 14.f};
+        assert(draw_notice("1.10.0"));
+        io.MouseDown[0] = true;
+        draw_notice("1.10.0");
+        io.MouseDown[0] = false;
+        draw_notice("1.10.0");
+        assert(notice.Finished());
+        draw_notice("1.10.0");
+        assert(!popup->Active);
+    }
     ImGui::DestroyContext();
 }
