@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <span>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -11,6 +12,10 @@
 namespace silverpalace::ui_widgets {
 namespace widgets = rats::ui::widgets;
 inline constexpr std::array<const char*, 10> groups{"Connection / Account", "Minimap", "Quest Log", "Menu Buttons", "Combat HUD", "Team List", "Chat", "Prompts", "Story", "Welcome Screen"};
+struct WidgetPart {
+    std::string_view owner, name;
+    int suffix = -1; // UE stores the numeric FName suffix plus one separately.
+};
 struct Definition {
     const char* id; const char* label; int group; const char* owner; const char* child; unsigned capabilities;
     const char* additional_child = nullptr;
@@ -20,6 +25,7 @@ struct Definition {
     const char* input_peer = nullptr;
     unsigned quest_sources = 0, quest_watch = 0;
     bool notification_self = false;
+    std::span<const WidgetPart> extra_parts{};
 };
 enum QuestSource : unsigned { MainQuest = 1, PointOfInterest = 2, Dungeon = 4 };
 inline constexpr unsigned visual = widgets::Transparency | widgets::AutoHide | widgets::Hover | widgets::GroupHover;
@@ -28,6 +34,21 @@ inline constexpr unsigned basic = visual | widgets::Focus;
 inline constexpr char minimap_owner[] = "/Game/UI/Common/UIBP_P/MainModule_BigWorld/SM_BW_SmallMap/UMG_MiniMap.UMG_MiniMap_C";
 inline constexpr char radar_owner[] = "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_BattleRadarUI/UMG_BattleRadarUI_MiniMap.UMG_BattleRadarUI_MiniMap_C";
 inline constexpr unsigned map_visual = visual | widgets::Quest;
+inline constexpr char dialogue_owner[] = "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_Scenario/UMG_Scenario_Dialogue.UMG_Scenario_Dialogue_C";
+inline constexpr char subtitle_owner[] = "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_Scenario/UMG_Scenario_DialogueB.UMG_Scenario_DialogueB_C";
+inline constexpr char call_owner[] = "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_Scenario/UMG_Scenario_DialogueF1.UMG_Scenario_DialogueF1_C";
+inline constexpr char call_alt_owner[] = "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_Scenario/UMG_Scenario_DialogueF1_2.UMG_Scenario_DialogueF1_2_C";
+inline constexpr WidgetPart speaker_parts[]{
+    {subtitle_owner, "Name", 1}, {subtitle_owner, "Name", 2},
+    {call_owner, "Name"}, {call_alt_owner, "Name"},
+};
+// Image_276 paints imag_Scenario_BG. Image_3 measures the text, Image_BG
+// belongs to the input prompt, and Image_214 is the call decoration.
+inline constexpr WidgetPart background_parts[]{
+    {dialogue_owner, "Image", 276}, {call_owner, "Image", 276}, {call_alt_owner, "Image", 276},
+    {"/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_Scenario/UMG_Scenario_Subtitles.UMG_Scenario_Subtitles_C", "Img_Deco_Bg"},
+    {"/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_Scenario/UMG_Scenario_Subtitles_Small.UMG_Scenario_Subtitles_Small_C", "Img_BG"},
+};
 // Asset classes and exact child names from the installed UI JSON, SMC widget
 // registrations and Lua controllers. Resolve only below the live manager root.
 inline constexpr Definition definitions[]{
@@ -52,6 +73,11 @@ inline constexpr Definition definitions[]{
     {"collection-radar", "Collection radar wave", 1, minimap_owner, "FX_SilverRadar_ViceWave", visual},
     {"quest-button", "Quest button", 2, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_TaskSystem/UMG_TaskDisplay_area_New.UMG_TaskDisplay_area_New_C", "TaskIcon", basic | widgets::Quest | widgets::Notification, nullptr, nullptr, nullptr, nullptr, "Task_Button", MainQuest | PointOfInterest},
     {"quest", "Quest log", 2, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_TaskSystem/UMG_TaskDisplay_area_New.UMG_TaskDisplay_area_New_C", "Task_QuestMain", basic | widgets::Quest, nullptr, nullptr, nullptr, nullptr, nullptr, MainQuest, MainQuest},
+    // C_NavTypeTable and C_TrackStyleTable route tasks, tracked pins and POIs
+    // through Default. The parent TrackBox also owns combat and grapple cues.
+    {.id = "quest-markers", .label = "Quest and objective markers", .group = 2,
+     .owner = "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_NavigationTrack/UMG_NavigationTrack_Default.UMG_NavigationTrack_Default_C",
+     .child = "", .capabilities = visual | widgets::Quest, .quest_sources = MainQuest | PointOfInterest | Dungeon},
     {"poi", "Point-of-interest objectives", 2, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_TaskSystem/UMG_TaskDisplay_area_New.UMG_TaskDisplay_area_New_C", "Task_POI", basic | widgets::Quest, nullptr, nullptr, nullptr, nullptr, nullptr, PointOfInterest, PointOfInterest},
     {"quest-new", "New quest notice", 2, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_TaskSystem/UMG_TaskDisplay_area_New.UMG_TaskDisplay_area_New_C", "Panel_Task_New", visual | widgets::Quest, nullptr, nullptr, nullptr, nullptr, nullptr, MainQuest, 0},
     {"dungeon-objectives", "Dungeon objectives", 2, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_GameDungeonUI/UMG_Dungeon_Task.UMG_Dungeon_Task_C", "", visual | widgets::Quest, nullptr, nullptr, nullptr, nullptr, nullptr, Dungeon, Dungeon},
@@ -100,9 +126,13 @@ inline constexpr Definition definitions[]{
     {"story-Btn_Photo", "Dialogue photo", 8, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_Scenario/Scenario_Customize/UMG_Scenario_Skip.UMG_Scenario_Skip_C", "Btn_Photo", basic | 0},
     {"story-Btn_Review", "Dialogue history", 8, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_Scenario/Scenario_Customize/UMG_Scenario_Skip.UMG_Scenario_Skip_C", "Btn_Review", basic | 0},
     {"story-Btn_Skip", "Skip dialogue", 8, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_Scenario/Scenario_Customize/UMG_Scenario_Skip.UMG_Scenario_Skip_C", "Btn_Skip", basic | 0},
-    {"dialogue-SPRichTextBlock_Hypertext", "Dialogue text", 8, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_Scenario/UMG_Scenario_Dialogue.UMG_Scenario_Dialogue_C", "SPRichTextBlock_Hypertext", visual},
-    {"dialogue-Txt_Operation_Prompt", "Dialogue input prompt", 8, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_Scenario/UMG_Scenario_Dialogue.UMG_Scenario_Dialogue_C", "Txt_Operation_Prompt", visual},
-    {"dialogue-UMG_Scenario_InteractingObjectList", "Dialogue choices", 8, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_Scenario/UMG_Scenario_Dialogue.UMG_Scenario_Dialogue_C", "UMG_Scenario_InteractingObjectList", basic | 0},
+    {"dialogue-SPRichTextBlock_Hypertext", "Dialogue text", 8, dialogue_owner, "SPRichTextBlock_Hypertext", visual},
+    {.id = "dialogue-speaker", .label = "Speaker name", .group = 8, .owner = dialogue_owner,
+     .child = "Name", .capabilities = visual, .extra_parts = speaker_parts},
+    {.id = "dialogue-background", .label = "Subtitle background", .group = 8, .owner = dialogue_owner,
+     .child = "Mask", .capabilities = visual, .extra_parts = background_parts},
+    {"dialogue-Txt_Operation_Prompt", "Dialogue input prompt", 8, dialogue_owner, "Txt_Operation_Prompt", visual},
+    {"dialogue-UMG_Scenario_InteractingObjectList", "Dialogue choices", 8, dialogue_owner, "UMG_Scenario_InteractingObjectList", basic},
     // Visible welcome-screen tools. Keep Button_Start's input-only surface
     // separate from the toolbar's actual visuals.
     {"welcome-Btn_Change", "Switch account", 9, "/Game/UI/Common/UIBP_P/MainModule_LoginV1/SM_LV1_UserLogin/UMG_UserLogin_Main.UMG_UserLogin_Main_C", "Btn_Change", basic | 0},
@@ -120,6 +150,32 @@ inline constexpr Definition definitions[]{
 
 inline constexpr size_t no_control = std::size(definitions);
 
+// Multi-part controls use the nearest blueprint as owner. A nested choice,
+// prompt or skip button can have identically named children of its own.
+template<class Tree, class Node>
+bool MatchesPart(const Tree& tree, const Node& node, const Definition& definition) {
+    const auto number = node.binding.header.number;
+    const bool primary = node.name == definition.child && !number;
+    const auto named = [&](const WidgetPart& part) {
+        return number == static_cast<uint32_t>(part.suffix + 1) && node.name == part.name;
+    };
+    const auto parts = definition.extra_parts;
+    if (!primary && std::none_of(parts.begin(), parts.end(), named)) return false;
+    auto address = node.parent;
+    for (unsigned depth = 0; address && depth < 128; ++depth) {
+        const auto parent = tree.find(address);
+        if (parent == tree.end()) break;
+        const std::string_view owner = parent->second.type_path;
+        if (owner.starts_with("/Game/")) {
+            if (primary && owner == definition.owner) return true;
+            for (const auto& part : parts) if (named(part) && owner == part.owner) return true;
+            return false;
+        }
+        address = parent->second.parent;
+    }
+    return false;
+}
+
 // Index the last path segment. Full path, owner and icon checks still decide
 // the match. Preserve catalog priority when a name has multiple owners.
 struct CandidateIndex {
@@ -133,6 +189,11 @@ struct CandidateIndex {
                 if (!path) continue;
                 const std::string_view name(path);
                 children.emplace(name.substr(name.rfind('/') + 1), i);
+            }
+            for (const auto& part : d.extra_parts) {
+                const auto [first, last] = children.equal_range(part.name);
+                if (std::none_of(first, last, [i](const auto& entry) { return entry.second == i; }))
+                    children.emplace(part.name, i);
             }
         }
     }

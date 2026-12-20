@@ -2,10 +2,12 @@
 namespace probe { std::recursive_mutex callback_mutex; }
 constexpr char kCVarWaitingStatus[] = "Waiting for engine callback";
 #include <rats/cvars/settings.inl>
+#include "menu_framegen.inl"
 
 std::atomic<bool> editor_enabled{true}, runtime_active{false};
 std::atomic<const char*> runtime_status{"Waiting for ReShade"};
 engine::Dispatch dispatch;
+console::browser::Catalog cvar_browser;
 std::atomic<bool> cvar_pending{true};
 bool lookup_ready = false;
 ULONGLONG next_lookup = 0;
@@ -24,6 +26,12 @@ void ConsoleTick() {
         if (entry.removed && !entry.owned) continue;
         if (entry.failed && !(entry.owned && !enabled) && !entry.refresh) continue;
         if (!entry.refresh && !entry.poll && (!entry.owned || enabled)) continue;
+        // Never let an editor poll adopt the temporary menu value as its baseline.
+        if (framegen::Owns(entry.native_name.c_str())) {
+            if (!entry.refresh && (!entry.owned || enabled)) { entry.poll = false; continue; }
+            framegen::Tick(0, GetTickCount64());
+            if (framegen::Owns(entry.native_name.c_str())) { cvar_pending = true; continue; }
+        }
         // Keep retrying restoration even if binding or readback fails with the editor closed.
         if (entry.owned && !enabled) cvar_pending.store(true, std::memory_order_relaxed);
         // A name lookup also detects unregistration/replacement before a cached pointer is used.
@@ -32,9 +40,18 @@ void ConsoleTick() {
             entry.variable = 0; entry.owned = false; entry.original_valid = false;
             if (entry.text) entry.text->original.clear();
         }
-        if (!address) { entry.failed = true; entry.refresh = false; entry.status = "Not registered"; continue; }
         console::Variable binding;
-        if (!console::Bind(address, &binding)) { entry.failed = true; entry.refresh = false; entry.status = "Unsupported native interface or value type"; continue; }
+        if (const auto* error = console::Bind(address, &binding, enabled || entry.owned)) {
+            if (address && entry.status != error) {
+                char message[384]{};
+                std::snprintf(message, sizeof(message), "CVar %s: %s", entry.name.c_str(), error);
+                reshade::log::message(reshade::log::level::warning, message);
+            }
+            entry.failed = true;
+            entry.refresh = false;
+            entry.status = error;
+            continue;
+        }
         if (!entry.variable) { entry.variable = address; entry.kind = binding.kind; entry.description = console::Help(binding); }
         const auto previous = entry.status;
         if (binding.kind == console::Kind::String) {
@@ -49,7 +66,7 @@ void ConsoleTick() {
             UpdateOverride(&entry, entry.text.get(), enabled,
                 [&](auto* value, auto* flags) { return console::ReadValue(binding, value, flags); },
                 [&](const auto& value, auto priority) { console::Set(binding, value, priority); },
-                [&](auto priority) { console::Unset(binding, priority); });
+                [&](auto priority) { console::Unset(binding, priority); }, binding.unsetter != 0);
         } else {
             if (entry.text) { entry.failed = true; entry.refresh = false; entry.status = "This CVar requires a numeric value"; continue; }
             if (enabled && entry.value_valid) {
@@ -62,7 +79,7 @@ void ConsoleTick() {
             UpdateOverride(&entry, &entry, enabled,
                 [&](auto* value, auto* flags) { return console::ReadValue(binding, value, flags); },
                 [&](const auto& value, auto priority) { console::Set(binding, value, priority); },
-                [&](auto priority) { console::Unset(binding, priority); });
+                [&](auto priority) { console::Unset(binding, priority); }, binding.unsetter != 0);
         }
         if (entry.failed) entry.refresh = false;
         if (entry.status != previous && (entry.owned || !enabled || entry.failed)) {
@@ -79,7 +96,12 @@ void ConsoleTick() {
 }
 
 void UpdateCVars(uintptr_t manager) {
-    if (manager == console::manager && lookup_ready && !cvar_pending.load()) return;
+    const auto now = GetTickCount64();
+    const int mode = framegen::enabled && runtime_active && now - framegen::sampled.load() < 1000
+        ? framegen::menu_mode.load() : 0;
+    if (!framegen::Due(mode, now) && manager == console::manager && lookup_ready && !cvar_pending.load() &&
+        now >= cvar_browser.visible_until && !cvar_browser.building && cvar_browser.detail.name.empty()
+        && (runtime_active.load() || !cvar_browser.owner)) return;
     if (manager != console::manager || (lookup_ready && !console::LookupValid())) {
         lookup_ready = false;
         next_lookup = 0;
@@ -93,4 +115,6 @@ void UpdateCVars(uintptr_t manager) {
                 lookup_ready ? "Live CVars: typed lookup verified" : "Live CVars: lookup failed, UI remains active");
     }
     if (lookup_ready && cvar_pending.exchange(false)) ConsoleTick();
+    if (lookup_ready) framegen::Tick(mode, now);
+    cvar_browser.Tick(lookup_ready && runtime_active.load(), now);
 }

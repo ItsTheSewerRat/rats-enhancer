@@ -347,14 +347,14 @@ struct CVarReviewDialog {
 };
 CVarReviewDialog cvar_dialog;
 void DrawCVarSharing(std::string* message) {
-  if(ImGui::Button(i18n::Label("Export"))){
+  if(rats::ui::skin::Button(i18n::Label("Export"))){
     const auto text=ExportCVarSetup();
     if(text.empty())*message="No saved CVars to export.";
     else {ImGui::SetClipboardText(text.c_str());*message="CVar setup copied.";}
   }
   ImGui::SetItemTooltip("%s",i18n::Tr("Copy your CVar setup to the clipboard."));
   ImGui::SameLine();
-  if(ImGui::Button(i18n::Label("Import"))){
+  if(rats::ui::skin::Button(i18n::Label("Import"))){
     if(ParseCVarSetup(ImGui::GetClipboardText(),&cvar_dialog.pending,message,&cvar_dialog.layout)){
       message->clear();cvar_dialog.Open("Clipboard import",true);
     } else cvar_dialog.pending.clear();
@@ -367,10 +367,10 @@ void DrawCVarReview(std::string* message){
   if(ImGui::BeginPopupModal(i18n::Label("Review CVar setup"),nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
     ImGui::TextUnformatted(key.empty()?i18n::Tr(title.c_str()):title.c_str());
     if(tier>=0)DrawPresetDescription(tier);
-    if(ImGui::Checkbox(i18n::Label("Append"),&append))cvar_dialog.Refresh();
-    if(append && ImGui::Checkbox(i18n::Label("Overwrite existing values"),&overwrite))cvar_dialog.Refresh();
+    if(rats::ui::skin::Checkbox(i18n::Label("Append"),&append))cvar_dialog.Refresh();
+    if(append && rats::ui::skin::Checkbox(i18n::Label("Overwrite existing values"),&overwrite))cvar_dialog.Refresh();
     if(layout.present) {
-      ImGui::Checkbox(i18n::Label("Import sorting and order"),&import_layout);
+      rats::ui::skin::Checkbox(i18n::Label("Import sorting and order"),&import_layout);
       ImGui::SetItemTooltip("%s",i18n::Tr("Use the shared layout. Unlisted controls and categories follow it."));
     }
     ImGui::TextUnformatted(i18n::Tr(append?(overwrite?"Update matching values. Keep existing switches and hotkeys.":"Add missing controls. Keep existing controls unchanged."):
@@ -418,9 +418,9 @@ void DrawCVarReview(std::string* message){
       ImGui::EndTable();
     }
     if(!review.error.empty())ImGui::TextWrapped(i18n::Tr("%s"),i18n::Tr(review.error.c_str()));
-    if(!review.shared_hotkeys.empty())ImGui::Checkbox(i18n::Label("Allow the listed actions to share hotkeys"),&allow_sharing);
+    if(!review.shared_hotkeys.empty())rats::ui::skin::Checkbox(i18n::Label("Allow the listed actions to share hotkeys"),&allow_sharing);
     ImGui::BeginDisabled(!review.CanApply(allow_sharing) || (key.empty() && !review.added && !review.updated && review.remove.empty() && !import_layout));
-    if(ImGui::Button(i18n::Label(append?"Append controls":"Replace CVars"))){
+    if(rats::ui::skin::Button(i18n::Label(append?"Append controls":"Replace CVars"))){
       cvar_dialog.Refresh();
       if(review.CanApply(allow_sharing)){
         // Capture names before importing moves configuration strings and compacts indices.
@@ -450,7 +450,7 @@ void DrawCVarReview(std::string* message){
     }
     ImGui::EndDisabled();
     ImGui::SameLine();
-    if(ImGui::Button(i18n::Label("Cancel"))){pending.clear();ImGui::CloseCurrentPopup();}
+    if(rats::ui::skin::Button(i18n::Label("Cancel"))){pending.clear();ImGui::CloseCurrentPopup();}
     ImGui::EndPopup();
   }
 }

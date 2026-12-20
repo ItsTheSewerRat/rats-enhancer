@@ -6,6 +6,8 @@
 #include <wincodec.h>
 #include <wrl/client.h>
 #include <algorithm>
+#include <bit>
+#include <thread>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -23,9 +25,63 @@ namespace {
 using Microsoft::WRL::ComPtr;
 using Bytes = std::vector<uint8_t>;
 
+// Interpolate unquantized transfer curves, rounding only the final code.
+// PQ needs finer spacing near black, so sample each float exponent separately.
 uint16_t PQ(double nits) {
-    const double p = std::pow(std::clamp(nits / 10000., 0., 1.), 2610. / 16384.);
-    return static_cast<uint16_t>(65535 * std::pow((3424 + 2413 * 32 * p) / (4096 + 2392 * 32 * p), 2523. / 32.) + .5);
+    constexpr unsigned shift = 14;
+    constexpr unsigned low = 76u << 9, high = 127u << 9;
+    static const auto lut = [] {
+        std::array<double, high - low + 1> table{};
+        for (unsigned i = low; i <= high; ++i) {
+            const double p = std::pow(double(std::bit_cast<float>(i << shift)), 2610. / 16384.);
+            table[i-low] = 65535 * std::pow((3424 + 2413 * 32 * p) / (4096 + 2392 * 32 * p), 2523. / 32.);
+        }
+        return table;
+    }();
+    const auto bits = std::bit_cast<unsigned>(float(std::clamp(nits / 10000., 0., 1.)));
+    const unsigned slot = bits >> shift;
+    if (slot < low) return 0;
+    if (slot >= high) return 65535;
+    const double t = (bits & ((1u << shift)-1)) / double(1u << shift);
+    const auto i = slot-low;
+    return static_cast<uint16_t>(lut[i] + t * (lut[i+1]-lut[i]) + .5);
+}
+
+uint8_t SRGB(double v) {
+    static const auto lut = [] {
+        std::array<double, 16385> table{};
+        for (unsigned i = 0; i < table.size(); ++i) {
+            const double x = i / 16384.;
+            table[i] = 255 * (x <= .0031308 ? 12.92*x : 1.055*std::pow(x, 1./2.4)-.055);
+        }
+        return table;
+    }();
+    const double x = v * 16384.;
+    const auto i = std::min(unsigned(x), 16383u);
+    return static_cast<uint8_t>(lut[i] + (x-i) * (lut[i+1]-lut[i]) + .5);
+}
+
+// Bound CPU use to the photo worker and one helper, including at 4K.
+template<class Work>
+void ConvertPixels(size_t count, Work work) {
+    if (count < 262144 || std::thread::hardware_concurrency() < 4) return work(0, count);
+    std::jthread helper;
+    try { helper = std::jthread(work, count/2, count); }
+    catch (const std::system_error&) { return work(0, count); }
+    work(0, count/2);
+}
+
+void ConvertHDR(Frame& frame) {
+    frame.hdr.resize(frame.linear.size());
+    ConvertPixels(frame.linear.size()/3, [&](size_t begin, size_t end) {
+        for (size_t i = begin*3; i < end*3; i += 3) {
+            const double r = frame.linear[i], g = frame.linear[i+1], b = frame.linear[i+2];
+            frame.hdr[i] = PQ(80 * (.627403896*r + .329283038*g + .043313066*b));
+            frame.hdr[i+1] = PQ(80 * (.069097289*r + .919540395*g + .011362316*b));
+            frame.hdr[i+2] = PQ(80 * (.016391439*r + .088013308*g + .895595253*b));
+        }
+    });
+    std::vector<float>().swap(frame.linear);
 }
 
 // UE's scRGB unit is 80 cd/m². Only the SDR adaptation uses RenoDX's paper
@@ -36,11 +92,6 @@ struct Convert {
         shoulder(1. / .6 - 1. / (double(nits.peak) / nits.white - .4)) {}
 
     void Pixel(Frame& frame, size_t index, double r, double g, double b) const {
-        auto* pq = frame.hdr.data() + index * 3;
-        pq[0] = PQ(80 * (.627403896*r + .329283038*g + .043313066*b));
-        pq[1] = PQ(80 * (.069097289*r + .919540395*g + .011362316*b));
-        pq[2] = PQ(80 * (.016391439*r + .088013308*g + .895595253*b));
-
         // Preserve shadow and midtone ratios, roll off luminance above
         // 40% of paper white, then fit out-of-gamut colors toward neutral.
         const double l = std::max(0., (.2126*r + .7152*g + .0722*b) * exposure);
@@ -52,7 +103,7 @@ struct Convert {
         auto* out = frame.sdr.data() + index * 3;
         for (const double c : {b,g,r}) {
             const double v = std::clamp(y + sat * (c * scale - y), 0., 1.);
-            *out++ = static_cast<uint8_t>(255 * (v <= .0031308 ? 12.92*v : 1.055*std::pow(v, 1./2.4)-.055) + .5);
+            *out++ = SRGB(v);
         }
     }
 };
@@ -104,12 +155,11 @@ Result Decode(std::ifstream& file, Frame& frame, Nits nits) {
     std::vector<uint64_t> offsets((frame.height+15)/16);
     for (auto& offset : offsets) if (!read(offset) || offset > 1024ull*1024*1024) return Result::unsupported;
     frame.sdr.resize(count * 3);
-    frame.hdr.resize(count * 3);
+    frame.linear.resize(count * 3);
     const Convert convert(nits);
     const unsigned stride = 4 * frame.width;
     std::vector<float> pixels(16 * stride);
     Bytes packed(pixels.size()*4), delta(packed.size());
-    bool extended = false;
     for (unsigned y = 0; y < frame.height; y += 16) {
         const unsigned rows = std::min(frame.height-y, 16u);
         const unsigned bytes = rows*stride*4;
@@ -135,12 +185,21 @@ Result Decode(std::ifstream& file, Frame& frame, Nits nits) {
             for (unsigned x = 0; x < frame.width; ++x) {
                 const float r = blue[2*frame.width+x], g = blue[frame.width+x], b = blue[x];
                 if (!std::isfinite(r) || !std::isfinite(g) || !std::isfinite(b)) return Result::unsupported;
-                extended |= std::max({r,g,b}) > 1.f;
-                convert.Pixel(frame, (y+row)*frame.width+x, r, g, b);
+                auto* dst = frame.linear.data() + 3 * ((y+row)*frame.width+x);
+                dst[0] = r;
+                dst[1] = g;
+                dst[2] = b;
             }
         }
     }
-    return extended ? Result::ready : Result::sdr;
+    // Present already verified HDR. A night scene may stay entirely below 80 nits.
+    ConvertPixels(count, [&](size_t begin, size_t end) {
+        for (size_t i = begin; i < end; ++i) {
+            const auto* rgb = frame.linear.data() + 3*i;
+            convert.Pixel(frame, i, rgb[0], rgb[1], rgb[2]);
+        }
+    });
+    return Result::ready;
 }
 
 // WIC handles filtering and compression. Insert a single color declaration
@@ -176,7 +235,10 @@ bool WritePNG(IWICImagingFactory* factory, const std::filesystem::path& path, co
     };
     const auto* png = static_cast<const uint8_t*>(GlobalLock(buffer));
     bool ok = png && write(png, 33) && (hdr ? write(cicp, sizeof(cicp)) : write(srgb, sizeof(srgb)));
-    for (DWORD pos = 33; ok && pos < stat.cbSize.LowPart;) {
+    // WIC may split the image over many IDAT chunks. Write each contiguous
+    // run in one operation, retaining the original bytes and chunk checks.
+    DWORD start = 33;
+    for (DWORD pos = start; ok && pos < stat.cbSize.LowPart;) {
         const auto remaining = stat.cbSize.LowPart - pos;
         if (remaining < 12) { ok = false; break; }
         uint32_t length{};
@@ -184,10 +246,13 @@ bool WritePNG(IWICImagingFactory* factory, const std::filesystem::path& path, co
         length = _byteswap_ulong(length);
         if (length > remaining-12) { ok = false; break; }
         const std::string_view type(reinterpret_cast<const char*>(png+pos+4), 4);
-        if (type != "sRGB" && type != "gAMA" && type != "iCCP" && type != "cHRM" && type != "cICP")
-            ok = write(png+pos, length+12);
+        if (type == "sRGB" || type == "gAMA" || type == "iCCP" || type == "cHRM" || type == "cICP") {
+            if (pos > start) ok = write(png+start, pos-start);
+            start = pos+length+12;
+        }
         pos += length+12;
     }
+    if (ok && start < stat.cbSize.LowPart) ok = write(png+start, stat.cbSize.LowPart-start);
     if (png) GlobalUnlock(buffer);
     if (!ok) {
         FILE_DISPOSITION_INFO discard{TRUE};
@@ -206,14 +271,28 @@ struct File {
     File(const File&) = delete;
     File& operator=(const File&) = delete;
 
-    bool Identify(Frame::FileId* id) const {
+    bool Identify(Frame::FileId* id, bool album = false) const {
         BY_HANDLE_FILE_INFORMATION info{};
         if (!GetFileInformationByHandle(value, &info) || info.nNumberOfLinks != 1 ||
-            (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) return false;
+            (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) return false;
+        if (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) {
+            // Cloud Files tags describe placeholders, not path redirections.
+            // Never follow a symlink, hydrate an offline file or relax EXR deletion.
+            FILE_ATTRIBUTE_TAG_INFO tag{};
+            if (!album || !GetFileInformationByHandleEx(value, FileAttributeTagInfo, &tag, sizeof(tag)) ||
+                !LocalCloudFile(tag.FileAttributes, tag.ReparseTag)) return false;
+        }
         *id = {info.dwVolumeSerialNumber, (uint64_t(info.nFileIndexHigh) << 32) | info.nFileIndexLow,
                (uint64_t(info.nFileSizeHigh) << 32) | info.nFileSizeLow,
                (uint64_t(info.ftLastWriteTime.dwHighDateTime) << 32) | info.ftLastWriteTime.dwLowDateTime};
         return true;
+    }
+
+    bool RemoveIfUnchanged(const Frame::FileId& original, bool album = false) const {
+        Frame::FileId latest{};
+        if (!Identify(&latest, album) || latest != original) return false;
+        FILE_DISPOSITION_INFO discard{TRUE};
+        return SetFileInformationByHandle(value, FileDispositionInfo, &discard, sizeof(discard)) != FALSE;
     }
 };
 
@@ -244,7 +323,7 @@ Result InspectAlbum(IWICImagingFactory* factory, const File& file, const Frame& 
     return Result::ready;
 }
 
-Result SaveAlbum(const Frame& frame, const fs::path& native) {
+Result SaveAlbum(const Frame& frame, const fs::path& native, int formats) {
     ComPtr<IWICImagingFactory> factory;
     if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
         IID_PPV_ARGS(&factory)))) return Result::failed;
@@ -253,7 +332,7 @@ Result SaveAlbum(const Frame& frame, const fs::path& native) {
     {
         File file(native);
         if (file.value == INVALID_HANDLE_VALUE) return Result::busy;
-        if (!file.Identify(&original)) return Result::unsupported;
+        if (!file.Identify(&original, true)) return Result::unsupported;
         if (!original.size) return Result::busy;
         check = InspectAlbum(factory.Get(), file, frame);
         if (check != Result::ready && check != Result::kept_original) return check;
@@ -262,30 +341,38 @@ Result SaveAlbum(const Frame& frame, const fs::path& native) {
     const fs::path hdr = base.wstring() + L"-HDR.png";
     const fs::path exr = base.wstring() + L".exr";
     const fs::path sdr = base.wstring() + (check == Result::ready ? L".png.tmp" : L"-SDR.png");
-    if (fs::exists(exr) || fs::exists(hdr) || !WritePNG(factory.Get(), sdr, frame, false)) return Result::failed;
+    if (((formats & EXR) && fs::exists(exr)) || ((formats & HDR) && fs::exists(hdr))) return Result::failed;
+    if ((formats & SDR) && !WritePNG(factory.Get(), sdr, frame, false)) return Result::failed;
     // The .tmp is exclusively created above. Never overwrite another album
     // entry or a photo which changed while WIC was encoding our SDR image.
-    if (check == Result::ready) {
+    if ((formats & SDR) && check == Result::ready) {
         Frame::FileId latest{};
-        const bool same = File(native).Identify(&latest) && latest == original;
+        const bool same = File(native).Identify(&latest, true) && latest == original;
         if (!same ||
             !ReplaceFileW(native.c_str(), sdr.c_str(), nullptr, 0, nullptr, nullptr)) {
             DeleteFileW(sdr.c_str());
             return Result::failed;
         }
     }
-    if (!WritePNG(factory.Get(), hdr, frame, true)) return Result::failed;
-    Frame::FileId source{};
-    const bool captured = File(frame.source).Identify(&source) && source == frame.original;
-    if (!captured || !MoveFileExW(frame.source.c_str(), exr.c_str(), MOVEFILE_COPY_ALLOWED | MOVEFILE_WRITE_THROUGH))
-        return Result::exr_not_moved;
+    if ((formats & HDR) && !WritePNG(factory.Get(), hdr, frame, true)) return Result::failed;
+    if (formats & EXR) {
+        Frame::FileId source{};
+        if (!File(frame.source).Identify(&source) || source != frame.original) return Result::exr_not_moved;
+        if (!MoveFileExW(frame.source.c_str(), exr.c_str(), MOVEFILE_COPY_ALLOWED | MOVEFILE_WRITE_THROUGH))
+            return Result::exr_not_moved;
+    }
+    // Only remove the game's verified blank placeholder. Keep a real photo even
+    // when SDR export is off. Leave the source available if cleanup fails.
+    if (!(formats & SDR) && check == Result::ready &&
+        !File(native, GENERIC_READ | DELETE).RemoveIfUnchanged(original, true)) return Result::cleanup_failed;
+    if (!(formats & EXR) && !DiscardTemporary(frame)) return Result::cleanup_failed;
     return check == Result::ready ? Result::saved : check;
 }
 }
 
 std::filesystem::path AlbumFolder() {
     PWSTR pictures{};
-    if (FAILED(SHGetKnownFolderPath(FOLDERID_Pictures, KF_FLAG_DEFAULT, nullptr, &pictures))) return {};
+    if (FAILED(SHGetKnownFolderPath(FOLDERID_Pictures, KF_FLAG_DONT_VERIFY, nullptr, &pictures))) return {};
     const std::filesystem::path folder(pictures);
     CoTaskMemFree(pictures);
     return folder / L"Silver Palace" / L"Photo";
@@ -313,20 +400,16 @@ Result Prepare(const std::filesystem::path& source, Nits nits, Frame* frame, Pre
     return Result::ready;
 }
 
-Result Save(const Frame& frame, const std::filesystem::path& native) {
+static Result Save(const Frame& frame, const std::filesystem::path& native, int formats) {
     if (frame.source.empty() || !Watch::AlbumName(native.filename().wstring())) return Result::unsupported;
     if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return Result::failed;
-    const auto result = SaveAlbum(frame, native);
+    const auto result = SaveAlbum(frame, native, formats);
     CoUninitialize();
     return result;
 }
 
 bool DiscardTemporary(const Frame& frame) {
-    File file(frame.source, GENERIC_READ | DELETE);
-    Frame::FileId id{};
-    if (!file.Identify(&id) || id != frame.original) return false;
-    FILE_DISPOSITION_INFO discard{TRUE};
-    return SetFileInformationByHandle(file.value, FileDispositionInfo, &discard, sizeof(discard)) != FALSE;
+    return File(frame.source, GENERIC_READ | DELETE).RemoveIfUnchanged(frame.original);
 }
 
 Result CapturePhoto(const fs::path& source, Nits nits, PreviewRequest& request, const fs::path& album) {
@@ -349,7 +432,7 @@ Result CapturePhoto(const fs::path& source, Nits nits, PreviewRequest& request, 
     fs::path native;
     while (request.Active(GetTickCount64())) {
         if (request.AwaitingSave()) {
-            if (!watching || !watch.Active()) return Result::failed;
+            if (!watching || !watch.Active()) return Result::album_unavailable;
             watch.Poll([&](const fs::path& file) {
                 if (!native.empty() && native != file) request.Cancel();
                 native = file;
@@ -363,9 +446,11 @@ Result CapturePhoto(const fs::path& source, Nits nits, PreviewRequest& request, 
     }
     if (request.Discarded()) DiscardTemporary(frame);
     if (!request.Confirmed() || native.empty()) return Result::cancelled;
+    const int formats = request.Formats();
+    if (formats & HDR) ConvertHDR(frame);
     // The encoder can still hold the file briefly after the save callback.
     for (unsigned attempt = 0; ; ++attempt) {
-        const auto result = Save(frame, native);
+        const auto result = Save(frame, native, formats);
         if (result != Result::busy || attempt == 49) return result;
         Sleep(100);
     }

@@ -16,7 +16,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace silverpalace::camera { struct PlayerView; }
+namespace silverpalace::camera { struct PlayerView; struct StateModifier; struct MeshDither; struct MaterialDither; struct PedestrianFade; struct Transition; }
 
 namespace silverpalace::ui_capture {
 using ReadMemory = bool (*)(uintptr_t, void*, size_t);
@@ -128,11 +128,13 @@ public:
         }
         return true;
     }
-    void RefreshPlayerObjects(Session& fresh) {
-        if (fresh.image_ == image_ && fresh.array_address_ == array_address_ && fresh.pool_address_ == pool_address_
+    void RefreshPlayerObjects(const Session& fresh) {
+        if (fresh.camera_complete_ && camera_ == fresh.camera_ && CameraCurrent()
+            && fresh.image_ == image_ && fresh.array_address_ == array_address_ && fresh.pool_address_ == pool_address_
             && CheckArray(array_address_) && CheckPool(pool_address_)) {
-            player_ = std::move(fresh.player_);
+            player_ = fresh.player_;
             properties_.clear();
+            classes_.clear();
         }
     }
     bool ZoomCurrent() {
@@ -482,12 +484,14 @@ public:
         return VisitNameBlocks(visit);
     }
 
-    void Step() {
+    template<class Clock = std::chrono::steady_clock>
+    void Step(std::chrono::microseconds budget = std::chrono::milliseconds(3)) {
         if (Done()) return;
-        if (std::chrono::steady_clock::now() - started_ > std::chrono::seconds(45) || exhausted_) {
-            Finish("Capture incomplete: observation budget reached"); return;
-        }
-        const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(3);
+        // A paused inspector may not call Step again for minutes. Charge only
+        // discovery work. Yield between complete batches so no object is skipped.
+        const auto start = Clock::now();
+        calls_ = bytes_ = 0;
+        exhausted_ = false;
         do {
             switch (stage_) {
             case Stage::Discover: DiscoverPage(); break;
@@ -498,7 +502,18 @@ public:
             case Stage::Hierarchy: CaptureWidget(); break;
             case Stage::Done: return;
             }
-        } while (!Done() && !exhausted_ && std::chrono::steady_clock::now() < until);
+        } while (!Done() && !exhausted_ && calls_ < 16384 && bytes_ < 4 * 1024 * 1024
+                 && Clock::now() - start < budget);
+        scan_time_ += Clock::now() - start;
+        // The hard read guards also protect callers outside Step. Never
+        // publish a partial binding if a single batch hits one of them.
+        if (exhausted_) {
+            root_scan_complete_ = camera_complete_ = false;
+            Finish(calls_ > max_reads ? "Capture incomplete: read count limit reached (2,000,000)"
+                                      : "Capture incomplete: read size limit reached (256 MiB)");
+        } else if (!Done() && scan_time_ >= std::chrono::seconds(45)) {
+            Finish("Capture incomplete: active scan time limit reached (45 s)");
+        }
     }
 
 private:
@@ -515,6 +530,11 @@ private:
     Identity camera_{}, dither_function_{};
     unsigned camera_count_ = 0, dither_count_ = 0;
     friend struct silverpalace::camera::PlayerView;
+    friend struct silverpalace::camera::StateModifier;
+    friend struct silverpalace::camera::MeshDither;
+    friend struct silverpalace::camera::MaterialDither;
+    friend struct silverpalace::camera::PedestrianFade;
+    friend struct silverpalace::camera::Transition;
     template<class Entry> bool MapEntries(uintptr_t table, std::vector<Entry>* out, int32_t limit = 4096) {
         auto& slots = *out;
         ui_capture::Array array{};
@@ -542,7 +562,7 @@ private:
     }
     struct PlayerObjects {
         std::map<std::string, Identity> types;
-        std::vector<Identity> proxies, avatars;
+        std::vector<Identity> proxies, avatars, systems, managers;
     } player_;
     bool binding_only_ = false, view_only_ = false;
     std::array<Identity, ViewCount> view_objects_{};
@@ -572,16 +592,19 @@ private:
     std::unordered_map<uintptr_t, std::string> classes_;
     std::map<std::string, uintptr_t> native_;
     std::map<uintptr_t, std::map<std::string, Property>> properties_;
-    std::unordered_map<uintptr_t, uint8_t> ui_types_;
+    uintptr_t manager_type_ = 0;
+    std::unordered_map<uintptr_t, bool> ui_types_;
     std::vector<std::string> lines_;
     unsigned managers_ = 0, widgets_ = 0, changed_ = 0, tree_links_ = 0;
     Stage stage_ = Stage::Discover;
     std::string status_ = "Finding Unreal reflection tables";
-    std::chrono::steady_clock::time_point started_ = std::chrono::steady_clock::now();
+    std::chrono::steady_clock::duration scan_time_{};
+    static constexpr size_t max_reads = 2000000;
+    static constexpr size_t max_bytes = 256 * 1024 * 1024;
 
     bool Read(uintptr_t address, void* output, size_t size) {
         if (address < 0x10000 || address >= 0x0000800000000000ull || size > 0x0000800000000000ull - address) return false;
-        if (++calls_ > 2000000 || (bytes_ += size) > 256 * 1024 * 1024) { exhausted_ = true; return false; }
+        if (++calls_ > max_reads || (bytes_ += size) > max_bytes) { exhausted_ = true; return false; }
         return read_(address, output, size);
     }
     template<class T> bool Value(uintptr_t address, T* output) { return Read(address, output, sizeof(T)); }
@@ -611,10 +634,14 @@ private:
             && Value(chunks_[index / 65536] + (index % 65536) * sizeof(Slot), slot)
             && ReadSlot(index, *slot, object);
     }
+    bool Live(uintptr_t address, Object* object, Slot* slot) {
+        Object initial{};
+        return RawObject(address, &initial) && GetObject(initial.index, slot, object) && slot->object == address
+            && initial.type == object->type && initial.name == object->name && initial.outer == object->outer;
+    }
     bool Live(uintptr_t address, Object* object) {
-        Slot slot{}; Object confirmed{};
-        return RawObject(address, object) && GetObject(object->index, &slot, &confirmed) && slot.object == address
-            && confirmed.type == object->type && confirmed.name == object->name && confirmed.outer == object->outer;
+        Slot slot{};
+        return Live(address, object, &slot);
     }
     bool Live(const Identity& id, Object* object) {
         Slot slot{};
@@ -778,7 +805,7 @@ private:
         std::array<Slot, batch_size> slots;
         // The aligned batch divides Unreal's 65536-slot chunks. Never retain
         // a batch across frames. Recheck selected objects before using them.
-        const bool bulk = (binding_only_ || photo_only_) && count && Read(chunks_[visited_ / 65536] + (visited_ % 65536) * sizeof(Slot),
+        const bool bulk = count && Read(chunks_[visited_ / 65536] + (visited_ % 65536) * sizeof(Slot),
             slots.data(), count * sizeof(Slot));
         for (size_t batch = 0; batch < count; ++batch, ++visited_) {
             Slot slot{}; Object object{};
@@ -786,6 +813,12 @@ private:
                 slot = slots[batch];
                 if (!ReadSlot(static_cast<int32_t>(visited_), slot, &object)) continue;
             } else if (!GetObject(static_cast<int32_t>(visited_), &slot, &object)) continue;
+            // Static Blueprint calls use the native class default object.
+            // Keep this one receiver separate from all gameplay instances.
+            if ((binding_only_ || root_only_) && (object.flags & 0x10)
+                && Name(object.name, object.number) == "Default__SilverUtility"
+                && Path(object.type) == "/Script/SPGameFramework.SilverUtility")
+                player_.types["Default__SilverUtility"] = {slot.object,object.index,slot.serial,object.type};
             if (binding_only_ && (object.flags & 0x30)) continue;
             const auto kind = ClassName(object.type);
             if (photo_only_) {
@@ -798,30 +831,60 @@ private:
                     const Identity id{slot.object, object.index, slot.serial, object.type};
                     if (kind == "SPCameraProxyComponent") player_.proxies.push_back(id);
                     if (kind == "SPPawnAvatarComponent") player_.avatars.push_back(id);
+                    if (kind == "NPCFlowManager" || kind == "NPCCrowdManager" || kind == "SPRoleManagerSystem" || kind == "SPCharacterInfoFacade")
+                        player_.systems.push_back(id);
+                    if (kind == "SPGameSystemManager" && Path(object.type) == "/Script/SPGameCore.SPGameSystemManager")
+                        player_.managers.push_back(id);
                     if (kind == "ScriptStruct" || kind == "Class") {
                         const auto name = Name(object.name, object.number);
                         if (kind == "ScriptStruct" && (name == "MinimalViewInfo"
                             || name == "TViewTarget") && ObjectName(object.outer) == "/Script/Engine")
                             player_.types[name] = id;
+                        if (kind == "Class" && !_stricmp(name.c_str(), "Character")
+                            && ObjectName(object.outer) == "/Script/Engine") player_.types["Character"] = id;
+                        if (kind == "Class" && (name == "SkinnedMeshComponent"
+                            || name == "PrimitiveComponent" || name == "SceneComponent")
+                            && ObjectName(object.outer) == "/Script/Engine") player_.types[name] = id;
                         if ((name == "SPCameraSystemContext" || name == "SPCameraCoreModule"
                              || name == "SPCameraRoleSlotManageModule" || name == "SP_EntryPointID"
-                             || name == "SPPawnAvatarComponent" || name == "SPCameraProxyComponent"
-                             || name == "CameraBasicConfig" || name == "SPZoomInputEntryPointExtConfig")
+                             || name == "SPPawnAvatarComponent" || name == "SPCameraProxyComponent" || name == "SPStructComponentBridge"
+                             || name == "SceneNPCActor" || name == "HumanFlowActor"
+                             || name == "NPCFlowConfig" || name == "NPCFlowManager" || name == "SPRoleManagerSystem" || name == "SPCharacterInfoFacade"
+                             || name == "NPCCrowdManager" || name == "NPCCrowdConfig"
+                             || name == "CameraBasicConfig" || name == "SPZoomInputEntryPointExtConfig"
+                             || name == "SPObserveCameraEntryPointExtConfig" || name == "SPCameraCollisionModule")
                             && ObjectName(object.outer) == "/Script/SPGameFramework") player_.types[name] = id;
                     }
                     if (kind == "Function") {
                         const auto owner = ClassName(object.outer);
+                        if (owner == "SilverUtility" && Name(object.name, object.number) == "SetCameraDitherState"
+                            && Path(object.outer) == "/Script/SPGameFramework.SilverUtility") player_.types["SetCameraDitherState"] = id;
+                        if (owner == "SPRoleManagerSystem") {
+                            const auto name = Name(object.name, object.number);
+                            if ((name == "Vr_IsRidingState" || name == "Vr_GetRidingStateDetail"
+                                 || name == "Ca_GetCurrentCharacter" || name == "GetHorseActor" || name == "Qm_IsCharacterInNormalLocomotion")
+                                && Path(object.outer) == "/Script/SPGameFramework.SPRoleManagerSystem") player_.types[name] = id;
+                        }
+                        if (owner == "SPCharacterInfoFacade" && Name(object.name, object.number) == "GetCharacterSpecialMoveState"
+                            && Path(object.outer) == "/Script/SPGameFramework.SPCharacterInfoFacade")
+                            player_.types["GetCharacterSpecialMoveState"] = id;
+                        if (owner == "SPStructComponentBridge") {
+                            const auto name = Name(object.name, object.number);
+                            if ((name == "K2_GetActiveTPSOrStrafeState" || name == "K2_HasCharacterStatesComponent")
+                                && Path(object.outer) == "/Script/SPGameFramework.SPStructComponentBridge") player_.types[name] = id;
+                        }
+                        if (owner == "PrimitiveComponent" && Name(object.name, object.number) == "SetDitherByCameraOption"
+                            && Path(object.outer) == "/Script/Engine.PrimitiveComponent") player_.types["SetDitherByCameraOption"] = id;
                         if (owner == "SceneComponent" || owner == "SPPawnAvatarComponent" || owner == "Actor"
                             || owner == "SkinnedMeshComponent") {
                             const auto name = Name(object.name, object.number);
                             if ((name == "GetSkeletalMeshPartComponent" && Path(object.outer) == "/Script/SPGameFramework.SPPawnAvatarComponent")
                                 || (name == "GetBoneIndex"
                                     && Path(object.outer) == "/Script/Engine.SkinnedMeshComponent")
-                                || ((name == "HideBoneByName" || name == "UnHideBoneByName" || name == "IsBoneHiddenByName")
-                                    && Path(object.outer) == "/Script/Engine.SkinnedMeshComponent")
-                                || (name == "GetComponentByClass" && Path(object.outer) == "/Script/Engine.Actor")
-                                || ((name == "IsVisible" || name == "SetVisibility" || name == "DoesSocketExist"
-                                     || name == "GetSocketLocation")
+                                || ((name == "GetComponentByClass" || name == "K2_GetActorRotation")
+                                    && Path(object.outer) == "/Script/Engine.Actor")
+                                || ((name == "DoesSocketExist"
+                                     || name == "GetSocketLocation" || name == "K2_SetRelativeRotation")
                                     && Path(object.outer) == "/Script/Engine.SceneComponent")) player_.types[name] = id;
                         }
                     }
@@ -834,6 +897,7 @@ private:
                         const auto name = Name(object.name, object.number);
                         const Identity id{slot.object, object.index, slot.serial, object.type};
                         if (name == "GetZoomInfo") view_objects_[Zoom] = ++view_counts_[Zoom] == 1 ? id : Identity{};
+                        if (name == "IsIndoorCameraActive") player_.types[name] = id;
                         if (name == "SetIgnoreDither") dither_function_ = ++dither_count_ == 1 ? id : Identity{};
                         if (name == "EnableStateEntryPointModify" || name == "StopStateEntryPointModify") {
                             const auto role = name == "EnableStateEntryPointModify" ? Start : Stop;
@@ -869,13 +933,21 @@ private:
                     || (package == "/Script/SPGameFramework" && name == "SPGameUIManager")) {
                     if (native_.contains(name) && native_[name] != slot.object) { Finish("Duplicate native UI class identity"); return; }
                     native_[name] = slot.object;
+                    // Resolve the class layout as soon as the four native
+                    // types are known. Earlier instances are checked later.
+                    if (!manager_type_ && native_.contains("SPGameUIManager") && native_.contains("Widget")
+                        && native_.contains("UserWidget") && native_.contains("PanelWidget")) {
+                        if (!ResolveInheritance()) { Finish("UI inheritance metadata did not validate"); return; }
+                        manager_type_ = native_.at("SPGameUIManager");
+                    }
                 }
             }
             if (kind == "SPRoleManagerSystem" && !(object.flags & (0x10 | 0x20))
                 && Path(object.type) == "/Script/SPGameFramework.SPRoleManagerSystem")
                 roles_.push_back({slot.object, object.index, slot.serial, object.type});
             if (kind != "Class" && kind != "Function" && kind != "ScriptStruct" && kind != "Enum" && kind != "Package"
-                && !(object.flags & (0x10 | 0x20))) objects_.push_back({slot.object, object.index, slot.serial, object.type});
+                && !(object.flags & (0x10 | 0x20)) && (!manager_type_ || ManagerClass(object.type)))
+                objects_.push_back({slot.object, object.index, slot.serial, object.type});
         }
         if (visited_ != static_cast<size_t>(array_.count)) return;
         if (binding_only_) {
@@ -952,16 +1024,23 @@ private:
         if (found == fields.end() || found->second.offset < 0 || found->second.size > size - found->second.offset) return std::nullopt;
         return found->second;
     }
-    void ResolveMetadata() {
-        for (const char* name : {"Widget", "UserWidget", "PanelWidget", "PanelSlot", "WidgetTree", "SPGameUIManager"})
-            if (!native_.contains(name)) { Finish(std::string("Native class not found: ") + name); return; }
+    bool ResolveInheritance() {
         unsigned matches = 0;
         for (uint32_t offset : {0x40u, 0x48u}) {
             uintptr_t user_super = 0, panel_super = 0;
             if (Value(native_["UserWidget"] + offset, &user_super) && Value(native_["PanelWidget"] + offset, &panel_super)
                 && user_super == native_["Widget"] && panel_super == native_["Widget"]) { ++matches; super_offset_ = offset; }
         }
-        if (matches != 1) { Finish("UI inheritance metadata did not validate"); return; }
+        return matches == 1;
+    }
+    bool ManagerClass(uintptr_t type) {
+        const auto [it, inserted] = ui_types_.try_emplace(type, false);
+        if (inserted) it->second = IsA(type, manager_type_);
+        return it->second;
+    }
+    void ResolveMetadata() {
+        for (const char* name : {"Widget", "UserWidget", "PanelWidget", "PanelSlot", "WidgetTree", "SPGameUIManager"})
+            if (!native_.contains(name)) { Finish(std::string("Native class not found: ") + name); return; }
         if (!Properties(native_["Widget"]).contains("RenderOpacity") || !Properties(native_["UserWidget"]).contains("WidgetTree")
             || !Properties(native_["SPGameUIManager"]).contains("SPGameMainWidget")) {
             Finish("UI field metadata incomplete; no widget value reads"); return;
@@ -1014,10 +1093,10 @@ private:
             return;
         }
         const auto identity = objects_[object_cursor_++];
+        if (!ManagerClass(identity.type)) return;
         Slot slot{}; Object object{};
         if (!GetObject(identity.index, &slot, &object) || slot.object != identity.address || slot.serial != identity.serial || object.type != identity.type) { ++changed_; return; }
-        if (!ui_types_.contains(object.type)) ui_types_[object.type] = IsA(object.type, native_["SPGameUIManager"]) ? 1 : 0;
-        if (!ui_types_.at(object.type)) return;
+        if ((object.flags & 0x30) || !IsA(object.type, manager_type_)) return;
         const auto path = Path(identity.address);
         if (!path.starts_with("/Engine/Transient.") || path.find("Default__") != std::string::npos) return;
         if (++managers_ > 16) { Finish("Capture incomplete: UI manager limit reached"); return; }

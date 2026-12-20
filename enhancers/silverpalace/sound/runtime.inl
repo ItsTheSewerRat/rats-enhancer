@@ -116,7 +116,7 @@ void Refresh() {
     if (!mix.HasBank() || now<next_check) return;
     next_check=now+1000;
     if (!Audio().Ready()) Restore();
-    else if (mix.enabled && !mix.pending && !mix.Apply(catalog,Audio(),true))
+    else if (mix.enabled && !mix.pending && !mix.Apply(catalog,Audio(),true,true))
         status="Retrying streamed sound controls";
 }
 }

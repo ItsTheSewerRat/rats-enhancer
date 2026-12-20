@@ -26,26 +26,44 @@ inline uintptr_t Find(const wchar_t* name) {
     if (!LookupValid()) return 0;
     return reinterpret_cast<uintptr_t (*)(uintptr_t, const wchar_t*)>(lookup)(manager, name);
 }
-struct Variable { uintptr_t address = 0, table = 0, setter = 0, unsetter = 0, getter = 0; Kind kind = Kind::Float; };
-inline bool Bind(uintptr_t address, Variable* out) {
+struct Variable {
+    uintptr_t address = 0, table = 0, setter = 0, unsetter = 0, getter = 0;
+    size_t getter_slot = 0;
+    Kind kind = Kind::Float;
+};
+inline const char* Bind(uintptr_t address, Variable* out, bool write) {
     Variable value;
     value.address = address;
-    if (!address || !Read(address, &value.table, sizeof(value.table)) || !Slot(address, 0x18, true)) return false;
+    if (!address) return "Not registered";
+    if (!Read(address, &value.table, sizeof(value.table)) || !Slot(address, 0x18, true)) return "CVar interface unavailable";
     int types = 0;
     constexpr Kind kinds[]{Kind::Boolean, Kind::Integer, Kind::Float, Kind::String};
     for (size_t i = 0; i < std::size(kinds); ++i) {
         const auto method = Slot(address, 0x38 + 8 * i, true);
-        if (Matches(method, {0xb0,0x01,0xc3})) { value.kind = kinds[i]; ++types; }
-        else if (!Matches(method, {0x32,0xc0,0xc3})) return false;
+        if (!method) return "CVar type check unavailable";
+        if (Matches(method, {0xb0,0x01,0xc3})) {
+            value.kind = kinds[i];
+            value.getter_slot = 0x98 + 8 * i;
+            ++types;
+        } else if (!Matches(method, {0x32,0xc0,0xc3})) return "Unrecognized CVar type check";
     }
-    if (types != 1) return false;
-    if (value.kind == Kind::String && !Matches(engine::bindings.release_string, {0x48,0x85,0xc9,0x74,0x2e,0x53,0x48,0x83,0xec,0x20,0x48,0x8b,0xd9})) return false;
-    value.setter = Slot(address, 0x88);
-    value.unsetter = Slot(address, 0x90);
-    value.getter = Slot(address, value.kind == Kind::Boolean ? 0x98 : value.kind == Kind::Integer ? 0xa0 : value.kind == Kind::Float ? 0xa8 : 0xb0, true);
-    if (!value.setter || !value.unsetter || !value.getter) return false;
+    if (types != 1) return types ? "Ambiguous CVar type" : "No native CVar type reported";
+    if (value.kind == Kind::String && !Matches(engine::bindings.release_string, {0x48,0x85,0xc9,0x74,0x2e,0x53,0x48,0x83,0xec,0x20,0x48,0x8b,0xd9}))
+        return "CVar string allocator unavailable";
+    value.getter = Slot(address, value.getter_slot, true);
+    if (!value.getter && value.kind == Kind::Boolean) {
+        // IConsoleVariable also exposes GetInt on bool variables. Keep the bool value constraints.
+        value.getter_slot = 0xa0;
+        value.getter = Slot(address, value.getter_slot, true);
+    }
+    if (!value.getter) return "CVar value getter unavailable";
+    if (write) {
+        value.setter = Slot(address, 0x88);
+        if (!value.setter) return "CVar setter unavailable";
+        value.unsetter = Slot(address, 0x90);
+    }
     *out = value;
-    return true;
+    return nullptr;
 }
 // Only borrow the instance delivered by this dispatch. Confirm named lookup
 // with distinct typed variables and a negative control before accepting edits.
@@ -67,7 +85,7 @@ inline bool ResolveLookup(uintptr_t instance) {
     uintptr_t first = 0;
     for (auto name : {L"r.Color.OutputSaturation", L"r.Color.OutputContrast", L"r.ScreenPercentage", L"r.Tonemapper.Sharpen"}) {
         Variable variable;
-        if (!Bind(Find(name), &variable) || variable.kind != Kind::Float) continue;
+        if (Bind(Find(name), &variable, false) || variable.kind != Kind::Float) continue;
         if (first && first != variable.address) return true;
         first = variable.address;
     }
@@ -76,7 +94,9 @@ inline bool ResolveLookup(uintptr_t instance) {
 inline bool Validate(const Variable& variable, uint32_t* flags) {
     uintptr_t table = 0;
     return Read(variable.address, &table, sizeof(table)) && table == variable.table
-        && Slot(variable.address, 0x88) == variable.setter && Slot(variable.address, 0x90) == variable.unsetter
+        && variable.getter && Slot(variable.address, variable.getter_slot, true) == variable.getter
+        && (!variable.setter || Slot(variable.address, 0x88) == variable.setter)
+        && (!variable.unsetter || Slot(variable.address, 0x90) == variable.unsetter)
         && Read(variable.address + 0x18, flags, sizeof(*flags)) && !CVarRestriction(*flags);
 }
 inline bool Utf8(const wchar_t* data, int length, std::string* out) {
@@ -90,7 +110,11 @@ inline bool Utf8(const wchar_t* data, int length, std::string* out) {
 inline bool ReadValue(const Variable& variable, double* value, uint32_t* flags) {
     if (!Validate(variable, flags)) return false;
     if (variable.kind == Kind::Float) *value = reinterpret_cast<float (*)(uintptr_t)>(variable.getter)(variable.address);
-    else if (variable.kind == Kind::Integer) *value = reinterpret_cast<int (*)(uintptr_t)>(variable.getter)(variable.address);
+    else if (variable.getter_slot == 0xa0) {
+        const int result = reinterpret_cast<int (*)(uintptr_t)>(variable.getter)(variable.address);
+        if (variable.kind == Kind::Boolean && result != 0 && result != 1) return false;
+        *value = result;
+    }
     else if (variable.kind == Kind::Boolean) *value = reinterpret_cast<bool (*)(uintptr_t)>(variable.getter)(variable.address) ? 1 : 0;
     else return false;
     return std::isfinite(*value);

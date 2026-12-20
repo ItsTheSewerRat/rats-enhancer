@@ -116,7 +116,8 @@ void DrawFeature(Feature id, const char* tooltip) {
     ImGui::PushID(feature.key);
     bool enabled = *feature.enabled;
     ImGui::BeginDisabled(!feature.Available());
-    if (ImGui::Checkbox(feature.label, &enabled)) feature.Toggle();
+    if (rats::ui::skin::SettingCheckbox(feature.label, &enabled,
+            width >= row_width ? bind_width + ImGui::GetStyle().ItemSpacing.x : 0.f)) feature.Toggle();
     ImGui::EndDisabled();
     ImGui::SetItemTooltip("%s", tooltip);
     if (width >= row_width) ImGui::SameLine(ImGui::GetCursorPosX() + width - bind_width);
@@ -128,6 +129,7 @@ void DrawPresetDescription(size_t) {}
 #include <rats/cvars/share.inl>
 #include "presets.inl"
 #include <rats/cvars/editor.inl>
+#include "browser.inl"
 
 std::atomic<reshade::api::effect_runtime*> shortcut_runtime{};
 hotkeys::Shortcuts shortcut_bindings;
@@ -228,20 +230,29 @@ void PollHotkeys(reshade::api::effect_runtime* runtime) {
 }
 
 bool DrawCVars(reshade::api::effect_runtime*, const char* search) {
-    ImGui::SeparatorText("CVars");
+    rats::ui::skin::SeparatorText("CVars");
     rats::ui::StatusText(runtime_status.load());
     bool can_retry = false;
     {
         const std::lock_guard lock(probe::callback_mutex);
         can_retry = hook_attempted && (!hook_installed || (dispatch.thread && !lookup_ready));
     }
-    if (can_retry && ImGui::Button("Retry interface")) {
+    if (can_retry && rats::ui::skin::Button("Retry interface")) {
         const std::lock_guard lock(probe::callback_mutex);
         if (hook_installed) { next_lookup = 0; cvar_pending = true; }
         else { hook_attempted = false; validation_attempts = 0; next_validation = 0; }
     }
+    static bool browsing = false;
+    constexpr auto label = "Enable live CVar editing";
+    const auto& style = ImGui::GetStyle();
+    const auto width = ImGui::GetContentRegionAvail().x;
+    const auto button_width = std::max(ImGui::CalcTextSize("Browse CVars").x, ImGui::CalcTextSize("Saved controls").x)
+        + 2 * style.FramePadding.x + ImGui::GetFontSize();
+    const auto reserve = button_width + style.ItemSpacing.x;
+    const bool inline_button = width >= ImGui::CalcTextSize(label).x + 4 * ImGui::GetFontSize() + reserve;
+    const float button_x = ImGui::GetCursorPosX() + width - button_width;
     bool enabled = editor_enabled.load();
-    if (ImGui::Checkbox("Enable live CVar editing", &enabled)) {
+    if (rats::ui::skin::SettingCheckbox(label, &enabled, inline_button ? reserve : 0.f)) {
         const std::lock_guard lock(probe::callback_mutex);
         editor_enabled.store(enabled);
         cvar_pending = true;
@@ -249,8 +260,14 @@ bool DrawCVars(reshade::api::effect_runtime*, const char* search) {
         for (auto& entry : console_graphics_settings) { entry.refresh = true; entry.failed = false; }
     }
     ImGui::SetItemTooltip("Off restores owned values and their SetBy priority. Saved controls are retained.");
-    ImGui::SetNextWindowContentSize(ImVec2(std::max(620.f, ImGui::GetContentRegionAvail().x), 0));
-    if (ImGui::BeginChild("##cvar_editor", ImVec2(0, 0), ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar)) {
+    if (inline_button) ImGui::SameLine(button_x);
+    if (rats::ui::skin::Button(browsing ? "Saved controls" : "Browse CVars", {inline_button ? button_width : -1.f, 0}))
+        browsing = !browsing;
+    if (browsing) {
+        DrawCVarBrowser();
+        return true;
+    }
+    if (ImGui::BeginChild("##cvar_editor")) {
         if (DrawCVarEditor(search)) cvar_pending = true;
     }
     ImGui::EndChild();

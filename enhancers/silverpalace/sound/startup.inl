@@ -36,7 +36,7 @@ struct Routing {
         if (TrySubmitThreadpoolCallback(File,data.get(),nullptr)) data.release();
     }
     void Restore() {
-        if (!ready.exchange(false,std::memory_order_acquire)) return;
+        if (!ready.load(std::memory_order_relaxed) || !ready.exchange(false,std::memory_order_acquire)) return;
         if (!live) {
             const bool local=!cached.empty() && catalog.Seed(cached);
             if (local || catalog.Seed(sound::Bundle::Routing()))

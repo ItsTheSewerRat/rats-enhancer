@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "../ui/resolutions.hpp"
+#include "../camera/outlines.hpp"
 #include <atomic>
 #include <string>
 
@@ -28,9 +29,10 @@ struct Player {
     int (*pcall)(void*, int, int, int, intptr_t, Continuation) = nullptr;
     resolutions::Lua::PushString push_string = nullptr;
     resolutions::Lua::ToInteger to_integer = nullptr;
-    std::string source;
+    std::string source, gameplay_source, outline_source;
+    Callback gameplay = nullptr;
 
-    const char* Bind(const engine::Bindings& bindings, const resolutions::Lua& lua) {
+    const char* Bind(const engine::Bindings& bindings, const resolutions::Lua& lua, Callback on_gameplay) {
         using resolutions::Calls;
         const auto& f = bindings.dialogue;
         Calls protect, extended, select, next, rawset, rawget, ipairs, gmatch, integer, close, lines;
@@ -72,11 +74,17 @@ struct Player {
         if (!closure || !number || number == closure || number != ipairs.targets.back())
             return "Dialogue delay callback unavailable";
         const auto module = reinterpret_cast<HMODULE>(&__ImageBase);
-        const auto info = FindResourceW(module, MAKEINTRESOURCEW(401), MAKEINTRESOURCEW(10));
-        const auto data = info ? LoadResource(module, info) : nullptr;
-        const auto text = data ? static_cast<const char*>(LockResource(data)) : nullptr;
-        if (!text || !SizeofResource(module, info)) return "Embedded dialogue script unavailable";
-        source.assign(text, SizeofResource(module, info));
+        const auto script = [module](int id) {
+            const auto info = FindResourceW(module, MAKEINTRESOURCEW(id), MAKEINTRESOURCEW(10));
+            const auto data = info ? LoadResource(module, info) : nullptr;
+            const auto text = data ? static_cast<const char*>(LockResource(data)) : nullptr;
+            return text ? std::string(text, SizeofResource(module, info)) : std::string{};
+        };
+        source = script(401);
+        gameplay_source = script(402);
+        outline_source = script(403);
+        gameplay = on_gameplay;
+        if (source.empty()) return "Embedded dialogue script unavailable";
         top = reinterpret_cast<decltype(top)>(count);
         set_top = reinterpret_cast<decltype(set_top)>(reset);
         get_field = reinterpret_cast<decltype(get_field)>(field);
@@ -89,9 +97,10 @@ struct Player {
     }
 
     static int Delay(void* state);
+    static int Outlines(void* state);
     static int Attach(void* state);
     void Connect(void* state) const {
-        if (!pcall || !active.load() || !milliseconds.load()) return;
+        if (!pcall || !active.load()) return;
         static thread_local bool connecting = false;
         if (connecting) return;
         connecting = true;
@@ -103,6 +112,21 @@ struct Player {
     }
 };
 inline Player player;
+
+inline int Player::Outlines(void* state) {
+    const auto request = active.load() ? outlines::Requested() : 100;
+    if (player.top(state)) {
+        int valid = 0;
+        const auto applied = player.to_integer(state, 1, &valid);
+        if (valid && applied == request) {
+            const auto result = player.to_integer(state, 2, &valid);
+            if (valid) outlines::result = static_cast<int>(result);
+        }
+        return 0;
+    }
+    player.push_integer(state, request);
+    return 1;
+}
 
 inline int Player::Delay(void* state) {
     const int ms = active.load() ? milliseconds.load() : 0;
@@ -116,28 +140,38 @@ inline int Player::Attach(void* state) {
     // embedded resource. Never read a script from disk or change globals.
     constexpr int table = 5, function = 6;
     if (player.get_field(state, registry, "_LOADED") != table ||
-        player.get_field(state, -1, "_G") != table ||
-        player.get_field(state, -1, "load") != function) {
+        player.get_field(state, -1, "_G") != table) {
         status = "Game Lua text loading unavailable";
         return 0;
     }
-    player.push_string(state, player.source.c_str());
-    player.push_string(state, "=Silver Palace dialogue");
-    player.push_string(state, "t");
-    if (player.pcall(state, 3, 1, 0, 0, nullptr) != 0) {
-        status = "Game could not load dialogue code";
-        return 0;
-    }
-    player.push_function(state, Delay, 0);
-    if (player.pcall(state, 1, 1, 0, 0, nullptr) != 0) {
-        status = "Dialogue module initialization failed";
-        return 0;
-    }
-    int valid = 0;
-    const auto result = player.to_integer(state, -1, &valid);
-    if (valid && result == 1) {
+    const auto run = [state](const std::string& source, const char* name, Callback callback) -> int64_t {
+        const int before = player.top(state);
+        if (player.get_field(state, -1, "load") != function) {
+            player.set_top(state, before);
+            return -1;
+        }
+        player.push_string(state, source.c_str());
+        player.push_string(state, name);
+        player.push_string(state, "t");
+        int valid = 0;
+        int64_t result = -1;
+        if (player.pcall(state, 3, 1, 0, 0, nullptr) == 0) {
+            player.push_function(state, callback, 0);
+            if (player.pcall(state, 1, 1, 0, 0, nullptr) == 0)
+                result = player.to_integer(state, -1, &valid);
+        }
+        player.set_top(state, before);
+        return valid ? result : -1;
+    };
+    if (player.gameplay && !player.gameplay_source.empty())
+        run(player.gameplay_source, "=Silver Palace gameplay", player.gameplay);
+    if (!player.outline_source.empty())
+        run(player.outline_source, "=Silver Palace outlines", Outlines);
+    if (!milliseconds.load()) return 0;
+    const auto result = run(player.source, "=Silver Palace dialogue", Delay);
+    if (result == 1) {
         if (status.load() != waiting) status = connected;
-    } else if (valid && result == 0) status = "Open Graphics again after entering the world.";
+    } else if (result == 0) status = "Open Graphics again after entering the world.";
     else status = "Unsupported dialogue player";
     return 0;
 }

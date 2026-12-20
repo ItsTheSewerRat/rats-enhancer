@@ -85,7 +85,7 @@ void DrawCVarPresets(std::string* message){
     ImGui::SetItemTooltip("%s",i18n::Tr("Delete"));
     if(ImGui::BeginPopupModal(i18n::Label("Delete CVar preset"),nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
       ImGui::Text(i18n::Tr("Delete %s?"),personal[selected].name.c_str());
-      if(ImGui::Button(i18n::Label("Delete"))){
+      if(rats::ui::skin::Button(i18n::Label("Delete"))){
         for(int slot=1;slot<=1;++slot){
           char key[128]{};size_t length=sizeof(key);
           rats::config::Get(kProfileSections[slot],"Preset.Current",key,&length);
@@ -106,7 +106,7 @@ void DrawCVarPresets(std::string* message){
         checked=UINT64_MAX;*message="Preset deleted.";
         ImGui::CloseCurrentPopup();
       }
-      ImGui::SameLine();if(ImGui::Button(i18n::Label("Cancel")))ImGui::CloseCurrentPopup();
+      ImGui::SameLine();if(rats::ui::skin::Button(i18n::Label("Cancel")))ImGui::CloseCurrentPopup();
       ImGui::EndPopup();
     }
     ImGui::SameLine();
@@ -128,7 +128,7 @@ void DrawCVarPresets(std::string* message){
     auto it=std::find_if(personal.begin(),personal.end(),[&](const auto& p){return !_stricmp(p.name.c_str(),label.c_str());});
     const bool existing=it!=personal.end();
     ImGui::BeginDisabled(label.empty() || (rename?(existing && it!=personal.begin()+selected):(!existing && personal.size()>=128)));
-    if(ImGui::Button(i18n::Label(rename?"Rename":existing?"Overwrite":"Save"))){
+    if(rats::ui::skin::Button(i18n::Label(rename?"Rename":existing?"Overwrite":"Save"))){
       if(rename){
         personal[selected].name=label;
         rats::config::Set(kPresetLibrarySection,("Preset."+std::to_string(selected)+".Name").c_str(),label.c_str());
@@ -146,7 +146,7 @@ void DrawCVarPresets(std::string* message){
       }
       ImGui::CloseCurrentPopup();
     }
-    ImGui::EndDisabled();ImGui::SameLine();if(ImGui::Button(i18n::Label("Cancel")))ImGui::CloseCurrentPopup();
+    ImGui::EndDisabled();ImGui::SameLine();if(rats::ui::skin::Button(i18n::Label("Cancel")))ImGui::CloseCurrentPopup();
     ImGui::EndPopup();
   }
   DrawCVarReview(message);

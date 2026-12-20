@@ -55,8 +55,8 @@ struct FilterIndex {
         return result;
     }
 
-    void Refresh(const Catalog& catalog,const Routes& edits,bool on) {
-        if (revision==catalog.revision && last==edits && enabled==on) return;
+    bool Refresh(const Catalog& catalog,const Routes& edits,bool on) {
+        if (revision==catalog.revision && last==edits && enabled==on) return false;
         if (revision!=catalog.revision) {
             authored.clear();
             for (const auto& [id,node]:catalog.nodes)
@@ -102,6 +102,7 @@ struct FilterIndex {
             add(id,node,true);
             if (auto it=sources.find(id);it!=sources.end()) it->second.type+=" "+std::to_string(number);
         }
+        return true;
     }
 };
 }

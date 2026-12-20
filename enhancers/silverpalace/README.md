@@ -4,6 +4,12 @@ Customize the HUD, switch to first person and adjust audio and graphics from the
 
 ## Features
 
+**ReShade theme**
+
+- Apply the Silver Palace theme to ReShade and other addons.
+- Choose header artwork for all tabs or customize each tab separately.
+- Preview artwork and controls in the asset browser or use them in another addon through the [theme API](../../docs/shared-ui.md#using-the-theme-from-another-reshade-addon).
+
 **HUD and menus**
 
 - Hide the entire UI or adjust individual elements like the UID, minimap and quest log.
@@ -12,10 +18,11 @@ Customize the HUD, switch to first person and adjust audio and graphics from the
 
 **Camera**
 
-- Switch to first person in exploration and combat.
+- Use first person indoors, outdoors, in combat and on horseback.
 - Adjust field of view, zoom range, height, shoulder offset and view tilt.
 - Unlock the vertical camera angle to look almost straight up or down.
 - Disable sprint zoom and close-up fading for your character and NPCs.
+- Adjust character outline strength or turn outlines off.
 
 **Dialogue**
 
@@ -24,8 +31,9 @@ Customize the HUD, switch to first person and adjust audio and graphics from the
 **Display and HDR**
 
 - Fix missing windowed resolution options on ultrawide monitors.
+- Pause frame generation in game menus while keeping upscaling active (on by default).
 - Include speech bubbles, world icons and wall text in HDR UI composition.
-- Save a color-corrected SDR PNG, an HDR PNG and the original EXR in photo mode with RenoDX UE Extended and HDR enabled.
+- Choose which files to keep in HDR photo mode (SDR PNG, HDR PNG, original EXR). SDR brightness follows the selected RenoDX UE Extended preset.
 
 **Sound**
 
@@ -36,6 +44,7 @@ Customize the HUD, switch to first person and adjust audio and graphics from the
 
 **Live CVar editor**
 
+- Browse registered CVars missing from your menu and add them by category.
 - Read and edit Unreal Engine graphics CVars individually or in batches.
 - Link multiple CVars to a single slider, toggle or dropdown.
 - Save presets and share setups through the clipboard.

@@ -38,7 +38,7 @@ bool EditCVarDescription(std::string* description,bool* show_game=nullptr) {
     *description=buffer;
     if(show_game && description->empty())*show_game=false;
   }
-  if(show_game && !description->empty())changed|=ImGui::Checkbox(i18n::Label("Also show game description"),show_game);
+  if(show_game && !description->empty())changed|=rats::ui::skin::Checkbox(i18n::Label("Also show game description"),show_game);
   return changed;
 }
 void DrawCVarTooltip(size_t index) {
@@ -121,12 +121,13 @@ bool DrawCVarDropdown(double* value,const std::vector<CVarOption>& options,bool 
   const char* label=numeric;
   for(const auto& option:options)if((whole_numbers?std::round(option.value):option.value)==*value && !option.label.empty()){label=option.label.c_str();break;}
   bool changed=false;
-  if(ImGui::BeginCombo("##value",label)) {
+  if(rats::ui::skin::BeginCombo("##value",label)) {
     if(options.empty())ImGui::TextDisabled("%s",i18n::Tr("Add options in Config"));
     for(size_t n=0;n<options.size();++n) {
       ImGui::PushID(static_cast<int>(n));
       char option_value[48]{};snprintf(option_value,sizeof(option_value),whole_numbers?"%.0f":"%.9g",whole_numbers?std::round(options[n].value):options[n].value);
-      if(ImGui::Selectable(options[n].label.empty()?option_value:options[n].label.c_str(),(whole_numbers?std::round(options[n].value):options[n].value)==*value)){*value=whole_numbers?std::round(options[n].value):options[n].value;changed=true;}
+      const auto option=whole_numbers?std::round(options[n].value):options[n].value;
+      if(rats::ui::skin::ComboOption(options[n].label.empty()?option_value:options[n].label.c_str(),option==*value)){*value=option;changed=true;}
       ImGui::PopID();
     }
     ImGui::EndCombo();
@@ -147,7 +148,7 @@ bool DrawCVarEditor(const char* search) {
   static double group_value=1,group_minimum=0,group_maximum=32;
   ImGui::InputTextMultiline("##cvar_command",command,sizeof(command),ImVec2(-1,ImGui::GetTextLineHeightWithSpacing()*4));
   ImGui::SetItemTooltip("%s",i18n::Tr("CVar=value or CVar value. Separate entries with newlines or commas. Quote text containing commas."));
-  if(ImGui::Button(i18n::Label("Read / Set"))) {
+  if(rats::ui::skin::Button(i18n::Label("Read / Set"))) {
     if(std::strlen(command)==sizeof(command)-1)message="Paste is too large; split it into smaller batches.";
     else if(ParseCVarBatch(command,&drafts,&message)) {
       group_description.clear();
@@ -174,7 +175,7 @@ bool DrawCVarEditor(const char* search) {
     ImGui::InputText(i18n::Label("Category"),category,sizeof(category));
     const bool can_link=drafts.size()>1 && std::none_of(drafts.begin(),drafts.end(),[](const auto& d){return d.text;});
     ImGui::BeginDisabled(!can_link);
-    ImGui::Checkbox(i18n::Label("Link into one control"),&link);
+    rats::ui::skin::Checkbox(i18n::Label("Link into one control"),&link);
     ImGui::EndDisabled();
     const bool combined=link && can_link;
     if(combined) {
@@ -182,7 +183,7 @@ bool DrawCVarEditor(const char* search) {
       EditCVarDescription(&group_description);
       ImGui::Combo(i18n::Label("Control"),&group_widget,i18n::Items("Value input\0Toggle\0Slider\0Dropdown\0"));
       if(group_widget!=1 && DrawCVarDataType(&group_whole_numbers) && group_whole_numbers){group_value=std::round(group_value);group_minimum=std::floor(group_minimum);group_maximum=std::ceil(group_maximum);}
-      ImGui::Checkbox(i18n::Label("Enable override"),&group_enabled);
+      rats::ui::skin::Checkbox(i18n::Label("Enable override"),&group_enabled);
       if(group_widget==1)group_value=1;
       else InputCVarNumber("Initial group value",&group_value,group_whole_numbers);
       if(group_widget==2){InputCVarNumber("Minimum",&group_minimum,group_whole_numbers);InputCVarNumber("Maximum",&group_maximum,group_whole_numbers);}
@@ -208,7 +209,7 @@ bool DrawCVarEditor(const char* search) {
         }
         if(!draft.has_value)ImGui::TextDisabled("%s",i18n::Tr("Read game value"));
         if(!combined) {
-          ImGui::TableNextColumn();ImGui::Checkbox("##enabled",&draft.enabled);
+          ImGui::TableNextColumn();rats::ui::skin::Checkbox("##enabled",&draft.enabled);
           ImGui::TableNextColumn();ImGui::SetNextItemWidth(-1);
           if(draft.text){draft.widget=0;ImGui::TextDisabled("%s",i18n::Tr("Text input"));}
           else ImGui::Combo("##widget",&draft.widget,i18n::Items("Value input\0Toggle\0Slider\0Dropdown\0"));
@@ -238,7 +239,7 @@ bool DrawCVarEditor(const char* search) {
       }
       ImGui::EndTable();
     }
-    if(ImGui::Button(i18n::Label("Add / Apply"))) {
+    if(rats::ui::skin::Button(i18n::Label("Add / Apply"))) {
       message.clear();size_t new_count=0;
       if(combined && (!*group_name || !std::isfinite(group_value) || group_value==0 || (group_widget==2 && (!std::isfinite(group_minimum) || !std::isfinite(group_maximum) || group_minimum>=group_maximum || group_value<group_minimum || group_value>group_maximum))))message="Enter a group name and a valid, nonzero initial value and range.";
       if(combined && group_widget==3 && group_options.empty())message="Add at least one dropdown option.";
@@ -281,7 +282,7 @@ bool DrawCVarEditor(const char* search) {
         SaveCVars();hotkey_capture.Cancel();message="Queued "+std::to_string(drafts.size())+" CVars.";command[0]=0;ImGui::CloseCurrentPopup();
       }
     }
-    ImGui::SameLine();if(ImGui::Button(i18n::Label("Cancel")))ImGui::CloseCurrentPopup();
+    ImGui::SameLine();if(rats::ui::skin::Button(i18n::Label("Cancel")))ImGui::CloseCurrentPopup();
     if(!message.empty())ImGui::TextWrapped(i18n::Tr("%s"),i18n::Tr(message.c_str()));
     ImGui::EndPopup();
   }
@@ -293,7 +294,7 @@ bool DrawCVarEditor(const char* search) {
   ImGui::InputTextWithHint("##cvar_filter",i18n::Tr("Filter saved controls..."),filter,sizeof(filter));
   bool save=false;
   static bool arrange=false;
-  if(ImGui::Button(i18n::Label("Sort")))ImGui::OpenPopup("cvar_sort");
+  if(rats::ui::skin::Button(i18n::Label("Sort")))ImGui::OpenPopup("cvar_sort");
   if(ImGui::BeginPopup("cvar_sort")) {
     for(int n=0;n<2;++n) {
       ImGui::PushID(n);
@@ -312,7 +313,7 @@ bool DrawCVarEditor(const char* search) {
   }
   ImGui::SameLine();
   ImGui::BeginDisabled(*filter || *search);
-  if(ImGui::Checkbox(i18n::Label("Arrange"),&arrange) && arrange){cvar_control_sort=0;cvar_category_sort=0;cvar_control_reverse=false;cvar_category_reverse=false;save=true;}
+  if(rats::ui::skin::Checkbox(i18n::Label("Arrange"),&arrange) && arrange){cvar_control_sort=0;cvar_category_sort=0;cvar_control_reverse=false;cvar_category_reverse=false;save=true;}
   ImGui::EndDisabled();
   ImGui::SetItemTooltip("%s",i18n::Tr("Move controls and categories with the arrows. Clear filters to arrange."));
   static uint64_t next_read=0;
@@ -422,33 +423,58 @@ bool DrawCVarEditor(const char* search) {
           ImGui::PushID(group.c_str());ImGui::Separator();
           save|=DrawCVarOrder(&cvar_category_order,groups,static_cast<size_t>(&group-groups.data()));
           ImGui::TextUnformatted(group.empty()?i18n::Tr("Custom"):group.c_str());ImGui::PopID();
-        } else ImGui::SeparatorText(group.empty()?i18n::Tr("Custom"):group.c_str());
+        } else rats::ui::skin::SeparatorText(group.empty()?i18n::Tr("Custom"):group.c_str());
         heading=true;
       }
       const auto index=kConsoleGraphicsControlBase+i;
+      // On narrow panels keep the value, actions and shortcut usable on one
+      // line. Give the label the full width instead of squeezing it beside them.
+      const auto& style=ImGui::GetStyle();
+      const float width=ImGui::GetContentRegionAvail().x;
+      const float actions=ImGui::GetFrameHeight()*4.f+96.f+style.ItemSpacing.x*3.f+style.CellPadding.x*6.f;
+      const bool label_first=rats::ui::skin::current && !arrange;
+      const rats::ui::skin::Label name(entry.label.c_str(),false,ImGui::GetFontSize());
+      const float label_width=name.width>0?name.width:ImGui::CalcTextSize(entry.label.c_str()).x;
+      const bool stacked=width<ImGui::GetFontSize()*32.f ||
+          (label_first && label_width+style.ItemSpacing.x>(width-actions)*.60f);
+      if(stacked) {
+        rats::ui::skin::RowLabel(entry.label.c_str(),name,true);
+        DrawCVarTooltip(i);
+      }
+      if(label_first) rats::ui::skin::SettingRow(ImGui::GetFrameHeight()+style.CellPadding.y*2.f);
       BeginGraphicsRow(index,true);
       if(arrange && !*filter && !*search && cvar_control_sort==0)
         save|=DrawCVarOrder(&cvar_control_order,group_rows,static_cast<size_t>(std::find(group_rows.begin(),group_rows.end(),entry.name)-group_rows.begin()));
       ImGui::BeginDisabled(entry.removed);
-      bool changed=ImGui::Checkbox("##override",&control.enabled);
+      bool changed=rats::ui::skin::Checkbox("##override",&control.enabled);
       ImGui::SetItemTooltip("%s",i18n::Tr("Enable override. Off restores the previous game value."));
       ImGui::SameLine();
-      ImGui::SetNextItemWidth(std::max(70.f,ImGui::GetContentRegionAvail().x*.36f));
+      if(label_first && !stacked) {
+        const float input=ImGui::GetCursorPosX()+ImGui::GetContentRegionAvail().x*.60f;
+        ImGui::AlignTextToFramePadding();
+        rats::ui::skin::RowLabel(entry.label.c_str(),name,false);
+        DrawCVarTooltip(i);
+        ImGui::SameLine(input);
+      }
+      ImGui::SetNextItemWidth(stacked || label_first ? -1.f : std::max(70.f,ImGui::GetContentRegionAvail().x*.36f));
       if(entry.text) {
         changed|=InputCVarText(&entry.text->value,true);
       } else if(entry.widget==GraphicsWidget::Toggle) {
         bool value=control.value!=0;
-        if(ImGui::Checkbox("##value",&value)){control.value=value?1:0;changed=true;}
+        if(rats::ui::skin::Checkbox("##value",&value)){control.value=value?1:0;changed=true;}
       } else if(entry.widget==GraphicsWidget::Slider) {
-        const bool value_changed=ImGui::SliderScalar("##value",ImGuiDataType_Double,&control.value,&entry.minimum,&entry.maximum,
+        const bool value_changed=rats::ui::skin::SliderScalar("##value",ImGuiDataType_Double,&control.value,&entry.minimum,&entry.maximum,
             entry.whole_numbers?"%.0f":"%.9g",ImGuiSliderFlags_AlwaysClamp);
         if(value_changed && entry.whole_numbers)control.value=std::clamp(std::round(control.value),std::ceil(entry.minimum),std::floor(entry.maximum));
         changed|=value_changed;
       } else if(entry.widget==GraphicsWidget::Dropdown)changed|=DrawCVarDropdown(&control.value,entry.options,entry.whole_numbers);
       else changed|=InputCVarNumber("##value",&control.value,entry.whole_numbers);
       DrawCVarTooltip(i);
-      ImGui::SameLine();ImGui::TextUnformatted(entry.label.c_str());
-      DrawCVarTooltip(i);
+      if(!stacked && !label_first) {
+        ImGui::SameLine();
+        ImGui::TextWrapped("%s",entry.label.c_str());
+        DrawCVarTooltip(i);
+      }
       if(changed) {
         if(std::isfinite(control.value)) {
           lock.lock();

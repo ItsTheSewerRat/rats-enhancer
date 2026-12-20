@@ -227,7 +227,8 @@ void CheckFilterSources() {
     FilterIndex filters;
     Mix mix;
     auto& edits=mix.routes.levels;
-    filters.Refresh(bank,edits,true);
+    assert(filters.Refresh(bank,edits,true));
+    assert(!filters.Refresh(bank,edits,true));
     const auto gun=ShortId("Char_Skill_Guns");
     const auto shot=ShortId("Char_Skill_Guns_Normal_Shoot");
     const auto id=filters.groups.at(shot).sources.at(0);
@@ -249,7 +250,7 @@ void CheckFilterSources() {
     bank.nodes[101].output=ShortId("Imp_Firearm");
     bank.nodes[101].initial={0,0,9};
     ++bank.revision;
-    filters.Refresh(bank,edits,true);
+    assert(filters.Refresh(bank,edits,true));
     assert(!filters.sources.at(id).cached && filters.sources.at(id).game[1]==22);
     assert(filters.groups.at(gun).low==0 && filters.groups.at(gun).high==5);
     assert(filters.Parents(bank,101).contains(id));
@@ -596,7 +597,11 @@ void CheckAudioRoutes() {
     assert(preset.Apply(catalog,api,true) && posted.size()==1 && assigned.size()==2);
     availability=1;
     assert(preset.Apply(catalog,api,true,true) && posted.size()==2);
-    assert(preset.Apply(catalog,api,false) && posted.size()==4 && assigned.size()==4);
+    availability=15;
+    assert(preset.Apply(catalog,api,true,true) && posted.size()==2 && assigned.size()==2);
+    availability=1;
+    assert(preset.Apply(catalog,api,true,true) && posted.size()==3 && assigned.size()==2);
+    assert(preset.Apply(catalog,api,false) && posted.size()==5 && assigned.size()==4);
     assert(assigned[2]==777 && assigned[3]==777 && preset.applied.empty() && preset.assigned.empty());
 
     // Removed settings still need a valid reset action on the next bank.
@@ -649,17 +654,26 @@ void CheckFile(const wchar_t* path) {
     std::printf("Camera dither registrations=%zu reason=%u\n", result.ignore_dither.size(), result.dither_reason);
     std::fflush(stdout);
     assert(result.ignore_dither.size() >= 1 && result.dither_reason);
+    assert(!result.mesh_dither.empty() && result.mesh_dither_options);
+    assert(!result.material_dither.empty() && result.material_reason == 8);
+    assert(!result.indoor_camera.empty());
     std::printf("First person add=%zu remove=%zu tag=%u states=%u,%u,%u,%u\n",
         result.add_view.size(), result.remove_view.size(), result.view_tag, result.view_states[0],
         result.view_states[1], result.view_states[2], result.view_states[3]);
     std::fflush(stdout);
     assert(!result.zoom_info.empty());
     assert(!result.add_view.empty() && !result.remove_view.empty() && result.view_tag);
-    assert(!result.mesh_part.empty() && !result.mesh_visible.empty() && !result.mesh_visibility.empty() && !result.socket_exists.empty());
+    assert(!result.mesh_part.empty() && !result.socket_exists.empty());
     assert(result.high_priority_view_tag && result.high_priority_view_tag != result.view_tag);
-    assert(result.visual_bone_option && !result.hide_bone.empty() && !result.show_bone.empty() && !result.bone_hidden.empty());
     assert(!result.bone_index.empty());
     assert(!result.component_by_class.empty() && !result.socket_location.empty());
+    assert(!result.actor_rotation.empty() && !result.set_relative_rotation.empty());
+    assert(!result.locomotion.empty() && !result.character_states.empty());
+    assert(!result.get_strafe.empty() && result.tps_state == 1);
+    assert(!result.special_move.empty() && result.hook_state);
+    assert(result.ascent_state && result.descent_state && result.ascent_state != result.descent_state);
+    assert(result.jump_state && result.fall_state && result.jump_state != result.fall_state && result.falling_mode);
+    assert(!result.riding.empty() && !result.riding_detail.empty() && !result.current_character.empty() && !result.horse.empty());
     assert(std::find(result.view_states.begin(), result.view_states.end(), 0) == result.view_states.end());
     assert(std::set<uint8_t>(result.view_states.begin(), result.view_states.end()).size() == result.view_states.size());
     assert(result.tls_index && result.sinks && tables == 1 && result.predicate && result.release_string);

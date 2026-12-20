@@ -93,6 +93,7 @@ bool ChildPath(const ui_capture::WidgetNode& node, const char* path) {
 }
 bool Matches(const ui_capture::WidgetNode& node, const model::Definition& definition) {
     if (!*definition.child) return node.type_path == definition.owner;
+    if (!definition.extra_parts.empty()) return model::MatchesPart(snapshot, node, definition);
     if (!ChildPath(node, definition.child) && !ChildPath(node, definition.additional_child)) return false;
     auto address = node.parent;
     for (unsigned depth = 0; address && depth < 128; ++depth) {
@@ -253,10 +254,12 @@ void Discover() {
     if (!ui_binding_capture->Done()) {
         ui_binding_capture->Step();
         if (!hierarchy_resolved) status = ui_binding_capture->Status();
-        return;
+        if (!ui_binding_capture->Done() || ui_binding_capture->MainWidget()) return;
     }
     if (!ui_binding_capture->MainWidget()) {
         hierarchy_resolved = false; status = ui_binding_capture->Status();
+        if (status.starts_with("Capture incomplete:")) runtime_log.push_back("UI visibility: " + status);
+        scanning_root.reset();
         ui_binding_capture.reset(); next_scan = GetTickCount64() + 5000; return;
     }
     if (!scanning_root) {
@@ -281,7 +284,9 @@ void Discover() {
         auto node = std::move(queue.front()); queue.pop_front();
         if (!visited.insert(node.binding.widget.address).second) continue;
         if (visited.size() > 32768 || node.binding.edges.size() > 512) {
-            status = "Widget discovery budget reached; previous bindings retained";
+            status = visited.size() > 32768 ? "Widget count limit reached (32,768); previous bindings retained"
+                                            : "Widget path limit reached (512 links); previous bindings retained";
+            runtime_log.push_back("UI visibility: " + status);
             queue.clear(); scanning_root.reset(); next_scan = GetTickCount64() + 5000; return;
         }
         for (auto& child : ui_binding_capture->Children(node)) queue.push_back(std::move(child));
@@ -380,7 +385,11 @@ void Tick() {
         return input.hovered.Read(widget) || (pointer && input.bounds.Contains(widget, cursor.ptScreenPos));
     };
     unsigned quest_changes = 0;
-    std::unordered_map<uintptr_t, bool> game_visible;
+    // Keep common quest and notification paths on the stack. Larger trees
+    // can spill to the heap. No visibility result survives this tick.
+    std::byte storage[2048];
+    std::pmr::monotonic_buffer_resource scratch(storage, sizeof(storage));
+    std::pmr::unordered_map<uintptr_t, bool> game_visible(&scratch);
     const ui_hide::Target* verified = nullptr;
     for (auto& [address, instance] : instances) {
         const auto& rule = rules[instance.control];
@@ -423,7 +432,7 @@ void Tick() {
                 if (need_focus) signal.focus = input.Focus(target.Address());
             }
             // Share signals only between parts of a single control.
-            if (definition.additional_child || instance.control == model::minimap_index || instance.control == model::radar_index)
+            if (definition.additional_child || !definition.extra_parts.empty() || instance.control == model::minimap_index || instance.control == model::radar_index)
                 element_hover[instance.control] |= signal.hover;
             if (definition.additional_child) element_focus[instance.control] |= signal.focus;
         }

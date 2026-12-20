@@ -95,13 +95,6 @@ inline bool ConsoleManager(uintptr_t manager) {
     }
     return false;
 }
-inline uintptr_t DirectCall(uintptr_t instruction) {
-    int32_t displacement = 0;
-    if (!bindings.code.Contains(instruction, 5) || !Matches(instruction, {0xe8})
-        || !Read(instruction+1, &displacement, sizeof(displacement))) return 0;
-    const auto target = instruction + 5 + displacement;
-    return bindings.code.Contains(target) ? target : 0;
-}
 inline bool ValidateEngine() {
     image = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
     const auto sink = [](uintptr_t p) {

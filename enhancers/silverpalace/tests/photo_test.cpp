@@ -5,6 +5,7 @@
 #include <fstream>
 #include <string>
 #include <thread>
+#include <type_traits>
 #include <vector>
 #include <windows.h>
 
@@ -57,20 +58,38 @@ int main() {
         worker.join();
         assert(!first.Take(250,&output) && !invalid.Active(250));
         assert(next.Take(250,&output) && output.pixels.front().b == 2);
-        assert(!next.Take(251,&output) && !stale.Take(16000,&output));
+        assert(!next.Take(251,&output) && stale.Active(16000) && !stale.Take(31000,&output));
     }
-    bool ambiguous = true;
     const Nits alternate{250,1200};
-    assert(Select({nits,nits,{}},0,&ambiguous) == nits && !ambiguous);
-    assert(Select({Nits{},nits,{}},0) == nits);
-    assert(!Select({nits,alternate,{}},0,&ambiguous).Valid() && ambiguous);
-    assert(Select({nits,alternate,{}},2) == alternate);
-    assert(!Select({nits,alternate,{}},3).Valid());
-    assert(Eligible(true,true,nits));
-    assert(!Eligible(false,true,nits));
-    assert(!Eligible(true,false,nits));
-    assert(!Eligible(true,true,{0,800}));
-    assert(!Eligible(true,true,{200,80}));
+    int profile = 1;
+    std::array<Nits,3> values{nits, Nits{0,800}, alternate};
+    const auto read = [&](std::string_view section, std::string_view key, auto& value) {
+        if (section == "renodx") {
+            assert(key == "SelectedProfile");
+            value = static_cast<std::remove_reference_t<decltype(value)>>(profile);
+            return profile != -1;
+        }
+        assert(section.starts_with("renodx-preset") && section.back() >= '1' && section.back() <= '3');
+        auto pair = values[section.back()-'1'];
+        value = static_cast<std::remove_reference_t<decltype(value)>>(key == "ToneMapGameNits" ? pair.white : pair.peak);
+        return value != 0;
+    };
+    assert(Settings(read).nits == nits && !Settings(read).fallback);
+    profile = 3;
+    assert(Settings(read).nits == alternate && !Settings(read).fallback);
+    profile = 2;
+    assert((Settings(read).nits == Nits{203,800} && Settings(read).fallback));
+    profile = 4;
+    assert(Settings(read).nits == nits && Settings(read).fallback);
+    profile = -1;
+    values = {};
+    assert((Settings(read).nits == Nits{203,1000} && Settings(read).fallback));
+    values[0] = {260,0};
+    assert((Settings(read).nits == Nits{260,1000}));
+    assert(LocalCloudFile(FILE_ATTRIBUTE_REPARSE_POINT, IO_REPARSE_TAG_CLOUD_4));
+    assert(!LocalCloudFile(FILE_ATTRIBUTE_OFFLINE, IO_REPARSE_TAG_CLOUD));
+    assert(!LocalCloudFile(0, IO_REPARSE_TAG_SYMLINK));
+    assert(!LocalCloudFile(0, IO_REPARSE_TAG_MOUNT_POINT));
     const auto dir = fs::temp_directory_path() / (L"silverpalace-photo-" + std::to_wstring(GetCurrentProcessId()));
     assert(fs::create_directory(dir));
     const auto album = dir / "Screenshots" / "WindowsClient";
@@ -111,7 +130,7 @@ int main() {
     Frame frame;
     Preview preview;
     Capture(exr,1.f);
-    assert(Prepare(exr,nits,&frame,&preview) == Result::sdr && preview.pixels.empty());
+    assert(Prepare(exr,nits,&frame,&preview) == Result::ready && !preview.pixels.empty() && frame.hdr.empty());
     assert(Prepare(dir / "photo.png",nits,&frame,&preview) == Result::unsupported);
     Capture(exr,4.f);
     assert(Prepare(exr,nits,&frame,&preview) == Result::ready);
@@ -189,6 +208,47 @@ int main() {
         if (i == 2) assert(rgb != originalSdr && pq == originalHdr);
         if (i == 4) assert(rgb == originalSdr && bytes(sdr) == originalSdr);
         else assert(!fs::exists(sdr));
+    }
+    // Every combination gets the same preview. Selection only affects Save.
+    for (int i = 1; i <= 10; ++i) {
+        const int formats = i <= All ? i : HDR;
+        const auto stem = std::string("Photo_20000101_1201") + (i < 10 ? "0" : "") + std::to_string(i);
+        const auto native = pictures / (stem + ".png");
+        const auto hdr = pictures / (stem + "-HDR.png");
+        const auto moved = pictures / (stem + ".exr");
+        Capture(exr,4.f);
+        const auto before = bytes(exr);
+        PreviewRequest request(GetTickCount64());
+        auto result = Result::failed;
+        std::thread worker([&] { result = CapturePhoto(exr,nits,request,pictures); });
+        Preview image;
+        assert(wait([&] { return request.Take(GetTickCount64(), &image); }));
+        assert(image.width == 2 && image.height == 1 && image.pixels[0].r == first.r && image.pixels[0].a == 255);
+        assert(request.Delivered() && !fs::exists(native) && !fs::exists(hdr) && !fs::exists(moved));
+        if (i == 9) assert(fs::copy_file(pictures / "Photo_20000101_120000.png",native));
+        else assert(fs::copy_file(blank,native));
+        assert(wait([&] { return request.HasCandidate(); }));
+        assert(!request.Confirm(0) && !request.Confirm(8) && fs::exists(exr));
+        if (i == 8) std::ofstream(hdr) << "previous photo";
+        if (i == 10) std::ofstream(exr) << "replacement";
+        assert(request.Confirm(formats));
+        worker.join();
+        if (i == 8) {
+            assert(result == Result::failed && bytes(hdr) == "previous photo" && bytes(exr) == before);
+            continue;
+        }
+        if (i == 10) {
+            assert(result == Result::cleanup_failed && bytes(exr) == "replacement");
+            continue;
+        }
+        assert(result == (i == 9 ? Result::kept_original : Result::saved));
+        assert(!fs::exists(exr));
+        assert(fs::exists(native) == (bool(formats & SDR) || i == 9));
+        assert(fs::exists(hdr) == bool(formats & HDR));
+        assert(fs::exists(moved) == bool(formats & EXR));
+        if (formats & EXR) assert(bytes(moved) == before);
+        if (formats & HDR) assert(bytes(hdr) == originalHdr);
+        if ((formats & SDR) || i == 9) assert(bytes(native) == originalSdr);
     }
     fs::remove_all(dir);
 }

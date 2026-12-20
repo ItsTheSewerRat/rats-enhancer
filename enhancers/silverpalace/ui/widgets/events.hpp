@@ -4,6 +4,7 @@
 #include "../target.hpp"
 #include <array>
 #include <cstdint>
+#include <memory_resource>
 #include <string_view>
 
 namespace silverpalace::ui_widgets {
@@ -30,7 +31,7 @@ struct ContentEvent {
 // addon-owned opacity/visibility while preserving newer writes from the game.
 template<class GameState>
 bool GameVisible(ui_capture::ReadMemory read, const std::unordered_map<uintptr_t, ui_capture::WidgetNode>& snapshot,
-    uintptr_t address, std::unordered_map<uintptr_t, bool>* cache, GameState game_state) {
+    uintptr_t address, std::pmr::unordered_map<uintptr_t, bool>* cache, GameState game_state) {
     std::array<uintptr_t, 128> path;
     size_t count = 0;
     const ui_capture::WidgetBinding* leaf = nullptr;

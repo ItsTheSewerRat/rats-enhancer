@@ -14,25 +14,32 @@ struct Nits {
     bool operator==(const Nits&) const = default;
 };
 
-inline bool Eligible(bool renodx, bool hdr, const Nits& nits) {
-    return renodx && hdr && nits.Valid();
+// UE Extended persists SelectedProfile as a one-based index. Older builds
+// start on preset 1. Never borrow the brightness of an inactive profile.
+struct Brightness {
+    Nits nits;
+    int profile;
+    bool fallback;
+};
+template<class Read>
+Brightness Settings(Read read) {
+    constexpr const char* sections[]{"renodx-preset1","renodx-preset2","renodx-preset3"};
+    int profile = 1;
+    const bool known = read("renodx", "SelectedProfile", profile) && profile >= 1 && profile <= 3;
+    if (!known) profile = 1;
+    Nits value;
+    read(sections[profile-1], "ToneMapGameNits", value.white);
+    read(sections[profile-1], "ToneMapPeakNits", value.peak);
+    const bool fallback = !known || !value.Valid();
+    if (!(value.white > 0 && value.white <= 10000)) value.white = 203.f;
+    if (!(value.peak >= value.white && value.peak <= 10000))
+        value.peak = value.white > 1000 ? value.white : 1000.f;
+    return {value, profile, fallback};
 }
 
-inline Nits Select(const std::array<Nits,3>& presets, int selected, bool* ambiguous = nullptr) {
-    Nits first;
-    for (const auto& pair : presets) {
-        if (!pair.Valid()) continue;
-        if (!first.Valid()) first = pair;
-        if (pair != first) {
-            if (ambiguous) *ambiguous = true;
-            return selected >= 1 && selected <= 3 ? presets[selected-1] : Nits{};
-        }
-    }
-    if (ambiguous) *ambiguous = false;
-    return first;
-}
+enum Format : int { SDR = 1, HDR = 2, EXR = 4, All = SDR | HDR | EXR };
 
-enum class Result { ready, saved, cancelled, busy, unsupported, sdr, failed, kept_original, exr_not_moved };
+enum class Result { ready, saved, cancelled, busy, unsupported, album_unavailable, failed, kept_original, exr_not_moved, cleanup_failed };
 
 // The viewport delegate receives an array of opaque FColor pixels on Windows.
 struct Color { uint8_t b, g, r, a; };
@@ -44,6 +51,7 @@ struct Preview {
 struct Frame {
     unsigned width{}, height{};
     std::vector<uint8_t> sdr;
+    std::vector<float> linear;
     std::vector<uint16_t> hdr;
     std::filesystem::path source;
     struct FileId {
@@ -59,6 +67,7 @@ class PreviewRequest {
     enum class State { decoding, publishing, ready, taken, preview, candidate, confirmed, discarded, closed };
     std::atomic<State> state{State::decoding};
     Preview image;
+    int formats = All;
 
 public:
     explicit PreviewRequest(uint64_t timestamp) : started(timestamp) {}
@@ -79,9 +88,11 @@ public:
         auto s = state.load();
         while (s < State::confirmed && !state.compare_exchange_weak(s, State::closed)) {}
     }
+    bool TimedOut(uint64_t now) const {
+        return state.load() < State::preview && now - started >= 30000;
+    }
     bool Active(uint64_t now) const {
-        const auto s = state.load();
-        return s < State::confirmed && (s >= State::preview || now - started < 15000);
+        return !TimedOut(now) && state.load() < State::confirmed;
     }
     bool Take(uint64_t now, Preview* pixels) {
         auto expected = State::ready;
@@ -102,10 +113,14 @@ public:
         return state.compare_exchange_strong(expected, State::candidate);
     }
     bool HasCandidate() const { return state.load() == State::candidate; }
-    bool Confirm() {
+    // Only the game thread publishes formats. The worker reads them after confirmation.
+    bool Confirm(int selected = All) {
+        if (!HasCandidate() || selected <= 0 || selected > All) return false;
+        formats = selected;
         auto expected = State::candidate;
         return state.compare_exchange_strong(expected, State::confirmed);
     }
+    int Formats() const { return formats; }
     bool Confirmed() const { return state.load() == State::confirmed; }
     bool Discard() {
         auto expected = State::preview;
@@ -116,7 +131,6 @@ public:
 
 Result Prepare(const std::filesystem::path& source, Nits nits, Frame* frame, Preview* preview);
 std::filesystem::path AlbumFolder();
-Result Save(const Frame& frame, const std::filesystem::path& native);
 bool DiscardTemporary(const Frame& frame);
 Result CapturePhoto(const std::filesystem::path& source, Nits nits, PreviewRequest& request,
                     const std::filesystem::path& album);

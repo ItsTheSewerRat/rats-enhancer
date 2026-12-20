@@ -5,6 +5,7 @@
 #include <imgui.h>
 #include <reshade.hpp>
 #include <rats/page_menu.hpp>
+#include <rats/skin_color.hpp>
 
 #include <dxgi1_4.h>
 #include <shellapi.h>
@@ -132,6 +133,20 @@ static void on_destroy_swapchain(api::swapchain* chain, bool) {
     outputs.erase(chain->get_native());
 }
 
+skin::OverlayOutput skin::ReadOverlayOutput(api::effect_runtime* runtime) {
+    const auto chain = runtime->get_native();
+    api::color_space space = api::color_space::unknown;
+    {
+        const std::lock_guard lock(outputs_mutex);
+        if (const auto it = outputs.find(chain); it != outputs.end()) space = it->second.color_space;
+    }
+    uint32_t override_space = 0;
+    float brightness = 203.f;
+    reshade::get_config_value(runtime, "STYLE", "HdrOverlayOverwriteColorSpaceTo", override_space);
+    reshade::get_config_value(runtime, "STYLE", "HdrOverlayBrightness", brightness);
+    return OverlayOutput::Resolve(space, override_space, brightness);
+}
+
 void CopyableRow(const char* label, const char* value, const char* help) {
     static ImGuiID copied = 0;
     static double copied_until = 0;
@@ -253,7 +268,7 @@ static void draw_links(const SystemExtensions& extra) {
             const auto& link = links[first + i];
             for (auto color : {ImGuiCol_Border, ImGuiCol_Button, ImGuiCol_ButtonHovered, ImGuiCol_ButtonActive})
                 ImGui::PushStyleColor(color, rats::ui::TintColor(color, link.color));
-            if (ImGui::Button(extra.translate ? extra.translate(link.label) : link.label, {width, ImGui::GetFrameHeight() + 12.f}))
+            if (rats::ui::skin::Button(extra.translate ? extra.translate(link.label) : link.label, {width, ImGui::GetFrameHeight() + 12.f}))
                 ShellExecuteA(nullptr, "open", link.url, nullptr, nullptr, SW_SHOWNORMAL);
             ImGui::PopStyleColor(4);
         }
@@ -274,17 +289,17 @@ bool SystemPage(api::effect_runtime* runtime, const char* search, const SystemEx
     const bool about = match("About Enhancer ItsTheSewerRat Credits thanks ShortFuse RenoDX Account risk", search) || match(addon::name, search) || match(extra.credit_search, search);
     const bool links = match("Links Discord GitHub More Mods Ko-fi Rat ShortFuse Support", search);
     if (system) {
-        ImGui::SeparatorText(tr("Runtime Information"));
+        rats::ui::skin::SeparatorText(tr("Runtime Information"));
         draw_runtime(runtime, extra);
         draw_components(extra);
     }
     const bool after_runtime = extra.after_runtime && match(extra.after_runtime_search, search);
     if (after_runtime) extra.after_runtime();
     if (about) {
-        ImGui::SeparatorText(tr("About"));
+        rats::ui::skin::SeparatorText(tr("About"));
         static const std::string byline = std::string(addon::name) + " by " + addon::author;
         ImGui::TextWrapped("%s", tr(byline.c_str()));
-        ImGui::SeparatorText(tr("Credits & thanks"));
+        rats::ui::skin::SeparatorText(tr("Credits & thanks"));
         if (ImGui::BeginTable("credits", 2, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg | ImGuiTableFlags_NoSavedSettings)) {
             ImGui::TableSetupColumn("Contributor", ImGuiTableColumnFlags_WidthStretch, .55f);
             ImGui::TableSetupColumn("Contribution", ImGuiTableColumnFlags_WidthStretch, .45f);
@@ -298,7 +313,7 @@ bool SystemPage(api::effect_runtime* runtime, const char* search, const SystemEx
         if (extra.after_about) extra.after_about();
     }
     if (links) {
-        ImGui::SeparatorText(tr("Links"));
+        rats::ui::skin::SeparatorText(tr("Links"));
         draw_links(extra);
     }
     return system || after_runtime || about || links;

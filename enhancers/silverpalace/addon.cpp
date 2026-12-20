@@ -3,6 +3,10 @@
 #include <reshade.hpp>
 #include <MinHook.h>
 #include <rats/page_menu.hpp>
+#include <rats/skin_dock.hpp>
+#include <rats/overlay_exports.inl>
+#include "menu/artwork.hpp"
+#include "menu/launcher.hpp"
 #include <rats/config.hpp>
 #include <rats/ui_visibility.hpp>
 #include <rats/widget_menu.hpp>
@@ -29,6 +33,7 @@
 #include <unordered_set>
 #include <vector>
 #include "cvars/console.hpp"
+#include "cvars/browser.hpp"
 #include "cvars/ownership.hpp"
 #include "hdr/labels.hpp"
 #include "hdr/photos.hpp"
@@ -68,6 +73,7 @@ const char* Items(const char* text) { return text; }
 #include "menu/camera.inl"
 #include "menu/dialogue.inl"
 #include "menu/sound.inl"
+#include "menu/appearance.inl"
 #include "menu/ui.inl"
 std::unordered_set<reshade::api::effect_runtime*> active_runtimes;
 void Init(reshade::api::effect_runtime* runtime);
@@ -83,22 +89,26 @@ void Draw(reshade::api::effect_runtime* runtime) {
         InitializeRuntime();
     }
     static rats::ui::PageMenu menu;
+    using rats::ui::skin::Glyph;
     static constexpr std::array<rats::ui::GamePage, 5> pages{{
-        {{"UI", 0x27B5AE, true}, DrawUI},
-        {{"Camera", 0xA58CEB, true}, DrawCamera},
-        {{"Dialogue", 0x72BA72, true}, DrawDialogue},
-        {{"Sound", 0xE77D71, true}, DrawSound},
-        {{"CVars", 0xF5A524, true}, DrawCVars},
+        {{"UI", 0x27B5AE, true, Glyph::Eye}, DrawUI},
+        {{"Camera", 0xA58CEB, true, Glyph::Camera}, DrawCamera},
+        {{"Dialogue", 0x72BA72, true, Glyph::Dialogue}, DrawDialogue},
+        {{"Sound", 0xE77D71, true, Glyph::Sound}, DrawSound},
+        {{"CVars", 0xF5A524, true, Glyph::Sliders}, DrawCVars},
     }};
     rats::ui::SystemExtensions extensions{};
     extensions.runtime_rows = DrawRuntime;
     extensions.runtime_search = "Live CVar editor";
+    const auto theme = appearance::Prepare(runtime);
+    const rats::ui::skin::Scope skin(appearance::enabled ? &theme : nullptr);
     menu.Draw(runtime, pages, extensions);
 }
 // Observe the first device before the swap chain and effect runtime are ready.
-void InitSound(reshade::api::device*) {
+void InitDevice(reshade::api::device*) {
     static std::once_flag once;
     std::call_once(once,[] {
+        appearance::Load();
         if (!rats::config::Get(kConfigSection, sound::AudioPreset::key, sound_controls::mix.enabled))
             rats::config::Get(kConfigSection, "Sound.ImprovedCombatMix", sound_controls::mix.enabled);
         sound_controls::LoadPresets();
@@ -118,9 +128,9 @@ void Init(reshade::api::effect_runtime* runtime) {
         bool export_photos = true;
         rats::config::Get(kConfigSection, photo_mode::enabled_key, export_photos);
         photo_mode::enabled.store(export_photos);
-        int preset = 0;
-        rats::config::Get(kConfigSection, photo_mode::preset_key, preset);
-        photo_mode::preset.store(std::clamp(preset, 0, 3));
+        int formats = photos::All;
+        rats::config::Get(kConfigSection, photo_mode::formats_key, formats);
+        photo_mode::formats.store(formats > 0 && formats <= photos::All ? formats : photos::All);
         bool enabled = true;
         rats::config::Get(kConfigSection, "CVar.EditorEnabled", enabled);
         editor_enabled.store(enabled);
@@ -133,8 +143,14 @@ void Init(reshade::api::effect_runtime* runtime) {
         }
         rats::config::Get(kConfigSection, camera_controls::key, camera_controls::enabled);
         camera_controls::view::Load(kConfigSection);
+        int strength = 100;
+        bool disabled = false;
+        rats::config::Get(kConfigSection, outlines::strength_key, strength);
+        rats::config::Get(kConfigSection, outlines::disable_key, disabled);
+        outlines::percent = std::clamp(strength, 0, 200);
+        outlines::disabled = disabled;
         camera_controls::third::Config(kConfigSection, false);
-        InitSound(nullptr);
+        InitDevice(nullptr);
         char key[128]{}; size_t length = sizeof(key);
         if (rats::config::Get(kConfigSection, "Preset.Current", key, &length)) current_preset_key = key;
     }
@@ -143,11 +159,14 @@ void Init(reshade::api::effect_runtime* runtime) {
     if (!shortcut_runtime.load() && runtime->get_hwnd()) {
         ConfigureShortcuts();
         shortcut_runtime.store(runtime);
+        rats::updates::Available(rats::addon::slug, rats::addon::version);
         reshade::log::message(reshade::log::level::info, "Shortcuts: ReShade keyboard and mouse input");
     }
     if (!windowed::window.load()) windowed::window.store(static_cast<HWND>(runtime->get_hwnd()));
 }
 void Destroy(reshade::api::effect_runtime* runtime) {
+    if (runtime == shortcut_runtime.load()) appearance::Disconnect();
+    appearance::ReleaseViews(runtime);
     // Unreal overrides restore on the game thread. Wwise accepts queued bus changes directly.
     const std::lock_guard lock(probe::callback_mutex);
     active_runtimes.erase(runtime);
@@ -192,6 +211,17 @@ void Present(reshade::api::effect_runtime* runtime) {
     // File logging stays off the native engine callback and outside its mutex.
     for (const auto& line : lines) reshade::log::message(reshade::log::level::info, line.c_str());
 }
+void DrawOverlay(reshade::api::effect_runtime* runtime) {
+    PollHotkeys(runtime);
+    appearance::Overlay(runtime);
+    static rats::ui::StartupUpdate notice;
+    if (runtime != shortcut_runtime.load() || notice.Finished()) return;
+    const auto* update = rats::updates::Available(rats::addon::slug, rats::addon::version);
+    if (!update || GetForegroundWindow() != runtime->get_hwnd()) return;
+    const auto theme = appearance::Prepare(runtime);
+    const rats::ui::skin::Scope skin(appearance::enabled ? &theme : nullptr);
+    if (notice.Draw(update) && !overlay_open.load()) runtime->block_input_next_frame();
+}
 bool Overlay(reshade::api::effect_runtime* runtime, bool open, reshade::api::input_source) {
     if (shortcut_runtime.load() != runtime) return false;
     const std::lock_guard lock(probe::callback_mutex);
@@ -210,17 +240,19 @@ void attach(HMODULE) {
         reshade::log::message(reshade::log::level::info, "Engine: startup hook buffer reserved");
     else reshade::log::message(reshade::log::level::warning, "Engine: startup hook buffer unavailable");
     rats::config::UseEnhancerIni(silverpalace::kProfileSections);
-    reshade::register_event<reshade::addon_event::init_device>(silverpalace::InitSound);
+    reshade::register_event<reshade::addon_event::init_device>(silverpalace::InitDevice);
+    reshade::register_event<reshade::addon_event::copy_buffer_to_texture>(silverpalace::appearance::Copy);
     reshade::register_event<reshade::addon_event::present>(silverpalace::photo_mode::Present);
     reshade::register_event<reshade::addon_event::destroy_swapchain>(silverpalace::photo_mode::Destroy);
     reshade::register_event<reshade::addon_event::init_effect_runtime>(silverpalace::Init);
     reshade::register_event<reshade::addon_event::destroy_effect_runtime>(silverpalace::Destroy);
     reshade::register_event<reshade::addon_event::reshade_present>(silverpalace::Present);
-    reshade::register_event<reshade::addon_event::reshade_overlay>(silverpalace::PollHotkeys);
+    reshade::register_event<reshade::addon_event::reshade_overlay>(silverpalace::DrawOverlay);
     reshade::register_event<reshade::addon_event::reshade_open_overlay>(silverpalace::Overlay);
     reshade::register_overlay(addon::name, silverpalace::Draw);
 }
 void detach(HMODULE) {
+    silverpalace::appearance::Disconnect();
     silverpalace::windowed::window.store(nullptr);
     silverpalace::hdr::Unregister();
     silverpalace::runtime_active.store(false);
@@ -228,14 +260,15 @@ void detach(HMODULE) {
     silverpalace::cvar_pending = true;
     if (!silverpalace::hook_installed) rats::inline_hook::ReleaseUnusedReservation();
     reshade::unregister_overlay(addon::name, silverpalace::Draw);
-    reshade::unregister_event<reshade::addon_event::init_device>(silverpalace::InitSound);
+    reshade::unregister_event<reshade::addon_event::copy_buffer_to_texture>(silverpalace::appearance::Copy);
+    reshade::unregister_event<reshade::addon_event::init_device>(silverpalace::InitDevice);
     reshade::unregister_event<reshade::addon_event::present>(silverpalace::photo_mode::Present);
     reshade::unregister_event<reshade::addon_event::destroy_swapchain>(silverpalace::photo_mode::Destroy);
     silverpalace::photo_mode::Stop();
     reshade::unregister_event<reshade::addon_event::init_effect_runtime>(silverpalace::Init);
     reshade::unregister_event<reshade::addon_event::destroy_effect_runtime>(silverpalace::Destroy);
     reshade::unregister_event<reshade::addon_event::reshade_present>(silverpalace::Present);
-    reshade::unregister_event<reshade::addon_event::reshade_overlay>(silverpalace::PollHotkeys);
+    reshade::unregister_event<reshade::addon_event::reshade_overlay>(silverpalace::DrawOverlay);
     reshade::unregister_event<reshade::addon_event::reshade_open_overlay>(silverpalace::Overlay);
     rats::config::Shutdown();
 }

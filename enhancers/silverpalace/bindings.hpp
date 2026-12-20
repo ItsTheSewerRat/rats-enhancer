@@ -71,12 +71,16 @@ struct Bindings {
     uintptr_t get_opacity = 0, set_opacity = 0, visibility = 0;
     uintptr_t hover = 0, focus = 0, descendants = 0;
     uintptr_t paint_geometry = 0;
-    std::vector<uintptr_t> navigation, in_fight, ignore_dither;
-    std::vector<uintptr_t> add_view, remove_view, zoom_info, mesh_part, mesh_visible, mesh_visibility, socket_exists;
-    std::vector<uintptr_t> component_by_class, socket_location;
-    std::vector<uintptr_t> hide_bone, show_bone, bone_hidden;
+    std::vector<uintptr_t> navigation, in_fight, ignore_dither, mesh_dither, material_dither, indoor_camera;
+    uint8_t material_reason = 0;
+    bool mesh_dither_options = false;
+    std::vector<uintptr_t> add_view, remove_view, zoom_info, mesh_part, socket_exists;
+    std::vector<uintptr_t> component_by_class, actor_rotation, set_relative_rotation, socket_location;
+    std::vector<uintptr_t> locomotion, character_states, get_strafe, special_move;
+    uint8_t tps_state = 0, hook_state = 0, ascent_state = 0, descent_state = 0;
+    uint8_t jump_state = 0, fall_state = 0, falling_mode = 0;
+    std::vector<uintptr_t> riding, riding_detail, current_character, horse;
     std::vector<uintptr_t> bone_index;
-    bool visual_bone_option = false;
     uint8_t high_priority_view_tag = 0;
     std::array<uint8_t, 4> view_states{};
     uint8_t view_tag = 0;
@@ -115,13 +119,18 @@ struct Bindings {
         dialogue = {};
         bool duplicate_dialogue_function = false;
         bool duplicate_resolution_function = false;
-        navigation.clear(); in_fight.clear(); ignore_dither.clear();
+        navigation.clear(); in_fight.clear(); ignore_dither.clear(); mesh_dither.clear();
+        material_dither.clear(); indoor_camera.clear();
+        material_reason = 0;
+        mesh_dither_options = false;
         add_view.clear(); remove_view.clear(); zoom_info.clear(); view_states = {}; view_tag = 0;
-        mesh_part.clear(); mesh_visible.clear(); mesh_visibility.clear(); socket_exists.clear();
-        component_by_class.clear(); socket_location.clear();
-        hide_bone.clear(); show_bone.clear(); bone_hidden.clear();
+        mesh_part.clear(); socket_exists.clear();
+        component_by_class.clear(); actor_rotation.clear(); set_relative_rotation.clear(); socket_location.clear();
+        locomotion.clear(); character_states.clear(); get_strafe.clear(); special_move.clear();
+        tps_state = hook_state = ascent_state = descent_state = 0;
+        jump_state = fall_state = falling_mode = 0;
+        riding.clear(); riding_detail.clear(); current_character.clear(); horse.clear();
         bone_index.clear();
-        visual_bone_option = false;
         high_priority_view_tag = dither_reason = 0;
         uintptr_t callback = 0;
         for (size_t i = 0; i + 3 < words.size(); ++i) {
@@ -134,13 +143,29 @@ struct Bindings {
                 && check(words[i+10]))
                 callback = ++tables == 1 ? words[i+10] : 0;
             if (!data.Contains(words[i])) continue;
-            if (named(i, "PBO_None") && !words[i+1] && named(i+2, "PBO_Term") && words[i+3] == 1)
-                visual_bone_option = true;
+            if (i + 5 < words.size() && named(i, "EDitherByCameraOption::FollowMesh") && words[i+1] == 0
+                && named(i+2, "EDitherByCameraOption::ForceOn") && words[i+3] == 1
+                && named(i+4, "EDitherByCameraOption::ForceOff") && words[i+5] == 2)
+                mesh_dither_options = true;
+            // The material collection has its own mask. Reserve a separate bit
+            // only for the known layout, never borrow a story or inspect bit.
+            if (i + 9 < words.size() && named(i, "ECameraIgnoreUpdateDitherMPCReason::None") && !words[i+1]
+                && named(i+2, "ECameraIgnoreUpdateDitherMPCReason::Dialogue") && words[i+3] == 1
+                && named(i+4, "ECameraIgnoreUpdateDitherMPCReason::Scenario") && words[i+5] == 2
+                && named(i+6, "ECameraIgnoreUpdateDitherMPCReason::CaseInspect") && words[i+7] == 4
+                && !data.Contains(words[i+8])) material_reason = 8;
             // Keep the camera override independent of dialogue and homestead.
             if (words[i+1] && words[i+1] <= 255 && !(words[i+1] & (words[i+1]-1))
                 && named(i, "ECameraIgnoreDitherReason::CameraDebugger"))
                 dither_reason = static_cast<uint8_t>(words[i+1]);
             if (words[i+1] && words[i+1] <= 255 && data.Contains(words[i])) {
+                if (named(i, "ETPSOrStrafeState::TPS")) tps_state = static_cast<uint8_t>(words[i+1]);
+                if (named(i, "ECharacterSpecialMoveState::CS_SM_HookMove")) hook_state = static_cast<uint8_t>(words[i+1]);
+                if (named(i, "ECharacterSpecialMoveState::CS_SM_RapidAscent")) ascent_state = static_cast<uint8_t>(words[i+1]);
+                if (named(i, "ECharacterSpecialMoveState::CS_SM_RapidDescent")) descent_state = static_cast<uint8_t>(words[i+1]);
+                if (named(i, "ECharacterSpecialMoveState::CS_SM_JumpUp")) jump_state = static_cast<uint8_t>(words[i+1]);
+                if (named(i, "ECharacterSpecialMoveState::CS_SM_EnterFall")) fall_state = static_cast<uint8_t>(words[i+1]);
+                if (named(i, "MOVE_Falling")) falling_mode = static_cast<uint8_t>(words[i+1]);
                 constexpr std::array states{
                     "EModifyCameraStateAvailableEPID::VELOCITY_EXPLORE",
                     "EModifyCameraStateAvailableEPID::EXPLORE_STRAFE",
@@ -197,16 +222,32 @@ struct Bindings {
             const bool remove = named(i, "StopStateEntryPointModify") && nearby("ResetAllCameraState")
                 && nearby("UnMarkResetCameraRotation");
             std::vector<uintptr_t>* view_method = nullptr;
+            if (named(i, "Qm_IsCharacterInNormalLocomotion") && nearby("Qm_HasCurrentCharacter") && nearby("QuickGetOffVehicle"))
+                view_method = &locomotion;
+            if (named(i, "GetCharacterSpecialMoveState") && nearby("GetCharacterSocketTransform") && nearby("GetCharacterWalkMode"))
+                view_method = &special_move;
+            if (named(i, "K2_HasCharacterStatesComponent") && nearby("K2_GetActiveTPSOrStrafeState") && nearby("K2_GetLockedScreenPosition"))
+                view_method = &character_states;
+            if (named(i, "K2_GetActiveTPSOrStrafeState") && nearby("K2_HasCharacterStatesComponent") && nearby("K2_GetLockedScreenPosition"))
+                view_method = &get_strafe;
+            if (named(i, "Vr_IsRidingState") && nearby("Vr_IsVehicleInFloatState")) view_method = &riding;
+            if (named(i, "Vr_GetRidingStateDetail") && nearby("Vr_GetRidingTransitionState")) view_method = &riding_detail;
+            if (named(i, "Ca_GetCurrentCharacter") && nearby("Ca_GetCurrentCharacterID")) view_method = &current_character;
+            if (named(i, "GetHorseActor") && nearby("GetHeroSkinNameByID")) view_method = &horse;
+            if (named(i, "IsIndoorCameraActive") && nearby("GetZoomInfo") && nearby("MarkInBattleZoomInput"))
+                view_method = &indoor_camera;
+            if (named(i, "SetCameraDitherState") && nearby("GetSPCharacterPawnID") && nearby("SetCharacterChargeAttackEffect"))
+                view_method = &material_dither;
+            if (named(i, "SetDitherByCameraOption") && nearby("SetEmissiveLightSource") && nearby("SetEnableGravity"))
+                view_method = &mesh_dither;
             if (named(i, "GetZoomInfo") && nearby("GetArmOrigin") && nearby("MarkInBattleZoomInput")) view_method = &zoom_info;
             if (named(i, "GetSkeletalMeshPartComponent") && nearby("HasPawnPartVisibilityGroup")) view_method = &mesh_part;
-            if (named(i, "IsVisible") && nearby("IsSimulatingPhysics")) view_method = &mesh_visible;
-            if (named(i, "SetVisibility") && nearby("SetWorldScale3D")) view_method = &mesh_visibility;
             if (named(i, "DoesSocketExist") && nearby("GetAllSocketNames")) view_method = &socket_exists;
-            if (named(i, "HideBoneByName") && nearby("IsBoneHiddenByName")) view_method = &hide_bone;
-            if (named(i, "IsBoneHiddenByName") && nearby("HideBoneByName")) view_method = &bone_hidden;
-            if (named(i, "UnHideBoneByName") && nearby("TransformToBoneSpace")) view_method = &show_bone;
             if (named(i, "GetBoneIndex") && nearby("FindClosestBone_K2")) view_method = &bone_index;
             if (named(i, "GetComponentByClass") && nearby("GetComponentsByInterface")) view_method = &component_by_class;
+            if (named(i, "K2_GetActorRotation") && nearby("K2_GetActorLocation")) view_method = &actor_rotation;
+            if (named(i, "K2_SetRelativeRotation") && nearby("K2_SetRelativeLocationAndRotation") && nearby("K2_SetRelativeTransform"))
+                view_method = &set_relative_rotation;
             if (named(i, "GetSocketLocation") && nearby("GetSocketQuaternion")) view_method = &socket_location;
             if (code.Contains(words[i+1]) && (fight || focus_widget || dither || add || remove || view_method)) {
                 // Constructors and exec methods can share names. Keep the
