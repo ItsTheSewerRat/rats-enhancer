@@ -2,6 +2,7 @@
 namespace probe { std::recursive_mutex callback_mutex; }
 constexpr char kCVarWaitingStatus[] = "Waiting for engine callback";
 #include <rats/cvars/settings.inl>
+#include "menu_framegen.inl"
 
 std::atomic<bool> editor_enabled{true}, runtime_active{false};
 std::atomic<const char*> runtime_status{"Waiting for ReShade"};
@@ -25,6 +26,12 @@ void ConsoleTick() {
         if (entry.removed && !entry.owned) continue;
         if (entry.failed && !(entry.owned && !enabled) && !entry.refresh) continue;
         if (!entry.refresh && !entry.poll && (!entry.owned || enabled)) continue;
+        // Never let an editor poll adopt the temporary menu value as its baseline.
+        if (framegen::Owns(entry.native_name.c_str())) {
+            if (!entry.refresh && (!entry.owned || enabled)) { entry.poll = false; continue; }
+            framegen::Tick(0, GetTickCount64());
+            if (framegen::Owns(entry.native_name.c_str())) { cvar_pending = true; continue; }
+        }
         // Keep retrying restoration even if binding or readback fails with the editor closed.
         if (entry.owned && !enabled) cvar_pending.store(true, std::memory_order_relaxed);
         // A name lookup also detects unregistration/replacement before a cached pointer is used.
@@ -90,7 +97,9 @@ void ConsoleTick() {
 
 void UpdateCVars(uintptr_t manager) {
     const auto now = GetTickCount64();
-    if (manager == console::manager && lookup_ready && !cvar_pending.load() &&
+    const int mode = framegen::enabled && runtime_active && now - framegen::sampled.load() < 1000
+        ? framegen::menu_mode.load() : 0;
+    if (!framegen::Due(mode, now) && manager == console::manager && lookup_ready && !cvar_pending.load() &&
         now >= cvar_browser.visible_until && !cvar_browser.building && cvar_browser.detail.name.empty()
         && (runtime_active.load() || !cvar_browser.owner)) return;
     if (manager != console::manager || (lookup_ready && !console::LookupValid())) {
@@ -106,5 +115,6 @@ void UpdateCVars(uintptr_t manager) {
                 lookup_ready ? "Live CVars: typed lookup verified" : "Live CVars: lookup failed, UI remains active");
     }
     if (lookup_ready && cvar_pending.exchange(false)) ConsoleTick();
+    if (lookup_ready) framegen::Tick(mode, now);
     cvar_browser.Tick(lookup_ready && runtime_active.load(), now);
 }

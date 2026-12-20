@@ -7,6 +7,13 @@
 #include <map>
 #include <string>
 #include <cstdio>
+#include <atomic>
+
+namespace silverpalace {
+constexpr char kCVarWaitingStatus[] = "Waiting";
+#include "../../../shared/include/rats/cvars/settings.inl"
+#include "../cvars/menu_framegen.inl"
+}
 
 struct Control {
     bool failed=false, original_valid=false, value_valid=true, poll=false, refresh=true, owned=false;
@@ -91,6 +98,9 @@ void CheckBoolBinding() {
         Manager fake{object.table, {reinterpret_cast<uintptr_t>(pairs),256,256}};
         const auto find = +[](uintptr_t instance, const wchar_t* name) -> uintptr_t {
             const auto* entries = reinterpret_cast<const Manager*>(instance);
+            if (!wcscmp(name,framegen::retain_key)) return reinterpret_cast<Registry::Pair*>(entries->entries.data)[5].value;
+            if (!wcscmp(name,L"r.Streamline.DLSSG.Enable") || !wcscmp(name,L"r.XeFG.Enabled") ||
+                !wcscmp(name,L"r.FidelityFX.FI.Enabled")) return reinterpret_cast<Registry::Pair*>(entries->entries.data)[0].value;
             return reinterpret_cast<Registry::Pair*>(entries->entries.data)[name[2] - L'A'].value;
         };
         console::manager = reinterpret_cast<uintptr_t>(&fake);
@@ -119,6 +129,76 @@ void CheckBoolBinding() {
         assert(browser.values.at(0).id==2 && browser.values.at(1).value=="0");
         browser.Tick(false, 505);
         assert(!browser.published && browser.visible.empty() && browser.values.empty());
+        static unsigned writes = 0;
+        slots[17] = reinterpret_cast<uintptr_t>(+[](uintptr_t p, const wchar_t* text, uint32_t priority, uint64_t) {
+            auto& target = *reinterpret_cast<Object*>(p);
+            assert(priority == (target.flags & console::priority_mask));
+            target.current = _wtoi(text);
+            ++writes;
+        });
+        code = {std::min(code.begin,slots[17]),std::max(code.end,slots[17]+1)};
+        auto& fg = variables[0];
+        framegen::Tick(2, 1); // Already off.
+        framegen::Tick(0, 2);
+        assert(!writes && !framegen::pause.owned);
+        for (int mode : {2,3,4}) {
+            fg.current = 1;
+            const auto before = writes;
+            framegen::Tick(mode, 100);
+            framegen::Tick(mode, 101);
+            framegen::Tick(mode, 610);
+            assert(!fg.current && framegen::pause.owned && writes == before+1);
+            framegen::Tick(0, 611);
+            assert(fg.current == 1 && !framegen::pause.owned && writes == before+2);
+        }
+        framegen::Tick(2, 700);
+        fg.current = 1; // Game changed the switch during a menu.
+        framegen::Tick(0, 701);
+        assert(writes == 7 && fg.current == 1 && !framegen::pause.owned);
+        framegen::Tick(-1, 702);
+        framegen::Tick(0, 703);
+        assert(writes == 7);
+        const auto setter = slots[17];
+        framegen::Tick(2, 710);
+        slots[17] = 0; // Temporarily unavailable during restoration.
+        framegen::Tick(0, 711);
+        assert(framegen::pause.owned && !framegen::Due(0, 712));
+        slots[17] = setter;
+        framegen::Tick(0, 1211);
+        assert(!framegen::pause.owned && fg.current == 1 && writes == 9);
+        std::swap(slots[7],slots[8]); // Preserve non-boolean integer modes too.
+        slots[20] = reinterpret_cast<uintptr_t>(get_int);
+        fg.current = 3;
+        framegen::Tick(2, 1300);
+        assert(framegen::pause.owned && fg.current == 0);
+        framegen::Tick(0, 1301);
+        assert(!framegen::pause.owned && fg.current == 3);
+        std::swap(slots[7],slots[8]);
+        slots[20] = 0;
+        Object resources{object.table, {}, 0x20, 0};
+        pairs[5].value = reinterpret_cast<uintptr_t>(&resources);
+        fg.current = 1;
+        const auto before = writes;
+        framegen::Tick(2, 1400);
+        assert(resources.current == 1 && fg.current == 0 && framegen::Owns(framegen::retain_key));
+        framegen::Tick(2, 2000);
+        assert(writes == before+2);
+        framegen::Tick(0, 2001);
+        assert(resources.current == 0 && fg.current == 1 && !framegen::retain.owned && writes == before+4);
+        resources.current = 1;
+        framegen::Tick(2, 2100);
+        assert(!framegen::retain.owned);
+        framegen::Tick(0, 2101);
+        assert(resources.current == 1 && writes == before+6);
+        resources.current = 0;
+        framegen::Tick(3, 2200);
+        assert(resources.current == 0 && !framegen::retain.owned);
+        framegen::Tick(0, 2201);
+        framegen::Tick(2, 2300);
+        resources.current = 0;
+        framegen::Tick(0, 2301);
+        assert(resources.current == 0 && !framegen::retain.owned && writes == before+11);
+        slots[17] = 0;
         console::manager = console::lookup_slot = console::lookup = slots[1] = 0;
     }
     object.flags |= 4;

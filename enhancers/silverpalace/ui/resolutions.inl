@@ -8,8 +8,22 @@ std::atomic<uint64_t> last_screen{};
 // is live. A numeric request collects movement state without a view body.
 int Gameplay(void* state) {
     namespace view = camera_controls::view;
-    if (!runtime_active.load() || (!view::look_active && !view::leaving)) return 0;
-    if (!dialogue::player.top(state)) {
+    if (!runtime_active.load()) return 0;
+    const int args = dialogue::player.top(state);
+    if (args && framegen::enabled) {
+        int valid = 0;
+        const auto mode = dialogue::player.to_integer(state, 3, &valid);
+        framegen::menu_mode = valid ? static_cast<int>(mode) : 0;
+        framegen::sampled = GetTickCount64();
+    }
+    if (!view::look_active && !view::leaving) {
+        if (args || !framegen::enabled) return 0;
+        // Menu only. Force a fresh sample every 250 ms even without an input event.
+        const auto last = framegen::sampled.load();
+        dialogue::player.push_integer(state, last && GetTickCount64() - last < 250 ? -1 : 0);
+        return 1;
+    }
+    if (!args) {
         if (!view::player.view_actor.empty() && (view::leaving ||
             (view::last_player_view && GetTickCount64() - view::last_player_view < 250))) {
             dialogue::player.push_string(state, view::player.view_actor.c_str());
@@ -21,7 +35,7 @@ int Gameplay(void* state) {
         }
         view::body_status = 0;
         view::player.body_ready = false;
-        if (view::mounted || view::leaving) return 0;
+        if ((view::mounted || view::leaving) && !framegen::enabled) return 0;
         dialogue::player.push_integer(state, 1);
         return 1;
     }

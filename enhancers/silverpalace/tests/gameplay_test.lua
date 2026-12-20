@@ -211,7 +211,9 @@ local function controller()
   return {GetName=function() return "Controller" end,HiddenPrimitiveComponents=array({})}
 end
 local headShadows, mounted = true, nil
-local function gameplay(feet, status)
+local menuMode
+local function gameplay(feet, status, mode)
+  menuMode = mode
   if feet then active, result = feet, status return end
   if request then return request, "Controller", headShadows and 1 or 0, mounted and 1 or 0 end
 end
@@ -221,7 +223,7 @@ local function step(name, group, expected, dt)
   request, state, result, active = name, group, nil, nil
   ticker.fn(ticker,dt or 0.016)
   assert(result==expected, ("expected %s, got %s"):format(expected, result))
-  if request then assert(active == ((state<=6 and state~=5 and not mounted) and 1 or 0)) end
+  if request then assert(active == ((request~=0 and state<=6 and state~=5 and not mounted) and 1 or 0)) end
 end
 
 pc, pawn = controller(), hero("Hero")
@@ -639,3 +641,48 @@ step(nil,1,nil)
 assert(body.interval==.1 and body.VisibilityBasedAnimTickOption==2 and body.bEnableUpdateRateOptimizations)
 assert(alive==0 and #pc.HiddenPrimitiveComponents==0)
 print("Lighting, optional shadows, clothing, focus, rider handoffs and child attachments passed")
+for _, provider in ipairs({2,3,4}) do
+  _SP.GraphicsSettingSystem = {_sessionLoadedFGMode=provider}
+  step(0,8,0)
+  assert(menuMode==provider and alive==0)
+  step(0,10,0)
+  assert(menuMode==0)
+  step(0,2,0)
+  assert(menuMode==0)
+  step("Coat",8,0)
+  assert(menuMode==provider and alive==0)
+end
+step(nil,1,nil)
+local notify
+function input:RegisterOnInputStateChanged(owner, callback)
+  assert(owner == ticker and not notify)
+  notify = callback
+  return 42
+end
+function input:UnRegisterOnInputStateChanged(id)
+  assert(id == 42 and notify)
+  notify = nil
+end
+step(0, 1, 0)
+request = -1
+for i = 1, 120 do
+  result = nil
+  ticker.fn(ticker, 0.001)
+  assert(result == nil)
+end
+state = 8
+notify(ticker, 1, 8)
+ticker.fn(ticker, 0.001)
+assert(menuMode == 4)
+-- A forced sample repairs a missed exit event.
+step(0, 1, 0)
+assert(menuMode == 0)
+step(nil, 1, nil)
+assert(not notify)
+input.RegisterOnInputStateChanged = nil
+step(0, 1, 0)
+state, request = 8, -1
+ticker.fn(ticker, 0.001)
+assert(menuMode == 4)
+step(nil, 1, nil)
+print("Menu events, idle ticks, heartbeat, cleanup and polling fallback passed")

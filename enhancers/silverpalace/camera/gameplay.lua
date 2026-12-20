@@ -653,11 +653,41 @@ local function sync(name, controllerName, dt, riding)
   current.cooldown = 0.25
 end
 
+-- The camera needs input every tick. With only menu observation active,
+-- let the game's input delegate invalidate the sample between heartbeats.
+local observedInput, subscription, dirty
+local function changed()
+  dirty = true
+end
+local function unsubscribe()
+  local input, id = observedInput, subscription
+  observedInput, subscription = nil, nil
+  if id then pcall(input.UnRegisterOnInputStateChanged, input, id) end
+end
+
 local previousState
 local function update(name, controllerName, dt, shadows, mounted)
   local input = _SP.ModuleManager:GetSubModule("InputSystem")
+  if name == 0 and input ~= observedInput then
+    unsubscribe()
+    if input and input.RegisterOnInputStateChanged and input.UnRegisterOnInputStateChanged then
+      local ok, id = pcall(input.RegisterOnInputStateChanged, input, ticker, changed)
+      if ok and id then observedInput, subscription = input, id end
+    end
+  end
   local state = input and input:GetCurrentInputState()
   local states = UE.ESPInputStateGroup
+  local menuMode = 0
+  if state and state == states.UISystem then
+    local graphics = _SP.GraphicsSettingSystem
+    menuMode = graphics and graphics._sessionLoadedFGMode or -1
+  end
+  if name == 0 then
+    if current then release() end
+    retry = 0
+    gameplay(0, 0, menuMode)
+    return
+  end
   local onFoot = state and (state == states.BigWorld or state == states.Fighting or state == states.DungeonNormal
     or state == states.Climbing or state == states.Fetching)
   local active = onFoot and not mounted
@@ -690,17 +720,23 @@ local function update(name, controllerName, dt, shadows, mounted)
       result = failure
     end
   end
-  gameplay(active and 1 or 0, result)
+  gameplay(active and 1 or 0, result, menuMode)
 end
 
 local function tick(_, dt)
   local name, controllerName, shadows, mounted = gameplay()
+  if name == -1 then
+    if subscription and not dirty and not current then return end
+    name = 0
+  end
+  if name ~= 0 and subscription then unsubscribe() end
+  dirty = false
   if not name then
     if current then release() end
     retry = 0
   elseif not pcall(update, name, controllerName, dt, shadows ~= 0, mounted == 1) then
     release()
-    gameplay(0, -1)
+    gameplay(0, -1, 0)
   end
 end
 if not ticker:RegisterLuaCoreTick_FastTick(ticker, tick) then return 0 end

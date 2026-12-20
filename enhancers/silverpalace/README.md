@@ -31,6 +31,7 @@ Customize the HUD, switch to first person and adjust audio and graphics from the
 **Display and HDR**
 
 - Fix missing windowed resolution options on ultrawide monitors.
+- Pause frame generation in game menus while keeping upscaling active (on by default).
 - Include speech bubbles, world icons and wall text in HDR UI composition.
 - Save a color-corrected SDR PNG, an HDR PNG and the original EXR in photo mode with RenoDX UE Extended and HDR enabled.
 
