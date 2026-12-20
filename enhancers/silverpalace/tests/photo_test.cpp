@@ -209,5 +209,46 @@ int main() {
         if (i == 4) assert(rgb == originalSdr && bytes(sdr) == originalSdr);
         else assert(!fs::exists(sdr));
     }
+    // Every combination gets the same preview. Selection only affects Save.
+    for (int i = 1; i <= 10; ++i) {
+        const int formats = i <= All ? i : HDR;
+        const auto stem = std::string("Photo_20000101_1201") + (i < 10 ? "0" : "") + std::to_string(i);
+        const auto native = pictures / (stem + ".png");
+        const auto hdr = pictures / (stem + "-HDR.png");
+        const auto moved = pictures / (stem + ".exr");
+        Capture(exr,4.f);
+        const auto before = bytes(exr);
+        PreviewRequest request(GetTickCount64());
+        auto result = Result::failed;
+        std::thread worker([&] { result = CapturePhoto(exr,nits,request,pictures); });
+        Preview image;
+        assert(wait([&] { return request.Take(GetTickCount64(), &image); }));
+        assert(image.width == 2 && image.height == 1 && image.pixels[0].r == first.r && image.pixels[0].a == 255);
+        assert(request.Delivered() && !fs::exists(native) && !fs::exists(hdr) && !fs::exists(moved));
+        if (i == 9) assert(fs::copy_file(pictures / "Photo_20000101_120000.png",native));
+        else assert(fs::copy_file(blank,native));
+        assert(wait([&] { return request.HasCandidate(); }));
+        assert(!request.Confirm(0) && !request.Confirm(8) && fs::exists(exr));
+        if (i == 8) std::ofstream(hdr) << "previous photo";
+        if (i == 10) std::ofstream(exr) << "replacement";
+        assert(request.Confirm(formats));
+        worker.join();
+        if (i == 8) {
+            assert(result == Result::failed && bytes(hdr) == "previous photo" && bytes(exr) == before);
+            continue;
+        }
+        if (i == 10) {
+            assert(result == Result::cleanup_failed && bytes(exr) == "replacement");
+            continue;
+        }
+        assert(result == (i == 9 ? Result::kept_original : Result::saved));
+        assert(!fs::exists(exr));
+        assert(fs::exists(native) == (bool(formats & SDR) || i == 9));
+        assert(fs::exists(hdr) == bool(formats & HDR));
+        assert(fs::exists(moved) == bool(formats & EXR));
+        if (formats & EXR) assert(bytes(moved) == before);
+        if (formats & HDR) assert(bytes(hdr) == originalHdr);
+        if ((formats & SDR) || i == 9) assert(bytes(native) == originalSdr);
+    }
     fs::remove_all(dir);
 }

@@ -126,8 +126,24 @@ bool DrawCamera(reshade::api::effect_runtime*, const char* search) {
             photo_mode::enabled.store(save);
             rats::config::Set(kConfigSection, photo_mode::enabled_key, save);
         }
-        ImGui::SetItemTooltip("Press Save in the photo preview to keep the SDR PNG, HDR PNG and original EXR in Pictures.");
+        ImGui::SetItemTooltip("Press Save in the photo preview to keep the selected formats in Pictures. Select at least one format.");
         if (save) {
+            int formats = photo_mode::formats.load();
+            const auto option = [&](const char* label, int bit, const char* tip) {
+                bool checked = (formats & bit) != 0;
+                ImGui::BeginDisabled(formats == bit);
+                if (rats::ui::skin::SettingCheckbox(label, &checked)) {
+                    formats ^= bit;
+                    photo_mode::formats.store(formats);
+                    rats::config::Set(kConfigSection, photo_mode::formats_key, formats);
+                }
+                ImGui::EndDisabled();
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                    ImGui::SetTooltip("%s", formats == bit ? "Select another format before disabling the last one." : tip);
+            };
+            option("Save SDR PNG", photos::SDR, "Save a color-corrected PNG using RenoDX brightness settings.");
+            option("Save HDR PNG", photos::HDR, "Save a 16-bit HDR PNG.");
+            option("Keep original EXR", photos::EXR, "When off, remove the temporary EXR after the selected PNGs save successfully.");
             const auto settings = photo_mode::Settings();
             ImGui::TextDisabled("RenoDX preset %d   Game white %.0f nits   Peak %.0f nits%s",
                 settings.profile, settings.nits.white, settings.nits.peak, settings.fallback ? " (fallback)" : "");

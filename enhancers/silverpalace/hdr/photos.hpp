@@ -37,7 +37,9 @@ Brightness Settings(Read read) {
     return {value, profile, fallback};
 }
 
-enum class Result { ready, saved, cancelled, busy, unsupported, album_unavailable, failed, kept_original, exr_not_moved };
+enum Format : int { SDR = 1, HDR = 2, EXR = 4, All = SDR | HDR | EXR };
+
+enum class Result { ready, saved, cancelled, busy, unsupported, album_unavailable, failed, kept_original, exr_not_moved, cleanup_failed };
 
 // The viewport delegate receives an array of opaque FColor pixels on Windows.
 struct Color { uint8_t b, g, r, a; };
@@ -65,6 +67,7 @@ class PreviewRequest {
     enum class State { decoding, publishing, ready, taken, preview, candidate, confirmed, discarded, closed };
     std::atomic<State> state{State::decoding};
     Preview image;
+    int formats = All;
 
 public:
     explicit PreviewRequest(uint64_t timestamp) : started(timestamp) {}
@@ -110,10 +113,14 @@ public:
         return state.compare_exchange_strong(expected, State::candidate);
     }
     bool HasCandidate() const { return state.load() == State::candidate; }
-    bool Confirm() {
+    // Only the game thread publishes formats. The worker reads them after confirmation.
+    bool Confirm(int selected = All) {
+        if (!HasCandidate() || selected <= 0 || selected > All) return false;
+        formats = selected;
         auto expected = State::candidate;
         return state.compare_exchange_strong(expected, State::confirmed);
     }
+    int Formats() const { return formats; }
     bool Confirmed() const { return state.load() == State::confirmed; }
     bool Discard() {
         auto expected = State::preview;

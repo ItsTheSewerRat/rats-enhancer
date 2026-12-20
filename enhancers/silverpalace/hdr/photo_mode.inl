@@ -3,6 +3,8 @@ namespace photo_mode {
 using namespace reshade::api;
 namespace fs = std::filesystem;
 constexpr char enabled_key[] = "Photo.ExportPNG";
+constexpr char formats_key[] = "Photo.Formats";
+std::atomic<int> formats{photos::All};
 std::atomic<bool> enabled{true}, available{};
 std::atomic<const char*> status{};
 
@@ -59,6 +61,7 @@ DWORD WINAPI Worker(void* data) {
         case saved: status = "Photo saved"; break;
         case kept_original: status = "Photo saved. Kept the original nonblank PNG"; break;
         case exr_not_moved: status = "Could not move the EXR from the game screenshots folder"; break;
+        case cleanup_failed: status = "Photo saved. Could not remove a temporary file"; break;
         case busy: status = "Photo file is still in use"; break;
         case album_unavailable: status = "Cannot watch the Pictures album. Check folder permissions"; break;
         case unsupported: status = job->preview->Confirmed() ? "Album file or dimensions unsupported" : "Unsupported EXR capture"; break;
@@ -215,7 +218,7 @@ void Tick() {
         saving |= album->saving;
         if (request->HasCandidate()) {
             if (!candidate) candidate = now;
-            if (!album->visible && !album->saving && album->success && request->Confirm()) {
+            if (!album->visible && !album->saving && album->success && request->Confirm(formats.load())) {
                 status = "Saving photo";
                 return finish();
             }

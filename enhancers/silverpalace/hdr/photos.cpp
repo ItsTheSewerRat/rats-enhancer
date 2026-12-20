@@ -287,6 +287,13 @@ struct File {
                (uint64_t(info.ftLastWriteTime.dwHighDateTime) << 32) | info.ftLastWriteTime.dwLowDateTime};
         return true;
     }
+
+    bool RemoveIfUnchanged(const Frame::FileId& original, bool album = false) const {
+        Frame::FileId latest{};
+        if (!Identify(&latest, album) || latest != original) return false;
+        FILE_DISPOSITION_INFO discard{TRUE};
+        return SetFileInformationByHandle(value, FileDispositionInfo, &discard, sizeof(discard)) != FALSE;
+    }
 };
 
 // Check the actual pixels. Two valid photos can have identical file sizes.
@@ -316,7 +323,7 @@ Result InspectAlbum(IWICImagingFactory* factory, const File& file, const Frame& 
     return Result::ready;
 }
 
-Result SaveAlbum(const Frame& frame, const fs::path& native) {
+Result SaveAlbum(const Frame& frame, const fs::path& native, int formats) {
     ComPtr<IWICImagingFactory> factory;
     if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
         IID_PPV_ARGS(&factory)))) return Result::failed;
@@ -334,10 +341,11 @@ Result SaveAlbum(const Frame& frame, const fs::path& native) {
     const fs::path hdr = base.wstring() + L"-HDR.png";
     const fs::path exr = base.wstring() + L".exr";
     const fs::path sdr = base.wstring() + (check == Result::ready ? L".png.tmp" : L"-SDR.png");
-    if (fs::exists(exr) || fs::exists(hdr) || !WritePNG(factory.Get(), sdr, frame, false)) return Result::failed;
+    if (((formats & EXR) && fs::exists(exr)) || ((formats & HDR) && fs::exists(hdr))) return Result::failed;
+    if ((formats & SDR) && !WritePNG(factory.Get(), sdr, frame, false)) return Result::failed;
     // The .tmp is exclusively created above. Never overwrite another album
     // entry or a photo which changed while WIC was encoding our SDR image.
-    if (check == Result::ready) {
+    if ((formats & SDR) && check == Result::ready) {
         Frame::FileId latest{};
         const bool same = File(native).Identify(&latest, true) && latest == original;
         if (!same ||
@@ -346,11 +354,18 @@ Result SaveAlbum(const Frame& frame, const fs::path& native) {
             return Result::failed;
         }
     }
-    if (!WritePNG(factory.Get(), hdr, frame, true)) return Result::failed;
-    Frame::FileId source{};
-    const bool captured = File(frame.source).Identify(&source) && source == frame.original;
-    if (!captured || !MoveFileExW(frame.source.c_str(), exr.c_str(), MOVEFILE_COPY_ALLOWED | MOVEFILE_WRITE_THROUGH))
-        return Result::exr_not_moved;
+    if ((formats & HDR) && !WritePNG(factory.Get(), hdr, frame, true)) return Result::failed;
+    if (formats & EXR) {
+        Frame::FileId source{};
+        if (!File(frame.source).Identify(&source) || source != frame.original) return Result::exr_not_moved;
+        if (!MoveFileExW(frame.source.c_str(), exr.c_str(), MOVEFILE_COPY_ALLOWED | MOVEFILE_WRITE_THROUGH))
+            return Result::exr_not_moved;
+    }
+    // Only remove the game's verified blank placeholder. Keep a real photo even
+    // when SDR export is off. Leave the source available if cleanup fails.
+    if (!(formats & SDR) && check == Result::ready &&
+        !File(native, GENERIC_READ | DELETE).RemoveIfUnchanged(original, true)) return Result::cleanup_failed;
+    if (!(formats & EXR) && !DiscardTemporary(frame)) return Result::cleanup_failed;
     return check == Result::ready ? Result::saved : check;
 }
 }
@@ -385,20 +400,16 @@ Result Prepare(const std::filesystem::path& source, Nits nits, Frame* frame, Pre
     return Result::ready;
 }
 
-static Result Save(const Frame& frame, const std::filesystem::path& native) {
+static Result Save(const Frame& frame, const std::filesystem::path& native, int formats) {
     if (frame.source.empty() || !Watch::AlbumName(native.filename().wstring())) return Result::unsupported;
     if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return Result::failed;
-    const auto result = SaveAlbum(frame, native);
+    const auto result = SaveAlbum(frame, native, formats);
     CoUninitialize();
     return result;
 }
 
 bool DiscardTemporary(const Frame& frame) {
-    File file(frame.source, GENERIC_READ | DELETE);
-    Frame::FileId id{};
-    if (!file.Identify(&id) || id != frame.original) return false;
-    FILE_DISPOSITION_INFO discard{TRUE};
-    return SetFileInformationByHandle(file.value, FileDispositionInfo, &discard, sizeof(discard)) != FALSE;
+    return File(frame.source, GENERIC_READ | DELETE).RemoveIfUnchanged(frame.original);
 }
 
 Result CapturePhoto(const fs::path& source, Nits nits, PreviewRequest& request, const fs::path& album) {
@@ -435,10 +446,11 @@ Result CapturePhoto(const fs::path& source, Nits nits, PreviewRequest& request, 
     }
     if (request.Discarded()) DiscardTemporary(frame);
     if (!request.Confirmed() || native.empty()) return Result::cancelled;
-    ConvertHDR(frame);
+    const int formats = request.Formats();
+    if (formats & HDR) ConvertHDR(frame);
     // The encoder can still hold the file briefly after the save callback.
     for (unsigned attempt = 0; ; ++attempt) {
-        const auto result = Save(frame, native);
+        const auto result = Save(frame, native, formats);
         if (result != Result::busy || attempt == 49) return result;
         Sleep(100);
     }
