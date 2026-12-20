@@ -71,7 +71,7 @@ struct Bindings {
     uintptr_t get_opacity = 0, set_opacity = 0, visibility = 0;
     uintptr_t hover = 0, focus = 0, descendants = 0;
     uintptr_t paint_geometry = 0;
-    std::vector<uintptr_t> navigation, in_fight, ignore_dither, mesh_dither, material_dither;
+    std::vector<uintptr_t> navigation, in_fight, ignore_dither, mesh_dither, material_dither, indoor_camera;
     uint8_t material_reason = 0;
     bool mesh_dither_options = false;
     std::vector<uintptr_t> add_view, remove_view, zoom_info, mesh_part, mesh_visible, mesh_visibility, socket_exists;
@@ -119,7 +119,7 @@ struct Bindings {
         bool duplicate_dialogue_function = false;
         bool duplicate_resolution_function = false;
         navigation.clear(); in_fight.clear(); ignore_dither.clear(); mesh_dither.clear();
-        material_dither.clear();
+        material_dither.clear(); indoor_camera.clear();
         material_reason = 0;
         mesh_dither_options = false;
         add_view.clear(); remove_view.clear(); zoom_info.clear(); view_states = {}; view_tag = 0;
@@ -215,6 +215,8 @@ struct Bindings {
             const bool remove = named(i, "StopStateEntryPointModify") && nearby("ResetAllCameraState")
                 && nearby("UnMarkResetCameraRotation");
             std::vector<uintptr_t>* view_method = nullptr;
+            if (named(i, "IsIndoorCameraActive") && nearby("GetZoomInfo") && nearby("MarkInBattleZoomInput"))
+                view_method = &indoor_camera;
             if (named(i, "SetCameraDitherState") && nearby("GetSPCharacterPawnID") && nearby("SetCharacterChargeAttackEffect"))
                 view_method = &material_dither;
             if (named(i, "Vr_IsRidingState") && nearby("Vr_IsVehicleInFloatState")) view_method = &riding;

@@ -44,6 +44,22 @@ struct ThirdPerson : StateModifier {
         bool Tilting() const { return tilt && (pitch.close || pitch.distant); }
         bool Enabled() const { return prevent_sprint || Tilting() || UsesModifier(); }
         bool UsesModifier() const { return fov_enabled || distance || framing || unlock_pitch; }
+        PlayerView::ThirdProfile Profile(bool indoors) const {
+            PlayerView::ThirdProfile result{};
+            result.sprint = prevent_sprint;
+            result.center = unlock_pitch && !framing;
+            if (!indoors || (!UsesModifier() && !NeedsZoom())) return result;
+            result.indoor = true;
+            result.unlock_pitch = unlock_pitch;
+            result.zoom = NeedsZoom();
+            if (fov_enabled) result.fov = static_cast<float>(fov);
+            if (distance) result.length = {static_cast<float>(length.close), static_cast<float>(length.distant)};
+            if (framing) {
+                const double end = result.zoom ? 1. : 0.;
+                result.framing = {Vector{0., side.At(0.), height.At(0.)}, Vector{0., side.At(end), height.At(end)}};
+            }
+            return result;
+        }
     };
     struct Axis {
         Range Settings::*field;
@@ -135,10 +151,10 @@ struct ThirdPerson : StateModifier {
         return tag && tag->offset == 0 && fallback && fallback->offset == 8 && result && result->offset == 12
             && s.ViewFlags(Session::Zoom, bindings.zoom_info, *result) == flags;
     }
-    // Same tag as CameraSystem:GetCurrentZoom. An absent tag must not pin the camera to an endpoint.
-    std::optional<float> Zoom(Session& s, uint64_t ground) const {
-        if (!dispatch || !ground || !s.CameraCurrent() || !s.ZoomCurrent()) return {};
-        struct { uint64_t tag; float fallback, result; } args{ground, -1.f, -1.f};
+    // Ground outdoors, or the tag of the bound indoor profile.
+    std::optional<float> Zoom(Session& s, uint64_t tag) const {
+        if (!dispatch || !tag || !s.CameraCurrent() || !s.ZoomCurrent()) return {};
+        struct { uint64_t tag; float fallback, result; } args{tag, -1.f, -1.f};
         reinterpret_cast<ProcessEvent>(dispatch)(s.Camera().address, s.View(Session::Zoom).address, &args);
         if (!(args.result >= 0.f && args.result <= 1.f)) return {};
         return args.result;

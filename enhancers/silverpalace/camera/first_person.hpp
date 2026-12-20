@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "state_modifier.hpp"
+#include <cmath>
+#include <numbers>
+#include <optional>
 
 namespace silverpalace::camera {
 // The four modifier IDs cover outdoor exploration and combat. PlayerView
@@ -8,9 +11,12 @@ namespace silverpalace::camera {
 struct FirstPerson : StateModifier {
     static constexpr char key[] = "Camera.FirstPerson";
     static constexpr char fov_key[] = "Camera.FirstPerson.FOV";
+    static constexpr std::array pitch_limits{-65., 89.9};
+    static constexpr double radians = std::numbers::pi / 180.;
     struct Settings {
         int fov = 90;
         double height = 4, forward = 6;
+        bool native_combat = false;
         void Clamp() { fov = std::clamp(fov, 60, 120); }
     } settings;
     // Keep 60% of measured face depth in actor space. Rotate only the upward

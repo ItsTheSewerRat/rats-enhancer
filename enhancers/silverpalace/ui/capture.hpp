@@ -16,7 +16,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace silverpalace::camera { struct PlayerView; struct MeshDither; struct MaterialDither; struct PedestrianFade; }
+namespace silverpalace::camera { struct PlayerView; struct StateModifier; struct MeshDither; struct MaterialDither; struct PedestrianFade; }
 
 namespace silverpalace::ui_capture {
 using ReadMemory = bool (*)(uintptr_t, void*, size_t);
@@ -530,6 +530,7 @@ private:
     Identity camera_{}, dither_function_{};
     unsigned camera_count_ = 0, dither_count_ = 0;
     friend struct silverpalace::camera::PlayerView;
+    friend struct silverpalace::camera::StateModifier;
     friend struct silverpalace::camera::MeshDither;
     friend struct silverpalace::camera::MaterialDither;
     friend struct silverpalace::camera::PedestrianFade;
@@ -883,6 +884,7 @@ private:
                         const auto name = Name(object.name, object.number);
                         const Identity id{slot.object, object.index, slot.serial, object.type};
                         if (name == "GetZoomInfo") view_objects_[Zoom] = ++view_counts_[Zoom] == 1 ? id : Identity{};
+                        if (name == "IsIndoorCameraActive") player_.types[name] = id;
                         if (name == "SetIgnoreDither") dither_function_ = ++dither_count_ == 1 ? id : Identity{};
                         if (name == "EnableStateEntryPointModify" || name == "StopStateEntryPointModify") {
                             const auto role = name == "EnableStateEntryPointModify" ? Start : Stop;

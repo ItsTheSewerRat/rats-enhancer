@@ -13,7 +13,34 @@ std::unique_ptr<ui_capture::Session> pedestrian_scan;
 ULONGLONG next_check = 0, next_mesh = 0, next_pedestrian_scan = 0;
 std::string status = "Off";
 
-namespace third { const char* BindPass(const camera::PlayerView::PitchEdit& target); }
+namespace third {
+extern std::unique_ptr<ui_capture::Session> session;
+extern bool controlled;
+bool Active();
+void Tick(bool running);
+const char* BindPass(const camera::PlayerView::PitchEdit& target);
+}
+
+std::optional<bool> combat;
+ui_capture::Identity combat_role{}, combat_camera{};
+ULONGLONG next_combat = 0;
+
+void ObserveCombat(ui_capture::Session& s, ULONGLONG now) {
+    if (combat_camera != s.Camera()) {
+        combat_camera = s.Camera();
+        combat_role = {};
+        combat.reset();
+        next_combat = 0;
+    }
+    if (now < next_combat) return;
+    auto& getter = widget_controls::fight_getter;
+    if (!getter) getter = ui_widgets::NativeGetter(engine::bindings.in_fight, true);
+    if (!getter) { next_combat = now + 2000; return; }
+    if (!combat_role.address) camera::PlayerView::RefreshObjects(s);
+    combat_role = camera::PlayerView::RoleManager(s, combat_role);
+    if (combat_role.address) combat = reinterpret_cast<bool (*)(uintptr_t)>(getter)(combat_role.address);
+    else { combat.reset(); next_combat = now + 500; }
+}
 
 namespace view {
 bool enabled = false, failed = false, releasing = false, fresh = false;

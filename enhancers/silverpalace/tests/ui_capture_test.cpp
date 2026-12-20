@@ -139,6 +139,10 @@ void CheckFirstPerson(bool preserved) {
     f.Object(25,"SPCameraStateOverrideConfig",21,10);
     f.Object(26,"SPCameraBoneOverrideConfig",21,10);
     f.Object(154,"Camera",20,140);
+    f.Object(40,"SPCameraProxyComponent",1,10);
+    f.Object(41,"Proxy",40,140);
+    f.Put(addr(20)+size_at,int32_t{512});
+    f.AddFields(20, {{"CameraProxyHandleMap","MapProperty",128,80}});
     f.Put(addr(22)+size_at,int32_t{0x100});
     f.Put(addr(25)+size_at,int32_t{400});
     f.Put(addr(26)+size_at,int32_t{240});
@@ -168,7 +172,8 @@ void CheckFirstPerson(bool preserved) {
         {"VerticalLagSpeed","FloatProperty",164,4},{"VerticalLagMaxDistance","FloatProperty",168,4},
         {"bEnableVerticalLagDelayOverride","BoolProperty",172,1},{"VerticalLagDelayTime","FloatProperty",176,4},
         {"bEnableRotLagOverride","BoolProperty",180,1},{"RotLagSpeed","FloatProperty",184,4},
-        {"bEnableRotLagDelayOverride","BoolProperty",188,1},{"RotLagDelayTime","FloatProperty",192,4}});
+        {"bEnableRotLagDelayOverride","BoolProperty",188,1},{"RotLagDelayTime","FloatProperty",192,4},
+        {"bYawLimitOverride","BoolProperty",196,1},{"bIsRelativeYawLimit","BoolProperty",197,1},{"YawLimit","StructProperty",200,16}});
     f.Put(Fixture::base + 0x18c, f.cursor);
     const std::vector<capture::Range> roots{{Fixture::base + 0x100, 0x100}};
     Session ui(Read, roots, Fixture::base, f.data.size(), true);
@@ -386,6 +391,37 @@ void CheckFirstPerson(bool preserved) {
     view.settings = {150};
     expected = {120};
     assert(!view.Prepare(session, bindings, &flags) && view.Apply(session) && view.Release(session));
+    // The camera system survives a team change, but its old handles do not.
+    constexpr auto table = Fixture::base+0x29000;
+    f.Put(addr(154)+128,capture::Array{table,4,4});
+    f.Put(addr(154)+144,uint32_t{15});
+    f.Put(addr(154)+168,int32_t{4});
+    f.Put(addr(154)+172,int32_t{128});
+    for (unsigned i = 0; i < 4; ++i) f.Put(table+i*sizeof(View::ProxyHandle),View::ProxyHandle{1001u+i,41,1,0,0});
+    assert(view.Apply(session) && view.owners[0].address == addr(41));
+    reject_release = true;
+    assert(!view.Release(session) && view.Active());
+    using Prior = silverpalace::camera::PreviousView;
+    Prior old{session.Camera(),{},view};
+    old.player.actor = {addr(31),31,1,addr(29)};
+    old.player.proxy = view.owners[0];
+    const capture::Identity next{addr(32),32,1,addr(29)};
+    assert(!Prior::Separate(old.player,view,old.player.actor));
+    assert(!Prior::Separate(old.player,view,{}));
+    assert(Prior::Separate(old.player,view,next) && !old.Restore(session));
+    ++old.player.proxy.serial;
+    assert(!Prior::Separate(old.player,view,next));
+    --old.player.proxy.serial;
+    reject_release = false;
+    f.Put(addr(154)+144,uint32_t{1}); // Only 1001 is still ours.
+    owned = {1001};
+    assert(old.Restore(session) && !old.modifier.Active() && owned.empty());
+    view = std::move(old.modifier);
+    f.Put(addr(154)+144,uint32_t{15});
+    assert(view.Apply(session));
+    f.Put(Fixture::base + 0x20000 + 41*sizeof(capture::Slot) + offsetof(capture::Slot, serial),int32_t{2});
+    owned.clear();
+    assert(view.Release(session) && !view.Active());
     f.Put(Fixture::base + 0x20000 + 154*sizeof(capture::Slot) + offsetof(capture::Slot, serial),int32_t{2});
     assert(!view.Apply(session) && owned.empty());
 }
@@ -758,7 +794,9 @@ void CheckPlayerView() {
     f.Object(31,"Hero",29,140);
     f.Put(addr(29)+0x58,int32_t{256});
     f.AddFields(29, {{"RootComponent","ObjectProperty",128,8},{"BaseEyeHeight","FloatProperty",136,4},
-                     {"Controller","ObjectProperty",144,8}});
+                     {"Controller","ObjectProperty",144,8},{"ControlInputVector","StructProperty",160,24},
+                     {"LastControlInputVector","StructProperty",184,24},{"CharacterMovement","ObjectProperty",208,8},
+                     {"Mesh","ObjectProperty",216,8}});
     f.Object(70,"/Script/Engine",2,-1);
     f.Object(72,"MinimalViewInfo",21,70);
     f.Object(73,"TViewTarget",21,70);
@@ -767,7 +805,8 @@ void CheckPlayerView() {
     f.Object(76,"PlayerCameraManager",1,70);
     f.Object(77,"LocalView",76,75);
     for (int i : {72,73,74,76}) f.Put(addr(i)+0x58, i==72 ? 64 : i==73 ? 80 : 256);
-    f.AddFields(72,{{"Location","StructProperty",0,24},{"Rotation","StructProperty",24,24},{"FOV","FloatProperty",48,4}});
+    f.AddFields(72,{{"Location","StructProperty",0,24},{"Rotation","StructProperty",24,24},{"FOV","FloatProperty",48,4},
+                    {"AspectRatio","FloatProperty",52,4},{"PerspectiveNearClipPlane","FloatProperty",56,4}});
     f.AddFields(73,{{"Target","ObjectProperty",0,8},{"Pov","StructProperty",16,64}});
     f.AddFields(74,{{"PlayerCameraManager","ObjectProperty",88,8}});
     f.Object(78,"SPCameraManagerProxyActor",1,10);
@@ -777,8 +816,9 @@ void CheckPlayerView() {
     f.Object(82,"GroundCamera",81,140);
     f.Put(addr(77)+88,addr(79));
     f.AddFields(76,{{"CameraManagerProxyActor","ObjectPtrProperty",88,8},{"PCOwner","ObjectProperty",80,8},{"ViewTarget","StructProperty",96,80},
-                    {"ModifierList","ArrayProperty",192,16}});
-    static std::vector<unsigned char> local_view(256);
+                    {"ModifierList","ArrayProperty",192,16},{"PendingViewTarget","StructProperty",208,80}});
+    f.Put(addr(76)+0x58,int32_t{288});
+    static std::vector<unsigned char> local_view(288);
     const auto manager_address = reinterpret_cast<uintptr_t>(local_view.data());
     f.Put(addr(31)+144,addr(75));
     f.Put(addr(75)+88,manager_address);
@@ -787,6 +827,7 @@ void CheckPlayerView() {
     f.Put(addr(77)+136,12.);
     std::memcpy(local_view.data(),f.data.data()+addr(77)-Fixture::base,local_view.size());
     f.Put(addr(31)+128,addr(36));
+    f.Put(addr(31)+208,addr(37));
     f.Put(addr(31)+136,64.f);
     f.Object(32,"LocalCamera",23,31);
     f.Object(33,"LocalAvatar",28,31);
@@ -799,17 +840,82 @@ void CheckPlayerView() {
     f.Object(47,"PlayerCameraManager",1,10);
     f.Object(48,"Manager",47,31);
     f.Object(49,"GetSocketLocation",22,14);
-    f.Object(52,"GetComponentByClass",22,29);
+    f.Object(122,"GetBoneIndex",22,14);
+    f.Object(92,"Actor",1,70);
+    f.Put(addr(29)+0x40,addr(92));
+    f.Object(52,"GetComponentByClass",22,92);
+    f.Put(addr(52)+0x58, int32_t{16});
+    f.AddFields(52, {{"ComponentClass","ClassProperty",0,8,0x80},{"ReturnValue","ObjectProperty",8,8,0x580}});
+    f.Put(addr(52)+0xc0, uint32_t{0x54020401});
+    f.Put(addr(52)+0xc4, uint8_t{2});
+    f.Put(addr(52)+0xc6, uint16_t{16});
+    f.Put(addr(52)+0xf8, addr(93));
+    f.Object(98,"K2_GetActorRotation",22,92);
+    f.Put(addr(98)+0x58, int32_t{24});
+    f.AddFields(98, {{"ReturnValue","StructProperty",0,24,0x580}});
+    f.Put(addr(98)+0xc0, uint32_t{0x54820403});
+    f.Put(addr(98)+0xc4, uint8_t{1});
+    f.Put(addr(98)+0xc6, uint16_t{24});
+    f.Put(addr(98)+0xf8, addr(99));
     f.Object(53,"HideBoneByName",22,14);
     f.Object(54,"UnHideBoneByName",22,14);
     f.Object(55,"IsBoneHiddenByName",22,14);
     f.Put(addr(45)+0x58, int32_t{192});
     f.Object(83,"SPRoleManagerSystem",1,10);
     f.Object(84,"Roles",83,140);
+    f.Object(100,"SPStructComponentBridge",1,10);
+    f.Object(101,"Bridge",100,31);
+    f.Object(102,"K2_GetActiveTPSOrStrafeState",22,100);
+    f.Object(104,"K2_HasCharacterStatesComponent",22,100);
+    f.Object(105,"Qm_IsCharacterInNormalLocomotion",22,83);
+    f.Object(107,"SPCharacterInfoFacade",1,10);
+    f.Object(108,"CharacterInfo",107,140);
+    f.Object(109,"GetCharacterSpecialMoveState",22,107);
+    for (int i : {102,104,105,109}) {
+        f.Put(addr(i)+0x58, int32_t{1});
+        f.AddFields(i, {{"ReturnValue",i == 102 || i == 109 ? "EnumProperty" : "BoolProperty",0,1,0x580}});
+        f.Put(addr(i)+0xc0,uint32_t{i == 102 ? 0x4020401u : 0x54020401u});
+        f.Put(addr(i)+0xc4,uint8_t{1});
+        f.Put(addr(i)+0xc6,uint16_t{1});
+        f.Put(addr(i)+0xf8,addr(i+10));
+    }
+    f.Object(121,"SceneComponent",1,70);
+    f.Object(123,"SkinnedMeshComponent",1,70);
+    f.Put(addr(123)+0x40,addr(121));
+    f.Object(124,"MainBody",123,31);
+    f.Object(125,"PoseableMeshComponent",1,70);
+    f.Put(addr(125)+0x40,addr(123));
+    f.Object(126,"PreviewBody",125,31);
+    f.Put(addr(126)+240,addr(34));
+    f.Put(addr(121)+0x58, int32_t{0x380});
+    f.Put(addr(121)+0x40,addr(14));
+    f.Object(34,"Mesh",121,31);
+    f.Object(106,"K2_SetRelativeRotation",22,121);
+    f.Put(addr(106)+0x58,int32_t{304});
+    f.AddFields(106,{{"NewRotation","StructProperty",0,24,0x80},{"bSweep","BoolProperty",24,1,0x80},
+                     {"SweepHitResult","StructProperty",32,264,0x180},{"bTeleport","BoolProperty",296,1,0x80}});
+    f.Put(addr(106)+0xc0,uint32_t{0x4420401u});
+    f.Put(addr(106)+0xc4,uint8_t{4});
+    f.Put(addr(106)+0xc6,uint16_t{297});
+    f.Put(addr(106)+0xf8,addr(116));
     f.Object(85,"Vr_IsRidingState",22,83);
     f.Object(86,"Ca_GetCurrentCharacter",22,83);
     f.Object(87,"GetHorseActor",22,83);
     f.Object(88,"Horse",29,140);
+    f.Object(97,"MountMesh",14,88);
+    f.AddFields(14, {{"AttachParent","ObjectProperty",240,8},{"RelativeLocation","StructProperty",272,24},
+                     {"AttachChildren","ArrayProperty",352,16},
+                     {"ComponentVelocity","StructProperty",296,24},{"RelativeRotation","StructProperty",320,24},
+                     {"MovementMode","ByteProperty",344,1}});
+    f.Put(addr(34)+320, Player::Vec{4.,-90.,-2.});
+    f.Object(96,"Vr_GetRidingStateDetail",22,83);
+    f.Put(addr(96)+0x58,int32_t{3});
+    f.AddFields(96, {{"Out_WithWings","BoolProperty",0,1,0x180},{"Out_Grounded","BoolProperty",1,1,0x180},
+                     {"ReturnValue","BoolProperty",2,1,0x580}});
+    f.Put(addr(96)+0xc0,uint32_t{0x54420401});
+    f.Put(addr(96)+0xc4,uint8_t{3});
+    f.Put(addr(96)+0xc6,uint16_t{3});
+    f.Put(addr(96)+0xf8,Fixture::base+0xb000+8*96);
     f.Put(addr(22)+0x58, int32_t{256});
     for (int i : {85,86,87}) {
         const int size = i == 85 ? 1 : 8;
@@ -908,6 +1014,10 @@ void CheckPlayerView() {
     Player player;
     player.Bind(view, {});
     assert(!player.actor.address && !player.NeedsPlayerRefresh());
+    capture::Session other(reader, {},Fixture::base,f.data.size());
+    other.BeginCameraBinding(&view, true, false);
+    for (unsigned i = 0; i < 1000 && !other.Done(); ++i) other.Step();
+    assert(other.Done() && other.CameraCurrent());
     f.Put(addr(30)+148,int32_t{1});
     f.Put(addr(32)+8,uint32_t{0});
     player.Bind(view, {});
@@ -916,15 +1026,24 @@ void CheckPlayerView() {
     assert(!player.NeedsPlayerRefresh()); // No continuous scan when unavailable.
     capture::Session refreshed(Read, {},Fixture::base,f.data.size());
     refreshed.BeginCameraBinding(&view, true, false);
-    for (unsigned i = 0; i < 1000 && !refreshed.Done(); ++i) refreshed.Step();
+    for (unsigned i = 0; i < 1000 && !refreshed.Done(); ++i) refreshed.Step(std::chrono::microseconds(700));
     player.Bind(refreshed, {});
     assert(player.proxy.address == addr(32) && !player.NeedsPlayerRefresh());
+    Player warmed;
+    warmed.Bind(other,{});
+    assert(!warmed.proxy.address);
+    other.RefreshPlayerObjects(refreshed);
+    warmed.Bind(other,{});
+    assert(warmed.proxy.address==addr(32) && !warmed.NeedsPlayerRefresh());
+    player.Bind(refreshed,{});
+    assert(player.proxy.address==addr(32)); // Sharing did not consume the ready first-person lookup.
     player.proxy = {};
     assert(player.NeedsPlayerRefresh()); // A later loss can recover again.
     player = {};
     assert(player.FindNames(view) && player.names[Player::Head] == f.Name("head"));
     player.actor = Player::ControllerPawn(view);
     assert(player.actor.address == addr(31));
+    silverpalace::engine::Bindings camera_bindings{};
     const auto target = [&](int index) {
         const auto actor = addr(index);
         std::memcpy(local_view.data()+96,&actor,sizeof(actor));
@@ -1021,9 +1140,11 @@ void CheckPlayerView() {
     }
     target(31);
     player.proxy = Player::Identity(view, addr(32));
-    assert(!player.Attach(view, {}, true)); // Sprint entry is not allocated yet.
+    Player::ThirdProfile sprint{};
+    sprint.sprint = true;
+    assert(!player.Attach(view, {}, &sprint)); // Sprint entry is not allocated yet.
     f.Put(addr(32)+144,uint32_t{63});
-    assert(player.Attach(view, {}, true) && player.edits.size()==1);
+    assert(player.Attach(view, {}, &sprint) && player.edits.size()==1);
     assert(!profiles[20] && !profiles[21] && profiles[56] == original[56]);
     for (size_t i = 0; i < original.size(); ++i)
         if (i != 20 && i != 21 && i != 58) assert(profiles[i] == original[i]);
@@ -1078,7 +1199,7 @@ void CheckPlayerView() {
     assert(player.Attach(view));
     profiles[62] = original[62];
     assert(!player.Current(view) && player.Detach(view) && profiles == outside);
-    assert(player.Attach(view, {}, true) && profiles[62] == original[62] && !profiles[60]);
+    assert(player.Attach(view, {}, &sprint) && profiles[62] == original[62] && !profiles[60]);
     assert(player.Detach(view) && profiles == outside);
 
     player.avatar = Player::Identity(view,addr(33));
@@ -1209,6 +1330,138 @@ void CheckPlayerView() {
     skull = true; // A game-owned hide is never undone.
     player.HideHead(view);
     assert(!player.owns_head && player.RestoreHead(view) && skull);
+
+    // Same local controller, now using the office profile and its own zoom channel.
+    f.Object(89,"IsIndoorCameraActive",22,20);
+    f.Put(addr(89)+0x58, int32_t{1});
+    f.AddFields(89, {{"ReturnValue","BoolProperty",0,1,0x580}});
+    f.Put(addr(89)+0xc0, uint32_t{0x40020401});
+    f.Put(addr(89)+0xc4, uint8_t{1});
+    f.Put(addr(89)+0xc6, uint16_t{1});
+    f.Put(addr(89)+0xf8, addr(90));
+    f.Object(91,"SPObserveCameraEntryPointExtConfig",21,10);
+    f.Put(addr(43)+0x58,int32_t{104});
+    f.Put(addr(44)+0x58,int32_t{224});
+    f.Put(addr(56)+0x58,int32_t{448});
+    f.Put(addr(91)+0x58,int32_t{104});
+    f.AddFields(43, {{"SpringLength","FloatProperty",0,4},{"DefaultFOV","FloatProperty",4,4},
+                     {"SocketOffset","StructProperty",8,24},{"PitchLimit","StructProperty",88,16}});
+    f.AddFields(44, {{"bZoomEnabled","BoolProperty",0,1},{"ZoomMidValue","FloatProperty",4,4},
+                     {"ZoomTag","NameProperty",8,8},{"CloseCamera","StructProperty",16,104},{"MidCamera","StructProperty",120,104}});
+    f.AddFields(56, {{"DefaultCamera","StructProperty",16,104},{"ZoomCfg","StructProperty",120,224},
+                     {"ObserveCfg","StructProperty",344,104}});
+    f.AddFields(91, {{"ObserveCamera","StructProperty",0,104}});
+    profiles.resize(172);
+    const auto address = reinterpret_cast<uintptr_t>(profiles.data());
+    for (size_t i = 0; i < keys.size(); ++i)
+        f.Put(data + i * sizeof(Player::Slot) + offsetof(Player::Slot, instance), address + (i == 6 ? 60 : 4*i)*8);
+    f.Put(addr(32)+144,uint32_t{127});
+    profiles[76] = f.Name("Interior");
+    // The outdoor limits and lateral offsets come from the original profile.
+    f.Put(data + offsetof(Player::Slot, instance),address+116*8);
+    f.Put(data + offsetof(Player::Slot, type),addr(56));
+    const auto set_profile = [&](size_t i, double side, double stop) {
+        std::memcpy(&profiles[i+2],&side,8);
+        std::memcpy(&profiles[i+12],&stop,8);
+    };
+    set_profile(118,70.,35.);
+    set_profile(133,2.,20.);
+    set_profile(146,40.,35.);
+    set_profile(62,40.,35.);
+    set_profile(77,4.,20.);
+    set_profile(90,40.,35.);
+    const float split = 1.f;
+    std::memcpy(reinterpret_cast<unsigned char*>(&profiles[75])+4, &split, sizeof(split));
+    f.Put(Fixture::base + 0x18c, f.cursor);
+    capture::Session office(reader, {},Fixture::base,f.data.size());
+    office.BeginCameraBinding(&view,false,false);
+    for (unsigned i = 0; i < 1000 && !office.Done(); ++i) office.Step();
+    const auto inside = +[](uintptr_t system, uintptr_t fn, void* params) {
+        assert(system == Fixture::Address(30) && fn == Fixture::Address(89));
+        *static_cast<uint8_t*>(params) = 1;
+    };
+    assert(!Player::IndoorActive(office,inside,camera_bindings));
+    camera_bindings.indoor_camera = {addr(90)};
+    assert(Player::IndoorActive(office,inside,camera_bindings));
+    const auto stock = profiles;
+    silverpalace::camera::ThirdPerson::Settings cfg{};
+    {
+        cfg.unlock_pitch = true;
+        const auto defaults = cfg.Profile(false);
+        assert(defaults.center && player.Attach(office,{},&defaults));
+        assert(player.edits.empty() && profiles == stock && player.framing.ready);
+        auto& frame = player.framing;
+        assert(frame.Shift(35.,70.,.016) == 0. && frame.Shift(-85.,70.,.016) == 0.);
+        assert(frame.Shift(60.,2.,.016) == 0.);
+        frame.weight = 0;
+        const auto start = frame.Shift(60.,70.,.016);
+        assert(start > 0 && start < 20);
+        auto fast = frame;
+        for (int i = 0; i < 10; ++i) frame.Shift(60.,70.,.016);
+        for (int i = 0; i < 20; ++i) fast.Shift(60.,70.,.008);
+        assert(std::abs(fast.weight-frame.weight) < 1.e-6);
+        const auto saved = local_view;
+        target(31);
+        assert(!player.Tilt(office,player.actor,0.,true));
+        const Player::Vec root{100,200,30}, eye{30,180,-50}, rotation{65,90,0};
+        f.Put(addr(36)+272,root);
+        std::memcpy(local_view.data()+112,&eye,sizeof(eye));
+        std::memcpy(local_view.data()+136,&rotation,sizeof(rotation));
+        player.CenterView(office,manager_address,manager_address+112,.3);
+        assert(capture::At<double>(local_view.data(),112) == 98.);
+        assert(capture::At<double>(local_view.data(),120) == 180. && capture::At<double>(local_view.data(),128) == -50.);
+        assert(!std::memcmp(local_view.data()+136,&rotation,sizeof(rotation)));
+        // At the lower pole the centre ray must actually hit the capsule,
+        // even at close zoom and for a camera on the opposite shoulder.
+        for (double yaw : {0., 45., 90., 180., -120.}) {
+            const Player::Vec up{89.9,yaw,0.};
+            std::memcpy(local_view.data()+112,&eye,sizeof(eye));
+            std::memcpy(local_view.data()+136,&up,sizeof(up));
+            player.CenterView(office,manager_address,manager_address+112,.016);
+            const auto centered = capture::At<Player::Vec>(local_view.data(),112);
+            const double radians = silverpalace::camera::FirstPerson::radians;
+            const double reach = (root[2]-centered[2])/std::tan(up[0]*radians);
+            assert(std::abs(centered[0]+reach*std::cos(yaw*radians)-root[0]) < 1.e-6);
+            assert(std::abs(centered[1]+reach*std::sin(yaw*radians)-root[1]) < 1.e-6);
+            assert(centered[2] == eye[2] && !std::memcmp(local_view.data()+136,&up,sizeof(up)));
+        }
+        std::memcpy(local_view.data()+136,&rotation,sizeof(rotation));
+        assert(frame.Shift(20.,70.,.016) > 0.);
+        for (int i=0; i<60; ++i) frame.Shift(20.,70.,.016);
+        assert(frame.weight == 0.);
+        target(80);
+        std::memcpy(local_view.data()+112,&eye,sizeof(eye));
+        player.CenterView(office,manager_address,manager_address+112,.3);
+        assert(!std::memcmp(local_view.data()+112,&eye,sizeof(eye)));
+        std::copy(saved.begin(),saved.end(),local_view.begin());
+    }
+    cfg.distance = cfg.framing = cfg.fov_enabled = cfg.unlock_pitch = cfg.prevent_sprint = true;
+    cfg.fov = 77;
+    cfg.length = {80,350};
+    cfg.height = {12,51};
+    cfg.side = {-10,20};
+    auto plan = cfg.Profile(true);
+    assert(cfg.Profile(false) == sprint);
+    assert(player.Attach(office, {}, &plan) && player.Current(office));
+    assert(player.indoor_zoom == profiles[76] && (profiles[75]&255) == 1 && !profiles[20] && !profiles[21]);
+    for (int i : {62,77,90,103}) {
+        const auto* p = reinterpret_cast<const unsigned char*>(&profiles[i]);
+        const bool near_end = i == 77 || i == 103;
+        assert(capture::At<float>(p,0) == (near_end ? 80.f : 350.f) && capture::At<float>(p,4) == 77.f);
+        assert(capture::At<double>(p,16) == (near_end ? -10. : 20.) && capture::At<double>(p,24) == (near_end ? 12. : 51.));
+        assert(capture::At<double>(p,88) == -89.9 && capture::At<double>(p,96) == 89.9);
+    }
+    assert(!profiles[60] && !profiles[61] && profiles[72] == 1);
+    assert(player.Detach(office) && profiles == stock);
+    profiles[76] = f.Name("Ground");
+    assert(!player.Attach(office, {}, &plan) && player.edits.empty() && profiles[20] == stock[20]);
+    profiles = stock;
+    cfg = {.unlock_pitch = true};
+    plan = cfg.Profile(true);
+    assert(player.Attach(office, {}, &plan) && profiles[75] == stock[75] && profiles[62] == stock[62]);
+    assert(player.framing.ready && player.framing.close.side == 4. && player.framing.distant.limit == 35.);
+    profiles[73] = 123;
+    assert(!player.Current(office) && player.Detach(office) && profiles[73] == 123);
 }
 
 void CheckAudioNames(bool preserved) {

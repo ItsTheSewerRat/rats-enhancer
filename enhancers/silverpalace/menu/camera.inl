@@ -24,7 +24,7 @@ bool DrawCamera(reshade::api::effect_runtime*, const char* search) {
     }
     rats::ui::StatusText(dispatch.thread ? view::status.c_str() : runtime_status.load());
     namespace third = camera_controls::third;
-    DrawFeature(UnlockPitch, "Look almost straight up or down (±89.9°) with the default or custom camera. Camera collision stays enabled.");
+    DrawFeature(UnlockPitch, "Look almost straight up or down (±89.9°). With default framing, lowering the camera past its normal limit eases it toward center.");
     if (third::settings.unlock_pitch && !third::enabled && !view::enabled) rats::ui::StatusText(third::status);
     rats::ui::skin::SeparatorText("Third-person camera");
     DrawFeature(ThirdPerson, "Customize the gameplay camera. First person takes precedence while enabled.");

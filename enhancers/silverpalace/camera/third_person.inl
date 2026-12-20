@@ -36,7 +36,12 @@ void Config(const char* section, bool save) {
 bool Active() { return modifier.Active() || !player.edits.empty(); }
 std::unique_ptr<ui_capture::Session> refresh;
 ui_capture::Identity refreshed{};
-const char* sprint_status = nullptr;
+const char* profile_status = nullptr;
+camera::PlayerView::ThirdProfile profile;
+bool indoors = false;
+bool controlled = false;
+std::array<bool, 6> overrides{};
+camera::PlayerView::Mount mount{};
 
 // This pass runs on the game thread after native modifiers and before
 // the camera manager blends and publishes the view. Never edit a cached frame.
@@ -56,7 +61,12 @@ void FinishView(uintptr_t manager, float dt, uintptr_t pov) {
     if (view::mounted) {
         if (view::session && view::player.RideView(*view::session, manager, pov, view::modifier.settings))
             view::last_ride = GetTickCount64();
-    } else if (session && player.pitch.Apply(*session, manager, pov)) last_tilt = GetTickCount64();
+    }
+    if (!view::mounted && tilt_active && session) {
+        if (profile.center && !mount.state.address && !combat.value_or(false))
+            player.CenterView(*session, manager, pov, dt);
+        if (player.pitch.degrees && player.pitch.Apply(*session, manager, pov)) last_tilt = GetTickCount64();
+    }
 }
 
 const char* BindPass(const camera::PlayerView::PitchEdit& target) {
@@ -85,23 +95,31 @@ const char* BindPass(const camera::PlayerView::PitchEdit& target) {
 void Tick(bool running) {
     auto wanted = settings.Gameplay(enabled);
     const bool requested = running && wanted.Enabled();
-    if (!requested && !session) return;
+    if (!requested && (!session || (!controlled && !Active() && session->Done() && runtime_active.load()))) return;
     const auto now = GetTickCount64();
-    if (requested && now < next_check) return;
+    const auto previous_combat = combat;
+    if (requested && controlled && session) ObserveCombat(*session, now);
+    if (requested && now < next_check && combat == previous_combat) return;
     tilt_active = false;
     player.pitch = {};
     next_check = now + 1000;
     const bool retired = session && session->Done() && !session->CameraCurrent();
     if (!requested || retired) {
         if (!player.Detach(*session)
-            || (!retired && modifier.Active() && !modifier.Release(*session))) {
+            || (!retired && modifier.Active() && !modifier.Release(*session, player.proxy))) {
             status = "Camera restoration pending";
             return;
         }
         refresh.reset();
         refreshed = {};
-        sprint_status = nullptr;
-        session.reset();
+        profile_status = nullptr;
+        profile = {};
+        indoors = false;
+        controlled = false;
+        mount = {};
+        // A completed session can validate the blend back to vanilla and
+        // supply the next camera mode without another object scan.
+        if (retired || !runtime_active.load() || !session->Done() || !session->ViewCurrent()) session.reset();
         modifier = {};
         player = {};
         pawn = {};
@@ -113,15 +131,18 @@ void Tick(bool running) {
     if (!session) {
         session = CreateWidgetSession(false);
         if (!session) { status = "Waiting for camera data"; return; }
-        const auto* cached = view::session ? view::session.get() : camera_controls::session.get();
+        const auto* cached = view::session && view::session->Done() && view::session->ViewCurrent()
+            ? view::session.get() : camera_controls::session.get();
         session->BeginCameraBinding(cached ? cached : ui_binding_capture.get(), true);
+        player.names = view::player.names;
+        player.previous_pool = view::player.previous_pool;
         status = "Finding gameplay camera";
     }
     auto& s = *session;
     if (!s.Done()) s.Step();
     if (!s.Done()) { next_check = 0; return; }
     if (!s.ViewCurrent()) {
-        if (!Active()) { session.reset(); modifier = {}; player = {}; pawn = {}; next_player = 0; }
+        if (!Active()) { session.reset(); modifier = {}; player = {}; pawn = {}; next_player = 0; controlled = false; }
         status = "Waiting for gameplay camera";
         return;
     }
@@ -134,32 +155,47 @@ void Tick(bool running) {
         }
         zoom_ready = modifier.ZoomSignature(s, engine::bindings, flags);
     }
-    if (now >= next_player || refresh || (!wanted.prevent_sprint && !player.edits.empty())) {
+    if (!controlled) ObserveCombat(s, now);
+    if (now >= next_player || refresh || wanted.Profile(indoors) != profile) {
         const auto current = camera::PlayerView::ControllerPawn(s);
+        mount = camera::PlayerView::Riding(s, reinterpret_cast<Modifier::ProcessEvent>(modifier.dispatch), engine::bindings);
         const bool changed = current.address != pawn.address || current.serial != pawn.serial;
-        if (!player.edits.empty() && (changed || !wanted.prevent_sprint || !player.Current(s)) && !player.Detach(s)) {
-            status = "Sprint zoom restoration pending";
-            return;
+        const bool inside = current.address && camera::PlayerView::IndoorActive(s,
+            reinterpret_cast<Modifier::ProcessEvent>(modifier.dispatch), engine::bindings);
+        const auto next = wanted.Profile(inside);
+        if (changed || next != profile || ((player.framing.ready || !player.edits.empty()) && !player.Current(s))) {
+            if (!player.Detach(s)) {
+                status = "Camera profile restoration pending";
+                return;
+            }
+            player.framing = {};
         }
-        if (changed && modifier.Active() && !modifier.Release(s)) {
+        if ((changed || inside) && modifier.Active() && !modifier.Release(s, player.proxy)) {
             status = "Camera restoration pending";
             last_zoom = -1;
             return;
         }
-        if (changed) {
+        if (changed || indoors != inside) {
             modifier.scroll = {};
             refresh.reset();
             refreshed = {};
         }
         pawn = current;
-        sprint_status = nullptr;
-        if (!wanted.prevent_sprint) refresh.reset();
-        if (pawn.address && wanted.prevent_sprint && player.edits.empty()) {
+        indoors = inside;
+        profile = next;
+        profile_status = nullptr;
+        const bool need_profile = profile.sprint || profile.indoor || (profile.center && !mount.state.address);
+        if (!need_profile) refresh.reset();
+        if (pawn.address && need_profile && player.edits.empty() && !player.framing.ready) {
             if (!refresh) {
-                sprint_status = player.Bind(s, modifier, true);
-                if (!sprint_status && !player.Attach(s, {}, true)) sprint_status = "Sprint camera profile unavailable";
-                if (sprint_status && !player.edits.empty()) sprint_status = "Sprint profile readback failed";
-                if (sprint_status && player.edits.empty() && !refreshed.address) {
+                profile_status = player.Bind(s, modifier, true);
+                if (!profile_status && !player.Attach(s, {}, &profile)) {
+                    player.framing = {};
+                    profile_status = indoors ? "Indoor camera profile unavailable"
+                        : profile.sprint ? "Sprint camera profile unavailable" : "Camera centering unavailable";
+                }
+                if (profile_status && !player.edits.empty()) profile_status = "Camera profile readback failed";
+                if (profile_status && player.edits.empty() && !refreshed.address) {
                     refresh = CreateWidgetSession(false);
                     if (refresh) {
                         refreshed = pawn;
@@ -168,7 +204,7 @@ void Tick(bool running) {
                 }
             }
             if (refresh) {
-                sprint_status = "Refreshing sprint camera profile";
+                profile_status = "Refreshing camera profile";
                 refresh->Step();
                 if (refresh->Done()) {
                     if (refresh->ViewCurrent() && refresh->Camera().address == s.Camera().address
@@ -179,14 +215,18 @@ void Tick(bool running) {
                 }
             }
         }
-        next_player = now + 250;
+        next_player = refresh ? now : now + 80;
     }
-    if (!pawn.address) { status = "Waiting for the local player"; return; }
+    if (!pawn.address) { status = "Waiting for the local player"; next_check = now + 80; return; }
     double zoom = 0;
-    const char* message = "Camera overrides active";
-    if (wanted.NeedsZoom()) {
+    const char* message = indoors ? "Indoor camera overrides active" : "Camera overrides active";
+    // Indoor distance and framing interpolate in the profile itself. Only
+    // the final view tilt needs a separate sample of the Interior channel.
+    const bool sample_zoom = wanted.NeedsZoom() && (!indoors || (wanted.tilt && wanted.pitch.close != wanted.pitch.distant));
+    if (sample_zoom) {
         std::optional<float> sample;
-        if (zoom_ready && player.FindNames(s, true)) sample = modifier.Zoom(s, player.names[camera::PlayerView::Ground]);
+        if (zoom_ready && indoors && !profile_status) sample = modifier.Zoom(s, player.indoor_zoom);
+        if (zoom_ready && !indoors && player.FindNames(s, true)) sample = modifier.Zoom(s, player.names[camera::PlayerView::Ground]);
         if (sample) zoom = modifier.scroll.Sample(*sample, Modifier::Scroll::Clock::now());
         else {
             modifier.scroll = {};
@@ -199,13 +239,13 @@ void Tick(bool running) {
     } else modifier.scroll = {};
     double pitch = wanted.Tilting() ? wanted.pitch.At(zoom) : 0.;
     if (pitch && wanted.native_combat) {
-        const auto role = ui_binding_capture ? ui_binding_capture->RoleManager() : std::nullopt;
-        if (!role || !widget_controls::fight_getter) { pitch = 0.; message = "View tilt waiting for combat state"; }
-        else if (reinterpret_cast<bool (*)(uintptr_t)>(widget_controls::fight_getter)(role->address)) pitch = 0.;
+        if (!combat) { pitch = 0.; message = "View tilt waiting for combat state"; }
+        else if (*combat) pitch = 0.;
     }
     const auto previous_route = player.tilt_route;
     const auto previous_type = player.tilt_type;
-    const auto* tilt_error = player.Tilt(s, pawn, pitch);
+    const bool center = profile.center && player.framing.ready && !mount.state.address && !combat.value_or(false);
+    const auto* tilt_error = player.Tilt(s, pawn, pitch, center);
     if (!tilt_error && player.pitch.address) tilt_error = BindPass(player.pitch);
     if (tilt_error) {
         message = tilt_error;
@@ -216,9 +256,9 @@ void Tick(bool running) {
     }
     if (player.pitch.address) {
         tilt_active = true;
-        if (!last_tilt || now-last_tilt > 500) message = "View tilt waiting for local camera pass";
+        if (pitch && (!last_tilt || now-last_tilt > 500)) message = "View tilt waiting for local camera pass";
     }
-    if (!modifier.Active() || !wanted.SameModifier(applied, zoom, last_zoom)) {
+    if (!indoors && (!modifier.Active() || !wanted.SameModifier(applied, zoom, last_zoom))) {
         if (modifier.Active() && !modifier.Release(s)) { status = "Camera restoration pending"; last_zoom = -1; return; }
         if (wanted.UsesModifier()) {
             uint32_t flags = 0;
@@ -228,7 +268,9 @@ void Tick(bool running) {
             last_zoom = zoom;
         }
     }
-    status = sprint_status ? sprint_status : message;
-    next_check = wanted.NeedsZoom() || wanted.Tilting() || refresh ? 0 : now + 250;
+    status = profile_status ? profile_status : message;
+    overrides = {wanted.distance, wanted.framing, wanted.fov_enabled, wanted.Tilting(), wanted.prevent_sprint, wanted.native_combat};
+    controlled = true;
+    next_check = sample_zoom || wanted.Tilting() || refresh ? 0 : now + 80;
 }
 }

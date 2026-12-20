@@ -17,6 +17,11 @@ struct StateModifier : CameraEvent {
     }
 
     std::array<Handle, 4> handles{};
+    struct ProxyHandle {
+        Handle handle;
+        int32_t index, serial, next, hash;
+    };
+    std::array<ui_capture::Identity, 4> owners{};
     std::array<uint8_t, 4> states{};
     size_t state_count = 0;
     alignas(16) std::array<unsigned char, 1024> parameters{};
@@ -90,10 +95,36 @@ struct StateModifier : CameraEvent {
     bool Active() const {
         return std::any_of(handles.begin(), handles.end(), [](Handle id) { return id != 0; });
     }
-    bool Release(Session& session) {
-        for (auto& id : handles) {
+    // Team changes can invalidate individual handles without replacing the
+    // camera system. Track only mappings confirmed when we acquired them.
+    bool ProxyHandles(Session& s, std::vector<ProxyHandle>* entries) const {
+        const auto* map = Field(s.Properties(s.Camera().type), "CameraProxyHandleMap", "MapProperty", 80, 0x100000);
+        return map && s.MapEntries(s.Camera().address + map->offset, entries);
+    }
+    bool Release(Session& session, const ui_capture::Identity& proxy = {}) {
+        if (!Active()) return true;
+        if (!dispatch || !session.ViewCurrent()) return false;
+        std::vector<ProxyHandle> proxies;
+        const bool mapped = ProxyHandles(session, &proxies);
+        for (size_t i = 0; i < handles.size(); ++i) {
+            auto& id = handles[i];
             if (!id) continue;
-            if (!dispatch || !session.ViewCurrent()) return false;
+            if (!session.ViewCurrent()) return false;
+            const auto& owner = owners[i];
+            // A team swap can destroy the proxy before the camera system.
+            // Never send its retired IDs to a replacement character.
+            if (!owner.address && proxy.address && !session.CurrentCameraObject(proxy)
+                && mapped && std::none_of(proxies.begin(), proxies.end(), [&](const ProxyHandle& entry) { return entry.handle == id; })) {
+                id = 0;
+                continue;
+            }
+            if (owner.address && (!session.CurrentCameraObject(owner)
+                || (mapped && std::none_of(proxies.begin(), proxies.end(), [&](const ProxyHandle& entry) {
+                    return entry.handle == id && entry.index == owner.index && entry.serial == owner.serial;
+                })))) {
+                id = 0;
+                continue;
+            }
             alignas(16) unsigned char args[16]{};
             std::memcpy(args + release_at, &id, sizeof(id));
             reinterpret_cast<ProcessEvent>(dispatch)(session.Camera().address, session.View(Session::Stop).address, args);
@@ -103,6 +134,7 @@ struct StateModifier : CameraEvent {
     }
     bool Apply(Session& session) {
         if (!dispatch || !state_count || Active()) return false;
+        owners = {};
         for (size_t i = 0; i < state_count; ++i) {
             if (!session.ViewCurrent()) { Release(session); return false; }
             alignas(16) auto args = parameters;
@@ -114,6 +146,19 @@ struct StateModifier : CameraEvent {
                 return false;
             }
             handles[i] = id;
+        }
+        std::vector<ProxyHandle> proxies;
+        const auto type = session.player_.types.find("SPCameraProxyComponent");
+        if (type != session.player_.types.end() && session.CurrentCameraObject(type->second) && ProxyHandles(session, &proxies)) {
+            for (const auto& entry : proxies) {
+                if (!entry.handle || !entry.serial) continue;
+                const auto it = std::find(handles.begin(), handles.end(), entry.handle);
+                ui_capture::Slot slot{};
+                ui_capture::Object object{};
+                if (it != handles.end() && session.GetObject(entry.index, &slot, &object)
+                    && slot.serial == entry.serial && session.IsA(object.type, type->second.address))
+                    owners[it - handles.begin()] = {slot.object, entry.index, slot.serial, object.type};
+            }
         }
         return true;
     }
