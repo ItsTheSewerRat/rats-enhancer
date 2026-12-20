@@ -6,6 +6,12 @@
 #include <string_view>
 
 namespace silverpalace::photos {
+inline bool LocalCloudFile(DWORD attributes, DWORD tag) {
+    constexpr DWORD unavailable = FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_OPEN |
+                                  FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | FILE_ATTRIBUTE_DIRECTORY;
+    return !(attributes & unavailable) && (tag & ~0xF000u) == IO_REPARSE_TAG_CLOUD;
+}
+
 // Changes only. Never enumerate or convert a player's existing album.
 class Watch {
     HANDLE directory = INVALID_HANDLE_VALUE;

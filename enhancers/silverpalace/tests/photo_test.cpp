@@ -5,6 +5,7 @@
 #include <fstream>
 #include <string>
 #include <thread>
+#include <type_traits>
 #include <vector>
 #include <windows.h>
 
@@ -57,20 +58,38 @@ int main() {
         worker.join();
         assert(!first.Take(250,&output) && !invalid.Active(250));
         assert(next.Take(250,&output) && output.pixels.front().b == 2);
-        assert(!next.Take(251,&output) && !stale.Take(16000,&output));
+        assert(!next.Take(251,&output) && stale.Active(16000) && !stale.Take(31000,&output));
     }
-    bool ambiguous = true;
     const Nits alternate{250,1200};
-    assert(Select({nits,nits,{}},0,&ambiguous) == nits && !ambiguous);
-    assert(Select({Nits{},nits,{}},0) == nits);
-    assert(!Select({nits,alternate,{}},0,&ambiguous).Valid() && ambiguous);
-    assert(Select({nits,alternate,{}},2) == alternate);
-    assert(!Select({nits,alternate,{}},3).Valid());
-    assert(Eligible(true,true,nits));
-    assert(!Eligible(false,true,nits));
-    assert(!Eligible(true,false,nits));
-    assert(!Eligible(true,true,{0,800}));
-    assert(!Eligible(true,true,{200,80}));
+    int profile = 1;
+    std::array<Nits,3> values{nits, Nits{0,800}, alternate};
+    const auto read = [&](std::string_view section, std::string_view key, auto& value) {
+        if (section == "renodx") {
+            assert(key == "SelectedProfile");
+            value = static_cast<std::remove_reference_t<decltype(value)>>(profile);
+            return profile != -1;
+        }
+        assert(section.starts_with("renodx-preset") && section.back() >= '1' && section.back() <= '3');
+        auto pair = values[section.back()-'1'];
+        value = static_cast<std::remove_reference_t<decltype(value)>>(key == "ToneMapGameNits" ? pair.white : pair.peak);
+        return value != 0;
+    };
+    assert(Settings(read).nits == nits && !Settings(read).fallback);
+    profile = 3;
+    assert(Settings(read).nits == alternate && !Settings(read).fallback);
+    profile = 2;
+    assert((Settings(read).nits == Nits{203,800} && Settings(read).fallback));
+    profile = 4;
+    assert(Settings(read).nits == nits && Settings(read).fallback);
+    profile = -1;
+    values = {};
+    assert((Settings(read).nits == Nits{203,1000} && Settings(read).fallback));
+    values[0] = {260,0};
+    assert((Settings(read).nits == Nits{260,1000}));
+    assert(LocalCloudFile(FILE_ATTRIBUTE_REPARSE_POINT, IO_REPARSE_TAG_CLOUD_4));
+    assert(!LocalCloudFile(FILE_ATTRIBUTE_OFFLINE, IO_REPARSE_TAG_CLOUD));
+    assert(!LocalCloudFile(0, IO_REPARSE_TAG_SYMLINK));
+    assert(!LocalCloudFile(0, IO_REPARSE_TAG_MOUNT_POINT));
     const auto dir = fs::temp_directory_path() / (L"silverpalace-photo-" + std::to_wstring(GetCurrentProcessId()));
     assert(fs::create_directory(dir));
     const auto album = dir / "Screenshots" / "WindowsClient";
@@ -111,7 +130,7 @@ int main() {
     Frame frame;
     Preview preview;
     Capture(exr,1.f);
-    assert(Prepare(exr,nits,&frame,&preview) == Result::sdr && preview.pixels.empty());
+    assert(Prepare(exr,nits,&frame,&preview) == Result::ready && !preview.pixels.empty());
     assert(Prepare(dir / "photo.png",nits,&frame,&preview) == Result::unsupported);
     Capture(exr,4.f);
     assert(Prepare(exr,nits,&frame,&preview) == Result::ready);

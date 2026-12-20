@@ -128,9 +128,6 @@ void Init(reshade::api::effect_runtime* runtime) {
         bool export_photos = true;
         rats::config::Get(kConfigSection, photo_mode::enabled_key, export_photos);
         photo_mode::enabled.store(export_photos);
-        int preset = 0;
-        rats::config::Get(kConfigSection, photo_mode::preset_key, preset);
-        photo_mode::preset.store(std::clamp(preset, 0, 3));
         bool enabled = true;
         rats::config::Get(kConfigSection, "CVar.EditorEnabled", enabled);
         editor_enabled.store(enabled);

@@ -3,10 +3,8 @@ namespace photo_mode {
 using namespace reshade::api;
 namespace fs = std::filesystem;
 constexpr char enabled_key[] = "Photo.ExportPNG";
-constexpr char preset_key[] = "Photo.RenoDXPreset";
 std::atomic<bool> enabled{true}, available{};
-std::atomic<int> preset{};
-constexpr const char* sections[]{"renodx-preset1","renodx-preset2","renodx-preset3"};
+std::atomic<const char*> status{};
 
 // Check ReShade's addon identity even if the user renamed the file.
 bool RendererLoaded() {
@@ -34,15 +32,10 @@ bool RendererLoaded() {
     return false;
 }
 
-// RenoDX exposes the saved values through ReShade, but does not publish
-// the currently selected preset index. Never guess between different pairs.
-photos::Nits Settings(bool* ambiguous = nullptr) {
-    std::array<photos::Nits,3> values{};
-    for (size_t i = 0; i < values.size(); ++i) {
-        reshade::get_config_value(nullptr, sections[i], "ToneMapGameNits", values[i].white);
-        reshade::get_config_value(nullptr, sections[i], "ToneMapPeakNits", values[i].peak);
-    }
-    return photos::Select(values, preset.load(), ambiguous);
+photos::Brightness Settings() {
+    return photos::Settings([](const char* section, const char* key, auto& value) {
+        return reshade::get_config_value(nullptr, section, key, value);
+    });
 }
 
 struct Job {
@@ -60,8 +53,22 @@ DWORD WINAPI Worker(void* data) {
     const auto module = job->module;
     try {
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-        photos::CapturePhoto(job->file, job->nits, *job->preview, photos::AlbumFolder());
-    } catch (...) {}
+        using enum photos::Result;
+        const auto result = photos::CapturePhoto(job->file, job->nits, *job->preview, photos::AlbumFolder());
+        switch (result) {
+        case saved: status = "Photo saved"; break;
+        case kept_original: status = "Photo saved. Kept the original nonblank PNG"; break;
+        case exr_not_moved: status = "Could not move the EXR from the game screenshots folder"; break;
+        case busy: status = "Photo file is still in use"; break;
+        case album_unavailable: status = "Cannot watch the Pictures album. Check folder permissions"; break;
+        case unsupported: status = job->preview->Confirmed() ? "Album file or dimensions unsupported" : "Unsupported EXR capture"; break;
+        case cancelled:
+            if (job->preview->Discarded()) status = nullptr;
+            else if (current.load() == job->preview) status = "Photo request timed out or was cancelled";
+            break;
+        default: status = "Photo export failed. Check album permissions and existing files"; break;
+        }
+    } catch (...) { status = "Photo processing failed"; }
     job->preview->Cancel();
     working.store(false);
     // FreeLibraryAndExitThread does not unwind C++ objects.
@@ -117,14 +124,15 @@ void Present(command_queue*, swapchain* chain, const rect*, const rect*, uint32_
             const DWORD size = GetModuleFileNameW(nullptr, path, DWORD(std::size(path)));
             if (!size || size >= std::size(path) ||
                 !watch.Start(fs::path(path).parent_path().parent_path().parent_path() / L"Saved")) {
+                status = "Cannot watch the game screenshots folder";
                 next_check = now + 5000;
                 return;
             }
         }
         watch.Poll([&](const fs::path& file) {
             if (std::any_of(queue.begin(), queue.end(), [&](const Job& job) { return job.file == file; })) return;
-            const auto nits = Settings();
-            if (!photos::Eligible(loaded, hdr, nits)) return;
+            const auto nits = Settings().nits;
+            status = "Preparing photo preview";
             auto request = std::make_shared<photos::PreviewRequest>(now);
             queue.push_back({file, nits, request});
             if (const auto previous = current.exchange(request)) previous->Cancel();
@@ -133,12 +141,18 @@ void Present(command_queue*, swapchain* chain, const rect*, const rect*, uint32_
         if (queue.empty() || working.load()) return;
         auto job = std::make_unique<Job>(std::move(queue.front()));
         queue.pop_front();
-        if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, reinterpret_cast<LPCWSTR>(&Worker), &job->module)) return;
+        if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, reinterpret_cast<LPCWSTR>(&Worker), &job->module)) {
+            status = "Cannot start photo worker";
+            job->preview->Cancel();
+            return;
+        }
         working.store(true);
         if (HANDLE thread = CreateThread(nullptr, 0, Worker, job.get(), 0, nullptr)) {
             job.release();
             CloseHandle(thread);
         } else {
+            status = "Cannot start photo worker";
+            job->preview->Cancel();
             working.store(false);
             FreeLibrary(job->module);
         }
@@ -187,24 +201,31 @@ void Tick() {
         session.reset();
         request.reset();
     };
-    if (!available.load() || !enabled.load() || !runtime_active.load() || !request->Active(now))
+    if (!available.load() || !enabled.load() || !runtime_active.load() || !request->Active(now)) {
+        if (request->TimedOut(now))
+            status = "Photo preview timed out";
         return finish();
+    }
     if (request->AwaitingSave() || request->HasCandidate()) {
         if (now < poll) return;
         poll = now + 100;
-        const auto status = session->Album(*target);
-        if (!status) return finish();
-        shown |= status->visible;
-        saving |= status->saving;
+        const auto album = session->Album(*target);
+        if (!album) { status = "Lost the photo save callback"; return finish(); }
+        shown |= album->visible;
+        saving |= album->saving;
         if (request->HasCandidate()) {
             if (!candidate) candidate = now;
-            if (!status->visible && !status->saving && status->success && request->Confirm()) return finish();
-            if (now - candidate >= 5000) return finish();
-        } else if (shown && !status->visible && !status->saving) {
+            if (!album->visible && !album->saving && album->success && request->Confirm()) {
+                status = "Saving photo";
+                return finish();
+            }
+            if (now - candidate >= 5000) { status = "Game did not confirm the save"; return finish(); }
+        } else if (shown && !album->visible && !album->saving) {
             // Allow time for the directory notification on a fast save.
             if (!closed) closed = now;
             if (now - closed >= 1500) {
                 if (!saving) request->Discard();
+                else status = "No matching photo found in Pictures";
                 return finish();
             }
         } else {
@@ -215,18 +236,21 @@ void Tick() {
     }
     if (!session) {
         session = CreateWidgetSession(true);
-        if (!session) return finish();
+        if (!session) { status = "Cannot access photo mode"; return finish(); }
         session->BeginPhotoBinding(ui_binding_capture.get());
     }
     if (!session->Done()) {
         session->Step();
         if (!session->Done()) return;
         target = session->ActivePhoto();
-        if (!target) return finish();
+        if (!target) { status = "Cannot find the active photo screen"; return finish(); }
     }
     photos::Preview pixels;
     if (!request->Take(now, &pixels)) return;
     if (current.load() != request || session->ActivePhoto() != target ||
-        !Deliver(*session, *target, pixels) || !request->Delivered()) finish();
+        !Deliver(*session, *target, pixels) || !request->Delivered()) {
+        status = "Cannot deliver the native photo preview";
+        finish();
+    } else status = nullptr;
 }
 }

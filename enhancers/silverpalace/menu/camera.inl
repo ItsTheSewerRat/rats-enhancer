@@ -122,25 +122,16 @@ bool DrawCamera(reshade::api::effect_runtime*, const char* search) {
     if (photo_mode::available.load()) {
         rats::ui::skin::SeparatorText("Photo mode");
         bool save = photo_mode::enabled.load();
-        if (rats::ui::skin::SettingCheckbox("Save SDR, HDR and EXR photos", &save)) {
+        if (rats::ui::skin::SettingCheckbox("Enable HDR photo fix", &save)) {
             photo_mode::enabled.store(save);
             rats::config::Set(kConfigSection, photo_mode::enabled_key, save);
         }
-        ImGui::SetItemTooltip("Press Save in the photo preview to keep the SDR PNG, HDR PNG and original EXR together in the game's Pictures album.");
+        ImGui::SetItemTooltip("Press Save in the photo preview to keep the SDR PNG, HDR PNG and original EXR in Pictures.");
         if (save) {
-            bool ambiguous = false;
-            const auto nits = photo_mode::Settings(&ambiguous);
-            if (ambiguous) {
-                int preset = photo_mode::preset.load();
-                ImGui::TextUnformatted("Match your active RenoDX preset");
-                ImGui::SetNextItemWidth(-FLT_MIN);
-                if (ImGui::Combo("##photo_preset", &preset, "Select a preset\0Preset 1\0Preset 2\0Preset 3\0")) {
-                    photo_mode::preset.store(preset);
-                    rats::config::Set(kConfigSection, photo_mode::preset_key, preset);
-                }
-            }
-            if (nits.Valid()) ImGui::TextDisabled("Game white %.0f nits   Peak %.0f nits", nits.white, nits.peak);
-            else rats::ui::StatusText("Waiting for RenoDX brightness settings");
+            const auto settings = photo_mode::Settings();
+            ImGui::TextDisabled("RenoDX preset %d   Game white %.0f nits   Peak %.0f nits%s",
+                settings.profile, settings.nits.white, settings.nits.peak, settings.fallback ? " (fallback)" : "");
+            if (const auto* message = photo_mode::status.load()) rats::ui::StatusText(message);
         }
     }
     return true;

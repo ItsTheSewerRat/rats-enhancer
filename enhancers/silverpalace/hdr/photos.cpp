@@ -109,7 +109,6 @@ Result Decode(std::ifstream& file, Frame& frame, Nits nits) {
     const unsigned stride = 4 * frame.width;
     std::vector<float> pixels(16 * stride);
     Bytes packed(pixels.size()*4), delta(packed.size());
-    bool extended = false;
     for (unsigned y = 0; y < frame.height; y += 16) {
         const unsigned rows = std::min(frame.height-y, 16u);
         const unsigned bytes = rows*stride*4;
@@ -135,12 +134,11 @@ Result Decode(std::ifstream& file, Frame& frame, Nits nits) {
             for (unsigned x = 0; x < frame.width; ++x) {
                 const float r = blue[2*frame.width+x], g = blue[frame.width+x], b = blue[x];
                 if (!std::isfinite(r) || !std::isfinite(g) || !std::isfinite(b)) return Result::unsupported;
-                extended |= std::max({r,g,b}) > 1.f;
                 convert.Pixel(frame, (y+row)*frame.width+x, r, g, b);
             }
         }
     }
-    return extended ? Result::ready : Result::sdr;
+    return Result::ready;
 }
 
 // WIC handles filtering and compression. Insert a single color declaration
@@ -212,10 +210,17 @@ struct File {
     File(const File&) = delete;
     File& operator=(const File&) = delete;
 
-    bool Identify(Frame::FileId* id) const {
+    bool Identify(Frame::FileId* id, bool album = false) const {
         BY_HANDLE_FILE_INFORMATION info{};
         if (!GetFileInformationByHandle(value, &info) || info.nNumberOfLinks != 1 ||
-            (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) return false;
+            (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) return false;
+        if (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) {
+            // Cloud Files tags describe placeholders, not path redirections.
+            // Never follow a symlink, hydrate an offline file or relax EXR deletion.
+            FILE_ATTRIBUTE_TAG_INFO tag{};
+            if (!album || !GetFileInformationByHandleEx(value, FileAttributeTagInfo, &tag, sizeof(tag)) ||
+                !LocalCloudFile(tag.FileAttributes, tag.ReparseTag)) return false;
+        }
         *id = {info.dwVolumeSerialNumber, (uint64_t(info.nFileIndexHigh) << 32) | info.nFileIndexLow,
                (uint64_t(info.nFileSizeHigh) << 32) | info.nFileSizeLow,
                (uint64_t(info.ftLastWriteTime.dwHighDateTime) << 32) | info.ftLastWriteTime.dwLowDateTime};
@@ -259,7 +264,7 @@ Result SaveAlbum(const Frame& frame, const fs::path& native) {
     {
         File file(native);
         if (file.value == INVALID_HANDLE_VALUE) return Result::busy;
-        if (!file.Identify(&original)) return Result::unsupported;
+        if (!file.Identify(&original, true)) return Result::unsupported;
         if (!original.size) return Result::busy;
         check = InspectAlbum(factory.Get(), file, frame);
         if (check != Result::ready && check != Result::kept_original) return check;
@@ -273,7 +278,7 @@ Result SaveAlbum(const Frame& frame, const fs::path& native) {
     // entry or a photo which changed while WIC was encoding our SDR image.
     if (check == Result::ready) {
         Frame::FileId latest{};
-        const bool same = File(native).Identify(&latest) && latest == original;
+        const bool same = File(native).Identify(&latest, true) && latest == original;
         if (!same ||
             !ReplaceFileW(native.c_str(), sdr.c_str(), nullptr, 0, nullptr, nullptr)) {
             DeleteFileW(sdr.c_str());
@@ -291,7 +296,7 @@ Result SaveAlbum(const Frame& frame, const fs::path& native) {
 
 std::filesystem::path AlbumFolder() {
     PWSTR pictures{};
-    if (FAILED(SHGetKnownFolderPath(FOLDERID_Pictures, KF_FLAG_DEFAULT, nullptr, &pictures))) return {};
+    if (FAILED(SHGetKnownFolderPath(FOLDERID_Pictures, KF_FLAG_DONT_VERIFY, nullptr, &pictures))) return {};
     const std::filesystem::path folder(pictures);
     CoTaskMemFree(pictures);
     return folder / L"Silver Palace" / L"Photo";
@@ -319,7 +324,7 @@ Result Prepare(const std::filesystem::path& source, Nits nits, Frame* frame, Pre
     return Result::ready;
 }
 
-Result Save(const Frame& frame, const std::filesystem::path& native) {
+static Result Save(const Frame& frame, const std::filesystem::path& native) {
     if (frame.source.empty() || !Watch::AlbumName(native.filename().wstring())) return Result::unsupported;
     if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return Result::failed;
     const auto result = SaveAlbum(frame, native);
@@ -355,7 +360,7 @@ Result CapturePhoto(const fs::path& source, Nits nits, PreviewRequest& request, 
     fs::path native;
     while (request.Active(GetTickCount64())) {
         if (request.AwaitingSave()) {
-            if (!watching || !watch.Active()) return Result::failed;
+            if (!watching || !watch.Active()) return Result::album_unavailable;
             watch.Poll([&](const fs::path& file) {
                 if (!native.empty() && native != file) request.Cancel();
                 native = file;
