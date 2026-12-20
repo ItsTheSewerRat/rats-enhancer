@@ -88,6 +88,55 @@ int main() {
         }
         index.Find("Unrelated", "Unrelated", model::no_control, &candidates);
         assert(candidates.empty());
+
+        // DescribeWidget keeps the FName number separate from the base name.
+        std::unordered_map<uintptr_t, silverpalace::ui_capture::WidgetNode> tree;
+        tree[2].parent = 1;
+        tree[2].type_path = "/Script/UMG.Overlay";
+        const auto part = [&](const char* owner, const char* name, uint32_t number = 0) -> std::string_view {
+            tree[1].type_path = owner;
+            auto& node = tree[3];
+            node.parent = 2;
+            node.name = name;
+            node.binding.header.number = number;
+            index.Find(name, node.type_path, model::no_control, &candidates);
+            for (const auto i : candidates) {
+                const auto& d = model::definitions[i];
+                if (!d.extra_parts.empty() && model::MatchesPart(tree, node, d)) {
+                    assert(d.group == 8);
+                    return d.id;
+                }
+            }
+            return {};
+        };
+        for (const char* owner : {model::dialogue_owner, model::call_owner, model::call_alt_owner}) {
+            assert(part(owner, "Name") == "dialogue-speaker");
+            assert(part(owner, "Image", 277) == "dialogue-background");
+            assert(part(owner, "SPRichTextBlock_Hypertext").empty());
+            assert(part(owner, "Image", 215).empty());
+        }
+        assert(part(model::subtitle_owner, "Name", 2) == "dialogue-speaker");
+        assert(part(model::subtitle_owner, "Name", 3) == "dialogue-speaker");
+        assert(part(model::subtitle_owner, "Name", 4).empty());
+        assert(part(model::dialogue_owner, "Mask") == "dialogue-background");
+        assert(part(model::dialogue_owner, "Name_SizeSupport").empty());
+        assert(part(model::dialogue_owner, "Image", 4).empty());
+        assert(part(model::dialogue_owner, "Image_BG").empty());
+        assert(part(model::background_parts[3].owner.data(), "Img_Deco_Bg") == "dialogue-background");
+        assert(part(model::background_parts[4].owner.data(), "Img_BG") == "dialogue-background");
+        tree[2].type_path = "/Game/UI/Choices.Choices_C";
+        assert(part(model::dialogue_owner, "Name").empty());
+        assert(part(model::dialogue_owner, "Image", 277).empty());
+
+        constexpr std::string_view nav = "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_NavigationTrack/";
+        for (const std::string type : {"UMG_NavigationTrack_Default", "UMG_NavigationTrack_HookPoint",
+                                      "UMG_NavigationTrack_EnemyMark", "UMG_Navigation_TrackPanel"}) {
+            index.Find(type, std::string(nav) + type + "." + type + "_C", model::no_control, &candidates);
+            if (type != "UMG_NavigationTrack_Default") { assert(candidates.empty()); continue; }
+            assert(candidates.size() == 1);
+            const auto& markers = model::definitions[candidates.front()];
+            assert(std::string_view(markers.id) == "quest-markers" && markers.group == 2 && !*markers.child);
+        }
     }
     {
         namespace model = silverpalace::ui_widgets;

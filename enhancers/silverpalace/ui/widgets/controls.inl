@@ -93,6 +93,7 @@ bool ChildPath(const ui_capture::WidgetNode& node, const char* path) {
 }
 bool Matches(const ui_capture::WidgetNode& node, const model::Definition& definition) {
     if (!*definition.child) return node.type_path == definition.owner;
+    if (!definition.extra_parts.empty()) return model::MatchesPart(snapshot, node, definition);
     if (!ChildPath(node, definition.child) && !ChildPath(node, definition.additional_child)) return false;
     auto address = node.parent;
     for (unsigned depth = 0; address && depth < 128; ++depth) {
@@ -427,7 +428,7 @@ void Tick() {
                 if (need_focus) signal.focus = input.Focus(target.Address());
             }
             // Share signals only between parts of a single control.
-            if (definition.additional_child || instance.control == model::minimap_index || instance.control == model::radar_index)
+            if (definition.additional_child || !definition.extra_parts.empty() || instance.control == model::minimap_index || instance.control == model::radar_index)
                 element_hover[instance.control] |= signal.hover;
             if (definition.additional_child) element_focus[instance.control] |= signal.focus;
         }
