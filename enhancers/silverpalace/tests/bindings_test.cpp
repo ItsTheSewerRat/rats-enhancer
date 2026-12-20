@@ -663,6 +663,11 @@ void CheckFile(const wchar_t* path) {
     assert(!result.bone_index.empty());
     assert(!result.component_by_class.empty() && !result.socket_location.empty());
     assert(!result.actor_rotation.empty() && !result.set_relative_rotation.empty());
+    assert(!result.locomotion.empty() && !result.character_states.empty());
+    assert(!result.get_strafe.empty() && result.tps_state == 1);
+    assert(!result.special_move.empty() && result.hook_state);
+    assert(result.ascent_state && result.descent_state && result.ascent_state != result.descent_state);
+    assert(result.jump_state && result.fall_state && result.jump_state != result.fall_state && result.falling_mode);
     assert(!result.riding.empty() && !result.riding_detail.empty() && !result.current_character.empty() && !result.horse.empty());
     assert(std::find(result.view_states.begin(), result.view_states.end(), 0) == result.view_states.end());
     assert(std::set<uint8_t>(result.view_states.begin(), result.view_states.end()).size() == result.view_states.size());

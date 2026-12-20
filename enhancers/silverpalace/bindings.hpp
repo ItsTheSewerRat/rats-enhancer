@@ -76,6 +76,9 @@ struct Bindings {
     bool mesh_dither_options = false;
     std::vector<uintptr_t> add_view, remove_view, zoom_info, mesh_part, socket_exists;
     std::vector<uintptr_t> component_by_class, actor_rotation, set_relative_rotation, socket_location;
+    std::vector<uintptr_t> locomotion, character_states, get_strafe, special_move;
+    uint8_t tps_state = 0, hook_state = 0, ascent_state = 0, descent_state = 0;
+    uint8_t jump_state = 0, fall_state = 0, falling_mode = 0;
     std::vector<uintptr_t> riding, riding_detail, current_character, horse;
     std::vector<uintptr_t> bone_index;
     uint8_t high_priority_view_tag = 0;
@@ -123,6 +126,9 @@ struct Bindings {
         add_view.clear(); remove_view.clear(); zoom_info.clear(); view_states = {}; view_tag = 0;
         mesh_part.clear(); socket_exists.clear();
         component_by_class.clear(); actor_rotation.clear(); set_relative_rotation.clear(); socket_location.clear();
+        locomotion.clear(); character_states.clear(); get_strafe.clear(); special_move.clear();
+        tps_state = hook_state = ascent_state = descent_state = 0;
+        jump_state = fall_state = falling_mode = 0;
         riding.clear(); riding_detail.clear(); current_character.clear(); horse.clear();
         bone_index.clear();
         high_priority_view_tag = dither_reason = 0;
@@ -153,6 +159,13 @@ struct Bindings {
                 && named(i, "ECameraIgnoreDitherReason::CameraDebugger"))
                 dither_reason = static_cast<uint8_t>(words[i+1]);
             if (words[i+1] && words[i+1] <= 255 && data.Contains(words[i])) {
+                if (named(i, "ETPSOrStrafeState::TPS")) tps_state = static_cast<uint8_t>(words[i+1]);
+                if (named(i, "ECharacterSpecialMoveState::CS_SM_HookMove")) hook_state = static_cast<uint8_t>(words[i+1]);
+                if (named(i, "ECharacterSpecialMoveState::CS_SM_RapidAscent")) ascent_state = static_cast<uint8_t>(words[i+1]);
+                if (named(i, "ECharacterSpecialMoveState::CS_SM_RapidDescent")) descent_state = static_cast<uint8_t>(words[i+1]);
+                if (named(i, "ECharacterSpecialMoveState::CS_SM_JumpUp")) jump_state = static_cast<uint8_t>(words[i+1]);
+                if (named(i, "ECharacterSpecialMoveState::CS_SM_EnterFall")) fall_state = static_cast<uint8_t>(words[i+1]);
+                if (named(i, "MOVE_Falling")) falling_mode = static_cast<uint8_t>(words[i+1]);
                 constexpr std::array states{
                     "EModifyCameraStateAvailableEPID::VELOCITY_EXPLORE",
                     "EModifyCameraStateAvailableEPID::EXPLORE_STRAFE",
@@ -209,6 +222,14 @@ struct Bindings {
             const bool remove = named(i, "StopStateEntryPointModify") && nearby("ResetAllCameraState")
                 && nearby("UnMarkResetCameraRotation");
             std::vector<uintptr_t>* view_method = nullptr;
+            if (named(i, "Qm_IsCharacterInNormalLocomotion") && nearby("Qm_HasCurrentCharacter") && nearby("QuickGetOffVehicle"))
+                view_method = &locomotion;
+            if (named(i, "GetCharacterSpecialMoveState") && nearby("GetCharacterSocketTransform") && nearby("GetCharacterWalkMode"))
+                view_method = &special_move;
+            if (named(i, "K2_HasCharacterStatesComponent") && nearby("K2_GetActiveTPSOrStrafeState") && nearby("K2_GetLockedScreenPosition"))
+                view_method = &character_states;
+            if (named(i, "K2_GetActiveTPSOrStrafeState") && nearby("K2_HasCharacterStatesComponent") && nearby("K2_GetLockedScreenPosition"))
+                view_method = &get_strafe;
             if (named(i, "Vr_IsRidingState") && nearby("Vr_IsVehicleInFloatState")) view_method = &riding;
             if (named(i, "Vr_GetRidingStateDetail") && nearby("Vr_GetRidingTransitionState")) view_method = &riding_detail;
             if (named(i, "Ca_GetCurrentCharacter") && nearby("Ca_GetCurrentCharacterID")) view_method = &current_character;

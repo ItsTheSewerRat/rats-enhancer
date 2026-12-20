@@ -48,7 +48,7 @@ struct PlayerView {
     Id view_pose{};
     bool body_ready = false;
     bool HasOverrides() const {
-        return !view_actor.empty() || !edits.empty();
+        return !view_actor.empty() || !edits.empty() || movement.applied.has_value();
     }
     Event event = nullptr;
     const char* issue = nullptr;
@@ -463,9 +463,25 @@ struct PlayerView {
     }
 
     struct Movement {
-        Id root{};
-        uintptr_t velocity = 0, location = 0, rotation = 0;
+        Id root{}, role{}, bridge{}, normal{}, has_states{}, get{}, turn{}, info{}, special{};
+        Id mesh{}, locomotion{};
+        uintptr_t input = 0, last_input = 0, velocity = 0, location = 0, rotation = 0, relative = 0;
+        uintptr_t mode = 0;
+        uint8_t tps = 0, hook = 0, ascent = 0, descent = 0;
+        uint8_t jump = 0, fall = 0, falling = 0;
+        bool ready = false;
+        double landing = 0, original = 0;
+        double landing_pose = 0., last_heading = 0.;
+        double input_tail = 0., stop_hold = 0., normal_grace = 0.;
+        bool moving = false;
+        FirstPerson::Shoulder shoulder;
+        std::optional<double> applied, forward;
+        Name left = 0, right = 0;
+        int sector = -1;
+        double pivot = 0., sway = 0.;
+        std::optional<Vec> previous_root;
     } movement;
+
     bool Methods(Session& s, const engine::Bindings& bindings) {
         const auto method = [&](Id* id, const char* name, const std::vector<uintptr_t>& entries,
                                 uint16_t extent, std::initializer_list<std::tuple<const char*, const char*, int, int>> args) {
@@ -492,6 +508,30 @@ struct PlayerView {
                       {{"InSocketName","NameProperty",0,8},{"ReturnValue","StructProperty",8,24}});
         if (!method(&actor_rotation, "K2_GetActorRotation", bindings.actor_rotation, 24,
                     {{"ReturnValue","StructProperty",0,24}})) actor_rotation = {};
+        auto& m = movement;
+        // The game's special movement monitor runs independently of TPS.
+        if ((bindings.hook_state || bindings.ascent_state || bindings.descent_state || bindings.jump_state || bindings.fall_state)
+            && (method(&m.special, "GetCharacterSpecialMoveState", bindings.special_move, 1,
+                {{"ReturnValue","EnumProperty",0,1}}) || method(&m.special, "GetCharacterSpecialMoveState",
+                bindings.special_move, 1, {{"ReturnValue","ByteProperty",0,1}}))) {
+            m.hook = bindings.hook_state;
+            m.ascent = bindings.ascent_state;
+            m.descent = bindings.descent_state;
+            m.jump = bindings.jump_state;
+            m.fall = bindings.fall_state;
+        }
+        // FHitResult varies between engine versions. Verify the whole
+        // parameter block, including the out parameter, before dispatch.
+        const auto turn = s.player_.types.find("K2_SetRelativeRotation");
+        const auto* hit = turn != s.player_.types.end() && s.CurrentCameraObject(turn->second)
+            ? FirstPerson::Field(s.Properties(turn->second.address), "SweepHitResult", "StructProperty", 0, 504) : nullptr;
+        m.ready = bindings.tps_state && hit && (hit->flags & 0x100) && hit->offset == 32
+            && method(&m.turn, "K2_SetRelativeRotation", bindings.set_relative_rotation, 33 + hit->size,
+                      {{"NewRotation","StructProperty",0,24},{"bSweep","BoolProperty",24,1},
+                       {"SweepHitResult","StructProperty",32,hit->size},{"bTeleport","BoolProperty",32+hit->size,1}})
+            && method(&m.normal, "Qm_IsCharacterInNormalLocomotion", bindings.locomotion, 1, {{"ReturnValue","BoolProperty",0,1}})
+            && method(&m.has_states, "K2_HasCharacterStatesComponent", bindings.character_states, 1, {{"ReturnValue","BoolProperty",0,1}})
+            && method(&m.get, "K2_GetActiveTPSOrStrafeState", bindings.get_strafe, 1, {{"ReturnValue","EnumProperty",0,1}});
         return method(&exists, "DoesSocketExist", bindings.socket_exists, 9,
                       {{"InSocketName","NameProperty",0,8},{"ReturnValue","BoolProperty",8,1}});
     }
@@ -540,6 +580,192 @@ struct PlayerView {
         return mesh.address && (s.CurrentCameraObject(mesh, actor.address)
             || (avatar.address && s.CurrentCameraObject(avatar, actor.address) && s.CurrentCameraObject(mesh, avatar.address)));
     }
+    void BindMovement(Session& s, const engine::Bindings& bindings) {
+        BindRoot(s);
+        auto& m = movement;
+        if (mount.state.address) return;
+        if (m.special.address) {
+            m.info = GameSystem(s, "SPCharacterInfoFacade");
+            if (!CanCall(s,m.info,m.special)) m.info = {};
+        }
+        // JumpUp and EnterFall can be brief. MovementMode covers the rest of the arc.
+        if (bindings.falling_mode) {
+            m.locomotion = Identity(s, s.ObjectField(actor.address, s.Properties(actor.type), "CharacterMovement"));
+            if (m.locomotion.address && s.CurrentCameraObject(m.locomotion, actor.address)) {
+                const auto& fields = s.Properties(m.locomotion.type);
+                const auto* mode = FirstPerson::Field(fields, "MovementMode", "ByteProperty", 1, 0x100000);
+                if (!mode) mode = FirstPerson::Field(fields, "MovementMode", "EnumProperty", 1, 0x100000);
+                if (mode) {
+                    m.mode = m.locomotion.address + mode->offset;
+                    m.falling = bindings.falling_mode;
+                }
+            }
+        }
+        m.input = VectorField(s, actor, "ControlInputVector");
+        m.last_input = VectorField(s, actor, "LastControlInputVector");
+        if (!m.ready || !m.root.address) return;
+        // A modular body can sit under the character's main skeletal mesh.
+        // Rotate that mesh only if it is actually an ancestor of this body.
+        m.mesh = body;
+        const auto main = s.ObjectField(actor.address, s.Properties(actor.type), "Mesh");
+        auto part = body;
+        for (int i = 0; main && part.address && part.address != m.root.address && i < 8; ++i) {
+            if (!LocalMesh(s, part)) break;
+            if (part.address == main) { m.mesh = part; break; }
+            part = Identity(s, s.ObjectField(part.address, s.Properties(part.type), "AttachParent"));
+        }
+        if (m.mesh == m.root || !LocalMesh(s, m.mesh) || !CanCall(s, m.mesh, m.turn)) return;
+        m.relative = VectorField(s, m.mesh, "RelativeRotation");
+        if (!m.relative) return;
+        if (CanCall(s, body, exists)) {
+            for (auto index : {ThighL, ClavicleL}) {
+                if (!HasSocket(names[index]) || !HasSocket(names[index+1])) continue;
+                m.left = names[index];
+                m.right = names[index+1];
+                break;
+            }
+        }
+        m.role = RoleManager(s);
+        m.bridge = Component(s, actor, event, "SPStructComponentBridge", bindings);
+        if (CanCall(s,m.role,m.normal) && CanCall(s,m.bridge,m.has_states) && CanCall(s,m.bridge,m.get))
+            m.tps = bindings.tps_state;
+    }
+
+    // Prefer actual input to velocity so releasing or reversing a key does
+    // not wait for the movement component's acceleration to catch up.
+    std::optional<double> Travel(Session& s, double dt) {
+        auto& m = movement;
+        Vec v{};
+        const auto read = [&](uintptr_t address, double threshold) {
+            return address && s.Value(address, &v) && std::isfinite(v[0]) && std::isfinite(v[1])
+                && v[0]*v[0] + v[1]*v[1] > threshold*threshold;
+        };
+        if (read(m.input, .01) || read(m.last_input, .01)) {
+            m.input_tail = .12;
+            m.previous_root.reset();
+        } else if (m.input_tail > 0.) {
+            // Braking velocity can point along the previous key even after
+            // a quick reversal. Never treat it as another new command.
+            m.input_tail = std::max(0., m.input_tail - std::max(dt, 0.));
+            return {};
+        } else if (s.CurrentCameraObject(m.root, actor.address) && read(m.velocity, 5.)) {
+            m.previous_root.reset();
+        } else {
+            // Some moves only advance the root. Reject teleports and ignore
+            // vertical travel as well as motion of the animated neck.
+            Vec root{};
+            if (!m.location || !s.CurrentCameraObject(m.root, actor.address) || !s.Value(m.location, &root)) {
+                m.previous_root.reset();
+                return {};
+            }
+            const auto previous = std::exchange(m.previous_root, root);
+            if (!previous || !(dt > 0 && dt < .2)) return {};
+            for (int i = 0; i < 2; ++i) v[i] = root[i] - (*previous)[i];
+            const double step = std::hypot(v[0], v[1]);
+            if (!(step > 5.*dt && step < 2000.*dt)) return {};
+        }
+        return std::atan2(v[1], v[0]) / FirstPerson::radians;
+    }
+
+    bool NormalMovement(Session& s, bool airborne, double dt) {
+        auto& m = movement;
+        if (!m.tps || !s.CurrentCameraObject(m.bridge, actor.address) || !s.CurrentCameraObject(m.role)
+            || !s.CurrentCameraObject(m.normal) || !s.CurrentCameraObject(m.has_states)
+            || !s.CurrentCameraObject(m.get)) return false;
+        const auto query = [&](const Id& owner, const Id& fn) {
+            uint8_t result = 0xff;
+            event(owner.address, fn.address, &result);
+            return result;
+        };
+        if (query(m.bridge, m.has_states) != 1) return airborne && m.forward.has_value();
+        if (query(m.bridge, m.get) != m.tps) return false;
+        if (airborne) return true;
+        // The normal locomotion flag can drop during a start/stop montage.
+        // Bridge short gaps only while the same on-foot mode is confirmed.
+        if (query(m.role, m.normal) == 1) m.normal_grace = .12;
+        else m.normal_grace = std::max(0., m.normal_grace - std::max(dt, 0.));
+        return m.normal_grace > 0.;
+    }
+
+    // The animation can pivot inside the mesh independently of the capsule.
+    // Subtract only a correction that is still present on the live mesh.
+    double Pivot(Session& s, double heading, const Vec& origin, double dt) {
+        auto& m = movement;
+        if (!(m.pivot > 0.)) return 0.;
+        m.pivot = std::max(0., m.pivot - std::clamp(dt, 0., .1));
+        if (!m.left) return 0.;
+        const auto left = SocketLocation(m.left), right = SocketLocation(m.right);
+        const double x = right[0] - left[0], y = right[1] - left[1];
+        const double span = std::hypot(x, y);
+        if (!(span > 5. && span < 65. && std::abs(right[2]-left[2]) < span
+            && std::hypot(left[0]-origin[0], left[1]-origin[1], left[2]-origin[2]) < 140.)) return 0.;
+        Vec relative{};
+        const double applied = m.applied && s.Value(m.relative, &relative)
+            && std::abs(std::remainder(relative[1] - *m.applied, 360.)) <= .01 ? *m.applied - m.original : 0.;
+        double angle = std::remainder(std::atan2(-x, y) / FirstPerson::radians - heading - applied, 360.);
+        // At an exact reversal even a sub-millidegree error can change the
+        // sign of the 180-degree relative correction.
+        if (std::abs(angle) < .001) angle = 0.;
+        // Cancel large animation turns immediately, including a 180-degree
+        // change under the capsule. Filter only the remaining gait motion.
+        if (std::abs(angle) > 18.) m.pivot = std::max(m.pivot, .15);
+        const double t = std::clamp((std::abs(angle) - 8.) / 12., 0., 1.);
+        const double residual = angle * (1. - t*t*(3.-2.*t));
+        m.sway = std::lerp(m.sway, residual, 1. - std::exp(-std::clamp(dt, 0., .1) / .045));
+        if (std::abs(m.sway) < .001) m.sway = 0.;
+        const double fade = std::min(1., m.pivot / .15);
+        const double correction = (angle - m.sway) * fade*fade*(3.-2.*fade);
+        if (!m.pivot) m.sway = 0.;
+        return correction;
+    }
+
+    // Only change the visual mesh relative to its native bind rotation.
+    // The pawn, collision, locomotion state and movement speed stay native.
+    bool MeshYaw(Session& s, double offset = 0., bool* changed = nullptr) {
+        auto& m = movement;
+        offset = std::remainder(offset, 360.);
+        const bool restore = std::abs(offset) < .01;
+        if (restore && !m.applied) return true;
+        if (!s.CurrentCameraObject(actor) || !LocalMesh(s, m.mesh)) {
+            m.applied.reset();
+            return restore;
+        }
+        Vec rotation{};
+        if (!s.Value(m.relative, &rotation) || !std::all_of(rotation.begin(), rotation.end(),
+            [](double v) { return std::isfinite(v) && std::abs(v) <= 360.; })) return false;
+        // A new game-authored transform supersedes the last one we wrote.
+        if (m.applied && std::abs(std::remainder(rotation[1] - *m.applied, 360.)) > .01) m.applied.reset();
+        if (!m.applied) {
+            if (restore) return true;
+            m.original = rotation[1];
+        }
+        const double target = std::remainder(m.original + (restore ? 0. : offset), 360.);
+        if (std::abs(std::remainder(rotation[1] - target, 360.)) > .001) {
+            if (!CanCall(s, m.mesh, m.turn)) return false;
+            rotation[1] = target;
+            alignas(16) std::array<unsigned char, 512> args{};
+            std::memcpy(args.data(), &rotation, sizeof(rotation));
+            event(m.mesh.address, m.turn.address, args.data());
+            if (changed) *changed = true;
+            if (!LocalMesh(s, m.mesh) || !s.Value(m.relative, &rotation)
+                || !(std::abs(std::remainder(rotation[1] - target, 360.)) < .01)) return false;
+        }
+        if (restore) m.applied.reset();
+        else m.applied = target;
+        return true;
+    }
+    bool ResetFacing(Session& s) {
+        movement.forward.reset();
+        movement.sector = -1;
+        movement.pivot = movement.sway = 0.;
+        movement.landing_pose = 0.;
+        movement.input_tail = movement.stop_hold = movement.normal_grace = 0.;
+        movement.moving = false;
+        movement.shoulder = {};
+        movement.previous_root.reset();
+        look = {};
+        return MeshYaw(s);
+    }
     static bool FitPair(const Vec& head, const Vec& tip, const Vec& left, const Vec& right,
                         FirstPerson::Settings* result) {
         Vec up{}, mid{}, across{};
@@ -580,6 +806,7 @@ struct PlayerView {
         event(mesh ? mesh : body.address, socket_location.address, &args);
         return args.point;
     }
+    FirstPerson::Look look{};
     ULONGLONG gameplay_until = 0;
     bool collar = false;
     double handoff = 0;
@@ -594,14 +821,29 @@ struct PlayerView {
         if (!output || manager != pitch.owner.address || (output != pitch.pov && !pending)
             || !pitch.location || !pitch.fov || !s.CameraCurrent()
             || !s.CurrentCameraObject(actor) || !s.CurrentCameraObject(body) || !event) return false;
+        auto& m = movement;
+        const auto& info = m.info;
+        bool traversal = false, airborne = false;
+        if (!riding && !dismount && info.address && s.CurrentCameraObject(info)
+            && s.CurrentCameraObject(movement.special, info.type)) {
+            uint8_t state = 0;
+            event(info.address, movement.special.address, &state);
+            traversal = state && (state == m.hook || state == m.ascent || state == m.descent);
+            airborne = state && (state == m.jump || state == m.fall);
+        }
+        uint8_t mode = 0;
+        if (!riding && !dismount && !traversal && !airborne && m.mode && s.CurrentCameraObject(m.locomotion, actor.address)
+            && s.Value(m.mode, &mode)) airborne = mode == m.falling;
         const bool gameplay = !riding && !dismount && gameplay_until > GetTickCount64();
-        const bool anchored = riding || dismount || (pending && gameplay);
-        if (gameplay && ControllerPawn(s) != actor) return false;
+        const bool landing = !traversal && movement.landing > 0;
+        const bool verify_pawn = traversal || landing || gameplay;
+        if (verify_pawn && ControllerPawn(s) != actor) return false;
+        const bool anchored = riding || dismount || traversal || (landing && !gameplay) || (pending && gameplay);
         if (pending && !anchored) return false;
         if (!pitch.Matches(s, manager, pitch.pov)) {
             // Possession can switch the target between the game tick and
             // this pass. Only accept another verified target of this manager.
-            if (!dismount && !gameplay) return false;
+            if (!dismount && !traversal && !landing && !gameplay) return false;
             const auto previous = pitch;
             if (Tilt(s, actor, 0., true) || pitch.owner != previous.owner || pitch.pov != previous.pov
                 || (pending && pitch.pending != output) || !pitch.Matches(s, manager, pitch.pov)) {
@@ -633,13 +875,88 @@ struct PlayerView {
         } else if (riding && (actor != mount.rider || (mount.horse.address && !s.CurrentCameraObject(mount.horse))
                    || !mount.Active(s, event))) return false;
         const auto offset = output - pitch.pov;
-        Vec rotation{}, eye{};
+        Vec rotation{}, eye{}, facing{};
         float fov = 0;
         if (!s.Value(pitch.address + offset, &rotation) || !s.Value(pitch.location + offset, &eye)
             || !s.Value(pitch.fov + offset, &fov) || !std::isfinite(rotation[0]) || !std::isfinite(rotation[1])) return false;
         const bool sockets = location_ready && s.CurrentCameraObject(socket_location);
-        const double yaw = rotation[1];
+        std::optional<double> heading;
+        if (!riding && actor_rotation.address && s.CurrentCameraObject(actor_rotation)) {
+            event(actor.address, actor_rotation.address, &facing);
+            if (std::isfinite(facing[1]) && std::abs(facing[1]) <= 360.) heading = facing[1];
+        }
+        if (!riding && !heading && m.rotation && s.CurrentCameraObject(m.root, actor.address)
+            && s.Value(m.rotation, &facing) && std::isfinite(facing[1])) heading = facing[1];
+
+        const double degrees = std::remainder(rotation[0], 360.);
+        float aspect = 0;
+        if (degrees < FirstPerson::Look::minimum_down && pitch.aspect)
+            s.Value(pitch.aspect + offset, &aspect);
+        const auto travel = anchored || airborne ? std::nullopt : Travel(s, dt);
+        const double raw = rotation[1];
+        const double angle = travel ? std::remainder(*travel - raw, 360.) : 0.;
+        // On foot the native yaw stays authoritative for both movement and
+        // vision. Outside the free-look arc only the visible body follows.
+        const bool outside = heading && std::abs(std::remainder(raw - *heading, 360.)) > FirstPerson::yaw_limit;
         Vec origin{};
+        if (!anchored && heading && sockets && anchor && m.tps
+            && (travel || m.forward || m.applied || outside || airborne || m.landing_pose > 0.)
+            && (verify_pawn || ControllerPawn(s) == actor) && NormalMovement(s, airborne || m.landing_pose > 0., dt))
+            origin = SocketLocation(anchor);
+        bool following = false;
+        if (origin != Vec{} && std::hypot(origin[0]-eye[0], origin[1]-eye[1], origin[2]-eye[2]) < (gameplay ? 2000. : 50.)
+            && Writable(pitch.location, sizeof(Vec))) {
+            // A jump can rotate the capsule under a stationary glance. Carry
+            // the visible world heading through it, without steering the pawn
+            // or interpreting airborne momentum as a new strafe direction.
+            if (airborne && !m.forward && look.output)
+                m.forward = std::remainder(*look.output - look.last_side, 360.);
+            m.landing_pose = airborne ? .16 : std::max(0., m.landing_pose - std::clamp<double>(dt, 0., .1));
+            // A short release between keys is a single continuous turn.
+            // Only hold the visual target. New input takes effect immediately.
+            if (travel) m.stop_hold = .045;
+            else m.stop_hold = std::max(0., m.stop_hold - std::max<double>(dt, 0.));
+            const bool hold = airborne || (!travel && m.stop_hold > 0.);
+            const int sector = hold ? m.sector : travel ? (static_cast<int>(std::round(angle / 45.)) + 8) % 8 : -1;
+            // Even while holding the same shoulder, the stop or start
+            // animation can pivot inside a stationary capsule for one frame.
+            if (airborne || m.moving != travel.has_value() || sector != m.sector
+                || std::abs(std::remainder(*heading - m.last_heading, 360.)) > 12.)
+                m.pivot = .50;
+            m.last_heading = *heading;
+            if (travel && !m.moving && look.output && std::abs(m.shoulder.angle + look.last_side) > .01) {
+                // Starting after a glance or landing after turning in the air.
+                // A one-frame gap in input must not reset a blend in progress.
+                m.shoulder.angle = m.shoulder.start = -look.last_side;
+                m.shoulder.initial_speed = m.shoulder.speed;
+                m.shoulder.elapsed = 0.;
+            }
+            m.sector = sector;
+            m.moving = travel.has_value();
+            const double shoulder = m.shoulder.Update(angle, dt, hold);
+            const double torso = travel ? raw + shoulder : look.Facing(raw, m.forward.value_or(*heading) + shoulder);
+            m.forward = std::remainder(torso - shoulder, 360.);
+            bool changed = false;
+            if (MeshYaw(s, torso - *heading - Pivot(s, *heading, origin, dt), &changed)) {
+                look.Follow(raw, torso);
+                following = true;
+                // A settled pose has already contributed its socket position
+                // to the native eye. Only resample after changing the mesh.
+                const auto turned = changed ? SocketLocation(anchor) : origin;
+                if (turned != Vec{}) {
+                    for (size_t i = 0; i < 3; ++i) eye[i] += turned[i] - origin[i];
+                    origin = turned;
+                    const double reach = FirstPerson::ActorOffset(settings)[0];
+                    eye[0] += (std::cos(torso*FirstPerson::radians) - std::cos(*heading*FirstPerson::radians)) * reach;
+                    eye[1] += (std::sin(torso*FirstPerson::radians) - std::sin(*heading*FirstPerson::radians)) * reach;
+                    std::memcpy(reinterpret_cast<void*>(pitch.location), &eye, sizeof(eye));
+                }
+            }
+            if (!m.landing_pose && !travel && !m.applied && !shoulder && !m.pivot) m.forward.reset();
+        } else if (!pending && (m.forward || m.applied)) {
+            ResetFacing(s);
+        }
+        const double yaw = riding || pending || following ? raw : look.Yaw(raw, heading);
         const auto eye_at = [yaw](Vec socket, const FirstPerson::Settings& fit) {
             const auto reach = FirstPerson::ActorOffset(fit)[0];
             socket[0] += std::cos(yaw * FirstPerson::radians) * reach;
@@ -662,7 +979,7 @@ struct PlayerView {
             if (!std::isfinite(distance) || distance > 2000) return false;
             // Ignore the game's third-person pullback. Once the foot profile
             // reaches the eyes, ease between two *live* poses, never a frozen frame.
-            const bool near_eyes = !riding && !pending && distance < 6. && fov > 1 && fov < 179;
+            const bool near_eyes = !riding && !traversal && !pending && distance < 6. && fov > 1 && fov < 179;
             if (!pending && !near_eyes) handoff = 0;
             const double t = pending ? 0. : handoff * handoff * (3. - 2. * handoff);
             if (near_eyes && dt > 0 && dt < .2f)
@@ -676,8 +993,15 @@ struct PlayerView {
             }
             // On a mount, preserve the game's complete rotation and controls.
             if (pending || riding) return true;
-        } else if (gameplay && sockets && anchor) {
-            origin = SocketLocation(anchor);
+            // Cover gaps in the input state while handing off to locomotion.
+            if (traversal) movement.landing = 1.;
+            else if (landing && dt > 0) movement.landing = std::max(0., movement.landing - dt);
+        } else if ((gameplay || following) && sockets && anchor) {
+            if (landing && dt > 0) movement.landing = std::max(0., movement.landing - dt);
+            // During a lunge the camera arm can still refer to the previous
+            // pose. Correct the current frame at the live socket, even if a
+            // movement state was skipped or its last frame has already passed.
+            if (origin == Vec{} || !following) origin = SocketLocation(anchor);
             if (origin != Vec{}) {
                 // The camera pass can be a pose ahead of the visible torso.
                 // Follow the neck on the rendered copy through braking and
@@ -696,6 +1020,36 @@ struct PlayerView {
                     std::memcpy(reinterpret_cast<void*>(pitch.location), &eye, sizeof(eye));
                 }
             }
+        }
+        Vec neck{};
+        const bool stabilize = !anchored && !m.pivot && std::abs(look.last_side) > 40. && movement.location;
+        if (!stabilize) look.tracking = false;
+        if ((view_actor.empty() || gameplay) && !anchored && !stabilize && degrees >= FirstPerson::Look::minimum_down
+            && degrees <= FirstPerson::pitch_limits[1] && yaw == rotation[1]) return true;
+        if (sockets && collar) {
+            neck = anchor == names[Neck] && origin != Vec{} ? origin : SocketLocation(names[Neck]);
+            // A sequence can reuse the gameplay proxy with a distant camera.
+            if (!anchored && neck != Vec{}
+                && std::hypot(neck[0]-eye[0], neck[1]-eye[1], neck[2]-eye[2]) > 50.) return false;
+        }
+        Vec root{};
+        if (stabilize && neck != Vec{} && s.CurrentCameraObject(movement.root, actor.address)
+            && s.Value(movement.location, &root) && std::hypot(root[0]-eye[0], root[1]-eye[1], root[2]-eye[2]) < 250.) {
+            auto stable = eye;
+            look.Stabilize(&stable, root, dt);
+            if (stable != eye && Writable(pitch.location, sizeof(Vec))) {
+                eye = stable;
+                std::memcpy(reinterpret_cast<void*>(pitch.location), &eye, sizeof(eye));
+            }
+        } else look.tracking = false;
+        // A separate torso has no collar obstruction at the eye.
+        const auto limited = look.Pitch(degrees, yaw, eye, body_ready ? Vec{} : neck,
+            fov > 1 && fov < 179 ? fov : settings.fov, aspect, dt);
+        if (degrees != limited || yaw != rotation[1]) {
+            if (!Writable(pitch.address, 2 * sizeof(double))) return false;
+            rotation[0] += limited - degrees;
+            rotation[1] = yaw;
+            std::memcpy(reinterpret_cast<void*>(pitch.address), rotation.data(), 2 * sizeof(double));
         }
         return true;
     }
@@ -743,6 +1097,7 @@ struct PlayerView {
 
     void FitCamera(Session& s, FirstPerson::Settings* result) {
         const bool sockets = location_ready && CanCall(s, body, exists) && CanCall(s, body, socket_location);
+        look = {};
         collar = sockets && HasSocket(names[Neck]);
         if (!CanCall(s, actor, actor_rotation)) actor_rotation = {};
         if (body != fitted_body) {
@@ -1173,8 +1528,9 @@ struct PlayerView {
         return false;
     }
     bool Detach(Session& s) {
-        if (edits.empty()) return true;
-        if (!s.CurrentCameraObject(proxy)) { edits.clear(); return true; }
+        const bool restored = ResetFacing(s);
+        if (edits.empty()) return restored;
+        if (!s.CurrentCameraObject(proxy)) { edits.clear(); return restored; }
         if (!Entries(s)) return false;
         std::erase_if(edits, [&](const SocketEdit& edit) {
             if (!Owns(edit)) return true;
@@ -1201,7 +1557,7 @@ struct PlayerView {
                 std::memcpy(reinterpret_cast<void*>(edit.socket), &edit.before, sizeof(Name));
             return true;
         });
-        return edits.empty();
+        return edits.empty() && restored;
     }
     bool Restore(Session& s) {
         ReleaseViewBody();

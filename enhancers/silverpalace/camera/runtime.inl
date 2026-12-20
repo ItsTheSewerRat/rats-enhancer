@@ -83,6 +83,7 @@ void Load(const char* section) {
     rats::config::Get(section, camera::FirstPerson::key, enabled);
     rats::config::Get(section, camera::FirstPerson::fov_key, settings.fov);
     rats::config::Get(section, camera::FirstPerson::shadows_key, settings.head_shadows);
+    rats::config::Get(section, camera::FirstPerson::combat_key, settings.native_combat);
     settings.Clamp();
 }
 
@@ -96,7 +97,8 @@ const char* BindLook() {
     if (!error) error = third::BindPass(player.pitch);
     look_active = !error;
     if (!player.mount.rider.address)
-        report(error ? error : player.anchor == player.names[camera::PlayerView::Neck] ? "Neck camera" : "Head camera");
+        report(error ? error : !player.movement.tps ? "Body rotation unavailable"
+            : player.anchor == player.names[camera::PlayerView::Neck] ? "Neck camera" : "Head camera");
     return error;
 }
 
@@ -199,8 +201,11 @@ void Tick(bool running) {
     const auto now = GetTickCount64();
     head_shadows = settings.head_shadows;
     // Keep polling the live role even while the first-person profile is detached.
-    const bool requested = running && enabled;
-    const char* inactive = "Off";
+    const bool observe = running && enabled && settings.native_combat && session && session->Done() && session->CameraCurrent();
+    if (observe) ObserveCombat(*session, now);
+    const bool suspended = observe && settings.UseGameCamera(combat);
+    const bool requested = running && enabled && !suspended;
+    const char* inactive = !suspended ? "Off" : combat ? "Game camera in combat" : "Waiting for combat state";
     if (!requested) dismount_until = 0;
     if (!previous.empty() && session && session->Done() && (!running || now >= next_restore)) {
         std::erase_if(previous, [&](auto& old) { return old.Restore(*session); });
@@ -249,7 +254,8 @@ void Tick(bool running) {
     bool changed = check_owner && (player.mount != ride || !player.Current(*session));
     if (retired || (dismount_until && now >= dismount_until)) dismount_until = 0;
     const bool maintain = now >= next_maintenance;
-    const bool reconfigure = Active() && modifier.settings.fov != settings.fov;
+    const bool reconfigure = Active() && (modifier.settings.fov != settings.fov
+        || (!mounted && modifier.settings.native_combat != settings.native_combat));
     if (retired || changed || !requested || failed || releasing || reconfigure) {
         // Keep the first-person body for the first few centimetres of a pullback.
         leaving = running && !requested && !retired && Active() && !failed && !releasing;
@@ -323,7 +329,7 @@ void Tick(bool running) {
     }
     if (modifier.Active()) {
         if (!look_active || !player.pitch.Matches(*session, player.pitch.owner.address, player.pitch.pov)) {
-            BindLook();
+            if (BindLook()) player.ResetFacing(*session);
         }
         indoors = camera::PlayerView::IndoorActive(*session, player.event, engine::bindings);
         if (maintain && !entering) player.BindViewBody(*session);
@@ -332,6 +338,10 @@ void Tick(bool running) {
     }
     if (!Prepare(now, false, check_owner ? &ride : nullptr)) return;
     // Prepare may just have resolved a new camera during an ongoing fight.
+    if (settings.native_combat && !observe) {
+        ObserveCombat(*session, now);
+        if (settings.UseGameCamera(combat)) return;
+    }
     // Keep the existing third-person view during name/component discovery.
     // Only hand over the profile once the new character is ready to bind.
     third::Tick(false);
@@ -374,6 +384,7 @@ void Tick(bool running) {
         report(releasing ? "Camera restoration pending" : "Waiting for gameplay camera modifiers");
     } else {
         entering = true;
+        player.BindMovement(*session, engine::bindings);
         BindLook();
     }
     next_check = now + (failed ? 250 : 80);
@@ -407,7 +418,7 @@ void UpdateTransition(bool running, ULONGLONG now) {
     if (first || third_person) {
         auto& s = first ? *view::session : *third::session;
         if (!first) current.overrides = third::overrides;
-        else ObserveCombat(s, now);
+        else if (!view::settings.native_combat) ObserveCombat(s, now);
         current.mode = first ? ViewState::First : ViewState::Third;
         current.camera = s.Camera();
         current.pawn = first ? view::player.actor : third::pawn;
@@ -448,8 +459,9 @@ void Tick() {
     const bool running = runtime_active.load();
     const auto now = GetTickCount64();
     if (!running) third::Tick(false);
-    else if (view::enabled && (third::controlled || third::Active())) third::Tick(false);
+    else if (view::enabled && (third::controlled || third::Active())) third::Tick(!view::settings.native_combat);
     view::Tick(running);
+    // A combat handoff goes straight to vanilla, even with third-person overrides saved.
     if (running && !view::enabled) third::Tick(!view::Active() && (view::leaving || !view::player.HasOverrides()));
     UpdateTransition(running, now);
     // Runtime teardown releases the active override without changing the saved choice.

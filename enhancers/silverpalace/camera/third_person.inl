@@ -68,7 +68,7 @@ void FinishView(uintptr_t manager, float dt, uintptr_t pov) {
         } else if (manager == pitch.owner.address && pov == pitch.pov) {
             bool local = view::player.ApplyView(*view::session, manager, pov, view::modifier.settings, dt, !view::mounted && bridging);
             if (!view::mounted) {
-                if (local && (bridging)) blend = {};
+                if (local && (bridging || view::player.movement.landing > 0)) blend = {};
             } else if (local) {
                 view::last_ride = now;
             } else {

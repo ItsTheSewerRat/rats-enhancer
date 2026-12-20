@@ -7,10 +7,15 @@ bool DrawCamera(reshade::api::effect_runtime*, const char* search) {
     const std::lock_guard lock(probe::callback_mutex);
     namespace view = camera_controls::view;
     rats::ui::skin::SeparatorText("Camera view");
-    DrawFeature(FirstPerson, "Use first person during exploration and combat. Horizontal FOV stays fixed across characters.");
+    DrawFeature(FirstPerson, "On foot, look up to 85 degrees to either side. Keep looking to turn your character. Riding uses the game's movement and look range.");
     const bool first = view::enabled;
     if (first) {
         ImGui::PushID("FirstPerson");
+        if (rats::ui::skin::SettingCheckbox("Use game camera in combat", &view::settings.native_combat)) {
+            rats::config::Set(kConfigSection, camera::FirstPerson::combat_key, view::settings.native_combat);
+            view::next_check = 0;
+        }
+        ImGui::SetItemTooltip("Switch to the game's camera during combat and resume first person afterward.");
         if (rats::ui::skin::SettingCheckbox("Head and neck shadows on body", &view::settings.head_shadows))
             rats::config::Set(kConfigSection, camera::FirstPerson::shadows_key, view::settings.head_shadows);
         ImGui::SetItemTooltip("Let the head, neck, hair and accessories cast shadows on your body and clothing. The full character always casts a ground shadow.");

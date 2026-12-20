@@ -348,7 +348,7 @@ void CheckFirstPerson(bool preserved) {
             for (int i : {144,184}) assert(capture::At<float>(bone,i) == 1000.f);
             assert(capture::At<float>(bone,164) == 1000.f && capture::At<float>(bone,168) == 0.01f);
             for (int i : {156,176,192}) assert(capture::At<float>(bone,i) == 0);
-            assert(capture::At<double>(bone,120) == -89.9 && capture::At<double>(bone,128) == 89.9);
+            assert(capture::At<double>(bone,120) == -65. && capture::At<double>(bone,128) == 89.9);
             assert(!bone[196] && !bone[197]); // The capsule can face away from the torso.
             if (p[0] == reject_state) return;
             const uint64_t id = 1000ull + p[0];
@@ -369,6 +369,13 @@ void CheckFirstPerson(bool preserved) {
     assert(!view.Release(session) && view.Active());
     reject_release = false;
     assert(view.Release(session) && owned.empty() && view.Release(session));
+    // First person must leave both combat states entirely native when opted out.
+    view.settings.native_combat = true;
+    bindings.view_states[3] = 0;
+    assert(!view.Prepare(session, bindings, &flags) && view.Apply(session));
+    assert((owned == std::set<uint64_t>{1003,1004}));
+    assert(view.Release(session) && owned.empty());
+    bindings.view_states[3] = 2;
     view.settings = {105, 24, 10};
     expected = view.settings;
     assert(!view.Prepare(session, bindings, &flags) && view.Apply(session) && view.Release(session));
@@ -761,7 +768,91 @@ void CheckMeshDither() {
 
 void CheckPlayerView() {
     using Player = silverpalace::camera::PlayerView;
+    using Look = silverpalace::camera::FirstPerson::Look;
+    {
+        // Frame-rate independent ease-in and ease-out, even on a full reversal.
+        for (const int hz : {30,60,120,240}) {
+            silverpalace::camera::FirstPerson::Shoulder shoulder;
+            const double dt = 1./hz;
+            for (int i = 0; i < hz/2; ++i) shoulder.Update(-90.,dt);
+            assert(shoulder.angle == -45.);
+            assert(shoulder.Update(-112.,dt) == -45. && shoulder.Update(-114.,dt) == -45.);
+            double speed = 0;
+            for (int i = 0; i < hz/2; ++i) {
+                const double previous = shoulder.angle;
+                const double angle = shoulder.Update(-135.,dt);
+                assert(angle >= previous && angle <= 45.);
+                if (!i) assert(angle - previous < 200.*dt);
+                speed = std::max(speed, (angle - previous)/dt);
+            }
+            assert(speed < 570. && shoulder.angle == 45.);
+            for (int i = 0; i < hz/2; ++i) shoulder.Update(180.,dt);
+            assert(!shoulder.angle && !shoulder.Update(24.,dt));
+            for (double travel : {90., 0., -90., 180.}) {
+                for (int i = 0; i < hz/2; ++i) {
+                    const double before = shoulder.angle;
+                    assert(std::abs(shoulder.Update(travel,dt) - before) <= 245.*dt);
+                }
+                assert(shoulder.angle == (std::abs(travel) == 90. ? travel/2. : 0.));
+            }
+            // Retarget midway through a strafe. Braking should continue
+            // from the existing velocity, with no one-frame stop.
+            for (int i = 0; i < hz/8; ++i) shoulder.Update(90.,dt);
+            const double mid_turn = shoulder.angle;
+            assert(shoulder.speed > 150. && shoulder.Update(-90.,dt) > mid_turn);
+            for (int i = 0; i < hz/2; ++i) {
+                assert(std::abs(shoulder.Update(0.,dt,true)) <= 45.);
+            }
+            assert(shoulder.angle == -45. && shoulder.speed == 0.);
+            assert(shoulder.Update(-90.,dt) == -45.);
+        }
+    }
+    {
+        Look look;
+        constexpr double front = 0.;
+        assert(look.Yaw(25.,front) == 25.);
+        assert(look.Yaw(179.,front) == 85.);
+        assert(look.Yaw(-179.,front) == 85.);
+        assert(look.Yaw(-100.,front) == 85.);
+        assert(look.Yaw(-101.,front) == 84.);
+        look = {};
+        assert(look.Yaw(-179.,180.) == -179.);
+        assert(look.Yaw(175.,{}) == 175.);
+        look = {};
+        for (int i = 0; i <= 800; ++i)
+            assert(look.Yaw(std::remainder(double(i),360.),front) == std::min(double(i),85.));
+        assert(look.Yaw(79.,front) == 84.);
+        look = {};
+        const Player::Vec eye{106,200,90}, neck{100,200,75};
+        const auto level_limit = look.Pitch(-89.,0.,eye,neck,90.,16./9.,.016);
+        assert(level_limit == -65.);
+        const auto lean = look.Pitch(-89.,0.,eye,{107,200,75},90.,16./9.,.016);
+        assert(lean > level_limit && lean-level_limit < 1.);
+        assert(look.Pitch(-12.,85.,eye,neck,120.,16./9.,.016) == -12.);
+        assert(Look{}.Pitch(-89.,0.,eye,neck,120.,16./9.,.016) > level_limit);
+        assert(Look{}.Pitch(-89.,0.,eye,neck,90.,4./3.,.016) > level_limit);
+        assert(Look{}.Pitch(-89.,0.,eye,{},90.,0.,.016) == -65.);
+        assert(Look{}.Pitch(-64.,0.,eye,neck,90.,16./9.,.016) == -64.);
+        assert(Look{}.Pitch(89.,0.,eye,neck,90.,0.,.016) == 89.);
+        assert(Look{}.Pitch(90.,0.,eye,neck,90.,0.,.016) == 89.9);
+        assert(Look{}.Pitch(-89.,85.,eye,{106,209,87},120.,16./9.,.016) == -53.);
+        look.Yaw(85.,front);
+        auto moving = eye;
+        look.Stabilize(&moving,{100,200,0},.016);
+        moving[0] += 10;
+        moving[1] += .5;
+        look.Stabilize(&moving,{110,200,0},.016);
+        assert(moving[0] == 116 && moving[1] > 200 && moving[1] < 200.2);
+        moving[1] += 20;
+        const auto jump = moving;
+        look.Stabilize(&moving,{110,200,0},.016);
+        assert(moving == jump);
+    }
     silverpalace::camera::FirstPerson::Settings eyes{96};
+    assert(eyes.head_shadows && !eyes.UseGameCamera(true) && !eyes.UseGameCamera(std::nullopt));
+    eyes.native_combat = true;
+    assert(eyes.UseGameCamera(true) && eyes.UseGameCamera(std::nullopt) && !eyes.UseGameCamera(false));
+    eyes.native_combat = false;
     assert(Player::FitPair({0,0,0}, {0,0,12}, {4,-3,3}, {4,3,3}, &eyes));
     assert(eyes.height == 3 && eyes.forward == 4 && eyes.fov == 96);
     // Same dimensions in a rotated pose, translated away from world origin.
@@ -1043,6 +1134,482 @@ void CheckPlayerView() {
     camera_bindings.actor_rotation = {addr(99)};
     player.Methods(view,camera_bindings);
     assert(player.actor_rotation.address == addr(98));
+    {
+        Player local;
+        local.actor = player.actor;
+        auto bindings = camera_bindings;
+        bindings.component_by_class = {addr(93)};
+        bindings.tps_state = 1;
+        bindings.get_strafe = {addr(112)};
+        bindings.character_states = {addr(114)};
+        bindings.locomotion = {addr(115)};
+        bindings.set_relative_rotation = {addr(116)};
+        bindings.hook_state = 7;
+        bindings.ascent_state = 8;
+        bindings.descent_state = 9;
+        bindings.jump_state = 10;
+        bindings.fall_state = 11;
+        bindings.falling_mode = 3;
+        bindings.special_move = {addr(119)};
+        static uint8_t special = 0;
+        static double neck_x = 100;
+        static double rendered_x = 100;
+        static double pose = 0.;
+        static Player::Vec rotation{2.,0.,-1.};
+        static unsigned turns = 0, samples = 0;
+        static uint8_t mode = 1;
+        static bool normal = true;
+        local.event = +[](uintptr_t object, uintptr_t fn, void* args) {
+            const auto address = Fixture::Address;
+            auto* p = static_cast<uint8_t*>(args);
+            if (fn == address(52)) {
+                assert(object == address(31) && capture::At<uintptr_t>(p,0) == address(100));
+                const auto bridge = address(101);
+                std::memcpy(p+8, &bridge, 8);
+            } else if (fn == address(98)) {
+                assert(object == address(31));
+                std::memcpy(p,&rotation,sizeof(rotation));
+            } else if (fn == address(106)) {
+                assert(object == address(34) && !p[24] && !p[296]);
+                const auto mesh = capture::At<Player::Vec>(p,0);
+                assert(mesh[0] == 4. && mesh[2] == -2.);
+                active->Put(object+320,mesh);
+                ++turns;
+            } else if (fn == address(49)) {
+                assert(object == address(34) || object == address(126));
+                Player::Vec neck{object == address(126) ? rendered_x : neck_x,200,75};
+                const auto bone = capture::At<Player::Name>(p,0);
+                if (bone == 10001 || bone == 10002) {
+                    double mesh = 0.;
+                    assert(Read(object+328,&mesh,sizeof(mesh)));
+                    const double r = (rotation[1]+mesh+90.+pose)*silverpalace::camera::FirstPerson::radians;
+                    const double side = bone == 10001 ? -10. : 10.;
+                    neck = {100.-side*std::sin(r),200.+side*std::cos(r),20.};
+                }
+                ++samples;
+                std::memcpy(p+8, &neck, sizeof(neck));
+            } else if (fn == address(109)) {
+                assert(object == address(108));
+                p[0] = special;
+            } else if (fn == address(105)) {
+                assert(object == address(84));
+                p[0] = normal;
+            } else {
+                assert(object == address(101));
+                if (fn == address(104)) p[0] = 1;
+                else if (fn == address(102)) p[0] = mode;
+                else assert(false); // No movement state changes, even for backward input.
+            }
+        };
+        // No avatar part accessor yet. Only accept this pawn's actual mesh
+        // and only with callable skeletal/socket methods.
+        local.bone_index = Player::Identity(view,addr(122));
+        local.exists = Player::Identity(view,addr(53));
+        local.socket_location = Player::Identity(view,addr(49));
+        local.location_ready = true;
+        f.Put(addr(31)+216,addr(38));
+        assert(local.BindMainMesh(view,true));
+        f.Put(addr(31)+216,addr(34));
+        assert(local.BindMainMesh(view,false));
+        assert(!local.BindMainMesh(view,true) && local.body.address == addr(34));
+        local.bone_index = {};
+        assert(local.BindMainMesh(view,true)); // A plain scene component is insufficient.
+        f.Put(addr(31)+216,addr(124));
+        assert(!local.BindMainMesh(view,true) && local.body.address == addr(124));
+        local.bone_index = Player::Identity(view,addr(122));
+        f.Put(addr(31)+216,addr(34));
+        assert(!local.BindMainMesh(view,true));
+        f.Put(addr(31)+216,uintptr_t{});
+        local.Methods(view,bindings);
+        local.BindMovement(view,bindings);
+        assert(local.movement.tps == 1 && local.movement.turn.address == addr(106));
+        assert(local.movement.info.address == addr(108) && local.movement.hook == 7);
+        assert(local.movement.mode == addr(37)+344);
+        local.socket_location = Player::Identity(view,addr(49));
+        local.location_ready = true;
+        local.anchor = player.names[Player::Neck];
+        local.names = player.names;
+        const auto saved = local_view;
+        assert(!local.Tilt(view,local.actor,0.,true));
+        const auto frame = [&](double yaw, double distance = 15.) {
+            const Player::Vec eye{100,200,75+distance};
+            std::memcpy(local_view.data()+112,&eye,sizeof(eye));
+            std::memcpy(local_view.data()+144,&yaw,sizeof(yaw));
+            assert(local.ApplyView(view,manager_address,manager_address+112,{},.016f));
+            return capture::At<double>(local_view.data(),144);
+        };
+        const auto mesh_yaw = [&] {
+            double value = 0;
+            assert(Read(addr(34)+328,&value,sizeof(value)));
+            return value;
+        };
+        // At rest every extra degree past the stop turns the body. Reverse
+        // immediately, then enter W or S without a camera or movement snap.
+        for (const double sign : {-1.,1.}) {
+            for (const double direction : {-1.,1.}) {
+                assert(local.Detach(view));
+                rotation[1] = 0.;
+                f.Put(addr(31)+184,Player::Vec{});
+                for (int i = 0; i <= 850; ++i) {
+                    const double raw = std::remainder(sign*i,360.);
+                    assert(frame(raw) == raw);
+                    assert(std::abs(std::remainder(raw-mesh_yaw()-90.,360.) - sign*std::min(i,85)) < .01);
+                }
+                const double yaw = sign*129.;
+                assert(frame(yaw) == yaw && mesh_yaw() == sign*45.-90.);
+                assert(local.look.last_side == sign*84.);
+                // Looking past the shoulder already turned the visual body.
+                // Jumping may turn the capsule and briefly leave normal motion.
+                normal = false;
+                f.Put(addr(36)+296,Player::Vec{0,80,440});
+                for (auto state : {bindings.jump_state, bindings.fall_state}) {
+                    special = state;
+                    rotation[1] = state == bindings.jump_state ? yaw : -yaw;
+                    assert(frame(yaw) == yaw && local.look.last_side == sign*84.);
+                    assert(std::abs(std::remainder(rotation[1]+mesh_yaw()+90.-sign*45.,360.)) < .01);
+                }
+                special = 0;
+                f.Put(addr(37)+344,bindings.falling_mode);
+                for (int i = 0; i < 10; ++i) {
+                    rotation[1] += 3.;
+                    assert(frame(yaw) == yaw && local.look.last_side == sign*84.);
+                    assert(std::abs(std::remainder(rotation[1]+mesh_yaw()+90.-sign*45.,360.)) < .01);
+                }
+                f.Put(addr(37)+344,uint8_t{0});
+                f.Put(addr(36)+296,Player::Vec{});
+                rotation[1] = 0.;
+                assert(frame(yaw) == yaw && mesh_yaw() == sign*45.-90.);
+                normal = true;
+                const double r = yaw * silverpalace::camera::FirstPerson::radians;
+                const Player::Vec travel{direction*std::cos(r),direction*std::sin(r),0.};
+                f.Put(addr(31)+184,travel);
+                rotation[1] = std::remainder(yaw+(direction < 0 ? 180. : 0.),360.);
+                double previous = sign*84.;
+                for (int i = 0; i < 30; ++i) {
+                    assert(frame(yaw) == yaw);
+                    const auto side = std::remainder(yaw-rotation[1]-mesh_yaw()-90.,360.);
+                    assert(std::abs(side) <= std::abs(previous) && std::abs(side-previous) < 10.);
+                    previous = side;
+                }
+                assert(std::abs(previous) < .01);
+            }
+        }
+        assert(local.Detach(view));
+        rotation[1] = 0.;
+        f.Put(addr(31)+184,Player::Vec{});
+        turns = 0;
+        // Simulate the authored 90/180 degree turn on top of a changing
+        // capsule. The visual rotation must not feed back into the next sample.
+        local.movement.left = 10001;
+        local.movement.right = 10002;
+        // Brief gaps between taps must not expose the native turn, restart
+        // the shoulder blend or follow a stale, opposite braking velocity.
+        rotation[1] = 90.;
+        double previous_torso = 0.;
+        for (int i = 0; i < 60; ++i) {
+            normal = i % 4 < 2;
+            pose = normal ? 0. : -90.;
+            f.Put(addr(31)+184,Player::Vec{0., normal ? 1. : 0., 0.});
+            f.Put(addr(36)+296,Player::Vec{0.,-80.,0.});
+            assert(frame(0.) == 0.);
+            const double visible = std::remainder(rotation[1]+mesh_yaw()+90.+pose,360.);
+            assert(visible >= previous_torso - .01 && visible - previous_torso < 5.);
+            previous_torso = visible;
+        }
+        assert(std::abs(previous_torso - 45.) < .01);
+        pose = 0.;
+        normal = true;
+        // Repeat after the steady-state pose sampler has gone idle.
+        f.Put(addr(31)+184,Player::Vec{0.,1.,0.});
+        for (int i = 0; i < 50; ++i) frame(0.);
+        assert(local.movement.pivot == 0.);
+        pose = -90.;
+        f.Put(addr(31)+184,Player::Vec{});
+        frame(0.);
+        assert(std::abs(rotation[1]+mesh_yaw()+90.+pose-45.) < .01);
+        pose = 0.;
+        f.Put(addr(31)+184,Player::Vec{});
+        f.Put(addr(36)+296,Player::Vec{});
+        for (int i = 0; i < 24; ++i) {
+            frame(0.);
+            const double visible = std::remainder(rotation[1]+mesh_yaw()+90.,360.);
+            assert(visible <= previous_torso + .01 && previous_torso - visible < 5.);
+            previous_torso = visible;
+        }
+        assert(std::abs(previous_torso) < .01 && local.Detach(view));
+        local.gameplay_until = 0;
+        local.look = {};
+        f.Put(addr(31)+184,Player::Vec{});
+        std::copy(saved.begin(),saved.end(),local_view.begin());
+        rotation[1] = 0.;
+        // Strafe, stop facing forward, then jump without directional input.
+        // The airborne animation can turn inside the mesh even if the pawn
+        // is still facing sideways, or reset the mesh during a half-turn.
+        for (const double sign : {-1.,1.}) {
+            assert(frame(0.) == 0.);
+            rotation[1] = sign*90.;
+            f.Put(addr(31)+184,Player::Vec{0.,sign,0.});
+            for (int i = 0; i < 30; ++i) frame(0.);
+            f.Put(addr(31)+184,Player::Vec{});
+            for (int i = 0; i < 50; ++i) frame(0.);
+            assert(std::abs(rotation[1]+mesh_yaw()+90.) < .01);
+            normal = false;
+            special = bindings.jump_state;
+            for (int i = 0; i < 52; ++i) {
+                if (i == 4) {
+                    f.Put(addr(37)+344,bindings.falling_mode);
+                    special = 0;
+                }
+                if (i == 7) f.Put(addr(34)+328,-90.);
+                rotation[1] = sign*(i < 9 ? 90. : 180.);
+                pose = sign*(i < 6 ? -90. : 180.);
+                assert(frame(0.) == 0.);
+                assert(std::abs(std::remainder(rotation[1]+mesh_yaw()+90.+pose,360.)) < .01);
+            }
+            f.Put(addr(37)+344,uint8_t{0});
+            for (int i = 0; i < 16; ++i) {
+                normal = i >= 3;
+                pose = i < 6 ? sign*180. : 0.;
+                assert(frame(0.) == 0.);
+                assert(std::abs(std::remainder(rotation[1]+mesh_yaw()+90.+pose,360.)) < .01);
+            }
+            rotation[1] = 0.;
+            assert(local.Detach(view));
+        }
+        // A running jump carries its shoulder through the air. Landing
+        // directly into the opposite strafe retargets from the live pose.
+        rotation[1] = -90.;
+        f.Put(addr(31)+184,Player::Vec{0.,-1.,0.});
+        for (int i=0; i<32; ++i) frame(0.);
+        special = bindings.jump_state;
+        normal = false;
+        for (int i=0; i<22; ++i) {
+            pose = i < 10 ? 180. : 0.;
+            rotation[1] = 90.;
+            assert(frame(0.) == 0.);
+            assert(std::abs(std::remainder(rotation[1]+mesh_yaw()+90.+pose+45.,360.)) < .01);
+        }
+        special = 0;
+        f.Put(addr(31)+184,Player::Vec{0.,1.,0.});
+        double last = -45.;
+        for (int i=0; i<32; ++i) {
+            normal = i >= 3;
+            assert(frame(0.) == 0.);
+            const double visible = std::remainder(rotation[1]+mesh_yaw()+90.,360.);
+            assert(visible >= last - .01 && visible - last < 6.);
+            last = visible;
+        }
+        assert(std::abs(last-45.) < .01 && local.Detach(view));
+        rotation[1] = 0.;
+        // Going straight into a reversal or strafe can produce a delayed
+        // turn in the pose. Only the gradual shoulder adjustment may show.
+        for (double direction : {180., -90., 90.}) {
+            f.Put(addr(31)+184,Player::Vec{1.,0.,0.});
+            for (int i = 0; i < 45; ++i) frame(0.);
+            double previous = 0.;
+            for (int i = 0; i < 72; ++i) {
+                const double target = i < 36 ? direction : 0.;
+                // Simulate the movement vector arriving a frame late.
+                const auto r = (i >= 1 && i <= 36 ? direction : 0.) * silverpalace::camera::FirstPerson::radians;
+                f.Put(addr(31)+184,Player::Vec{std::cos(r),std::sin(r),0.});
+                rotation[1] = target;
+                pose = i < 8 ? -direction : i >= 36 && i < 44 ? direction : 0.;
+                assert(frame(0.) == 0.);
+                const auto visible = std::remainder(rotation[1]+mesh_yaw()+90.+pose,360.);
+                assert(std::abs(visible - previous) < 4.);
+                previous = visible;
+            }
+            assert(std::abs(previous) < .01 && local.Detach(view));
+        }
+        f.Put(addr(31)+184,Player::Vec{});
+        turns = 0;
+        for (double start : {90.,-90.,180.,-180.}) {
+            assert(frame(0.) == 0.);
+            rotation[1] = start;
+            const double r = start*silverpalace::camera::FirstPerson::radians;
+            f.Put(addr(31)+184,Player::Vec{std::cos(r),std::sin(r),0.});
+            for (int i = 0; i < 12; ++i) {
+                pose = (i < 9 ? -start : 0.);
+                assert(frame(0.) == 0.);
+                const double visible = rotation[1]+mesh_yaw()+90.+pose;
+                assert(std::abs(std::remainder(visible-local.movement.shoulder.angle,360.)) < .01);
+            }
+            assert(local.Detach(view));
+            f.Put(addr(31)+184,Player::Vec{});
+            rotation[1] = 0.;
+        }
+        turns = 0;
+        // Feed the rendered yaw back as input. The capsule turns toward
+        // travel every frame, but the animated mesh must face independently.
+        local.look = {};
+        assert(frame(0.) == 0.);
+        for (auto [travel, torso] : {std::pair{-90.,-45.}, {90.,45.}, {180.,0.},
+                                    {-135.,45.}, {135.,-45.}, {-45.,-45.}, {45.,45.}}) {
+            const double angle = travel * silverpalace::camera::FirstPerson::radians;
+            f.Put(addr(31)+184,Player::Vec{std::cos(angle),std::sin(angle),0.});
+            double yaw = 0.;
+            for (int i = 0; i < 120; ++i) {
+                rotation[1] = std::remainder(yaw + travel,360.);
+                yaw = frame(yaw);
+                assert(yaw == 0. && rotation[1] == travel);
+                if (i >= 25) assert(std::abs(std::remainder(rotation[1]+mesh_yaw()+90.-torso,360.)) < .01);
+            }
+        }
+        // Once settled, an unchanged pose does not need another setter call.
+        assert(turns > 0 && turns < 7*26);
+        const auto settled_turns = turns;
+        const auto settled = samples;
+        frame(0.);
+        assert(samples == settled+1 && turns == settled_turns);
+        f.Put(addr(31)+184,Player::Vec{-1.,0.,0.});
+        rotation[1] = 180.;
+        for (int i = 0; i < 20; ++i) frame(0.);
+        assert(mesh_yaw() == 90.);
+        assert(frame(115.) == 115.);
+        assert(local.Detach(view) && mesh_yaw() == -90.);
+        // Backpedal across the world yaw seam and keep dragging past each
+        // shoulder. Neither the capsule nor a hidden native orbit can spin us.
+        for (const double sign : {-1., 1.}) {
+            const double start = sign * 170.;
+            rotation[1] = start;
+            f.Put(addr(31)+184,Player::Vec{});
+            assert(frame(start) == start);
+            for (int i = 0; i <= 420; ++i) {
+                const double raw = std::remainder(start + sign*i, 360.);
+                rotation[1] = std::remainder(raw + 180., 360.);
+                const double r = rotation[1] * silverpalace::camera::FirstPerson::radians;
+                f.Put(addr(31)+184,Player::Vec{std::cos(r),std::sin(r),0.});
+                const auto shown = frame(raw);
+                assert(shown == raw);
+                assert(std::abs(std::remainder(rotation[1]+mesh_yaw()+90.-shown,360.)) < .01);
+            }
+            assert(local.Detach(view) && mesh_yaw() == -90.);
+        }
+        rotation[1] = 0.;
+        f.Put(addr(31)+184,Player::Vec{});
+        assert(frame(0.) == 0.);
+        mode = 2; // The player actually aims.
+        f.Put(addr(31)+184,Player::Vec{1.,0.,0.});
+        const auto prior = turns;
+        assert(frame(110.) == 85.);
+        mode = 3;
+        assert(frame(120.) == 85.);
+        mode = 1;
+        normal = false;
+        assert(frame(140.) == 85.);
+        normal = true;
+        assert(frame(150.,300.) == 85.);
+        local.movement.tps = 0;
+        assert(frame(175.) == 85. && turns == prior);
+        local.movement.tps = 1;
+        f.Put(addr(31)+184,Player::Vec{});
+        assert(local.Detach(view));
+        f.Put(addr(36)+296,Player::Vec{0,80,0});
+        rotation[1] = 90.;
+        for (int i = 0; i < 22; ++i) assert(frame(0.) == 0.);
+        assert(mesh_yaw() == -135.);
+        f.Put(addr(36)+296,Player::Vec{});
+        // Hold forward after the capsule stops sideways. On native aim,
+        // restore our visual correction without changing gameplay state.
+        for (int i = 0; i < 22; ++i) assert(frame(0.) == 0.);
+        assert(mesh_yaw() == -180.);
+        mode = 2;
+        frame(0.);
+        assert(mesh_yaw() == -90.);
+        mode = 1;
+        // A subsequent change made by the game belongs to the game.
+        assert(local.MeshYaw(view,45.));
+        f.Put(addr(34)+328,-76.);
+        assert(local.Detach(view) && mesh_yaw() == -76.);
+        f.Put(addr(34)+328,-90.);
+        f.Put(addr(36)+272,Player::Vec{0,0,1});
+        assert(!local.Travel(view,.016));
+        f.Put(addr(36)+272,Player::Vec{1000,0,1});
+        assert(!local.Travel(view,.016));
+        f.Put(addr(36)+272,Player::Vec{999,0,1});
+        assert(local.Travel(view,.016) == 180.);
+        f.Put(addr(36)+272,Player::Vec{});
+        rotation[1] = 0.;
+        local.look = {};
+        const auto before_hook = turns;
+        // An unrelated action alone does not authorize a camera correction.
+        special = 6;
+        frame(0.,300.);
+        assert(capture::At<double>(local_view.data(),128) == 375.);
+        special = bindings.hook_state;
+        assert(frame(130.,300.) == 85.);
+        local.look = {};
+        for (neck_x = 100.; neck_x < 400.; neck_x += 10.) {
+            assert(frame(0.,300.) == 0. && turns == before_hook);
+            assert(std::abs(capture::At<double>(local_view.data(),112) - neck_x - 3.6) < .001);
+            assert(capture::At<double>(local_view.data(),128) == 79.);
+        }
+        special = 0;
+        frame(0.,300.);
+        assert(capture::At<double>(local_view.data(),128) == 79.);
+        for (int i = 0; i < 65; ++i) frame(0.,300.);
+        assert(!local.movement.landing && capture::At<double>(local_view.data(),128) == 375.);
+        local.gameplay_until = GetTickCount64() + 60000;
+        // Test the actual incoming camera endpoint during the hook blend.
+        const auto pending_hook = [&](int index) {
+            const auto actor = addr(index);
+            const Player::Vec pullback{330.,200.,300.};
+            std::memcpy(local_view.data()+208,&actor,sizeof(actor));
+            std::memcpy(local_view.data()+224,&pullback,sizeof(pullback));
+            return local.ApplyView(view,manager_address,manager_address+224,{},.016f);
+        };
+        neck_x = 100.;
+        special = bindings.hook_state;
+        assert(!pending_hook(80) && capture::At<double>(local_view.data(),224) == 330.);
+        local.BindViewBody(view);
+        assert(pending_hook(79) && capture::At<double>(local_view.data(),224) == 103.6);
+        assert(capture::At<float>(local_view.data(),280) == 0.f);
+        assert(!pending_hook(80) && capture::At<float>(local_view.data(),280) == 0.f);
+        assert(pending_hook(82) && capture::At<double>(local_view.data(),224) == 103.6);
+        local.ReleaseViewBody();
+        assert(capture::At<float>(local_view.data(),280) == 0.f);
+        for (auto state : {bindings.hook_state, bindings.ascent_state, bindings.descent_state}) {
+            special = state;
+            neck_x = 100.;
+            frame(0.,300.);
+            assert(capture::At<double>(local_view.data(),128) == 79.);
+            special = 0;
+            // Restart motion after landing, beyond the old handoff timeout.
+            f.Put(addr(31)+184,Player::Vec{1.,0.,0.});
+            for (int i = 0; i < 80; ++i) {
+                neck_x += 2.;
+                frame(0.,300.);
+                assert(std::abs(capture::At<double>(local_view.data(),112) - neck_x - 3.6) < .001);
+                assert(capture::At<double>(local_view.data(),128) == 79.);
+            }
+        }
+        // A one-frame lunge can precede the camera's native socket update.
+        f.Put(addr(31)+184,Player::Vec{});
+        neck_x = 130.;
+        frame(0.);
+        assert(std::abs(capture::At<double>(local_view.data(),112) - 133.6) < .001);
+        // The running animation can lean forward again while the native
+        // camera and source mesh are stationary. Track even small offsets.
+        f.Put(addr(34)+352,capture::Array{addr(127)+128,1,1});
+        f.Put(addr(127)+128,addr(126));
+        local.body_ready = true;
+        local.BindViewBody(view);
+        assert(local.view_pose.address == addr(126));
+        neck_x = 100.;
+        for (double lean : {0.,1.,4.,11.,17.,12.,6.,2.,0.}) {
+            rendered_x = 100.+lean;
+            frame(0.);
+            assert(std::abs(capture::At<double>(local_view.data(),112)-rendered_x-3.6) < .001);
+        }
+        local.ReleaseViewBody();
+        assert(!local.view_pose.address);
+        f.Put(addr(34)+352,capture::Array{});
+        neck_x = 130.;
+        local.gameplay_until = 0;
+        frame(0.,300.);
+        assert(capture::At<double>(local_view.data(),128) == 375.);
+        std::copy(saved.begin(),saved.end(),local_view.begin());
+    }
     const auto target = [&](int index) {
         const auto actor = addr(index);
         std::memcpy(local_view.data()+96,&actor,sizeof(actor));
@@ -1235,6 +1802,7 @@ void CheckPlayerView() {
                 if (pitch == -89.) rider_eye = capture::At<Player::Vec>(local_view.data(),112);
                 else assert(capture::At<Player::Vec>(local_view.data(),112) == rider_eye);
                 assert(std::memcmp(local_view.data()+136,&native,sizeof(native)) == 0);
+                assert(!rider.movement.applied && !rider.movement.forward && !rider.look.output);
             }
         }
         rider.ReleaseViewBody();
@@ -1339,6 +1907,11 @@ void CheckPlayerView() {
     f.Put(addr(32)+144,uint32_t{29}); // An unoccupied slot still contains stale bytes.
     assert(!player.Attach(view) && player.edits.empty());
     f.Put(addr(32)+144,uint32_t{63});
+    // The battle socket profiles must also stay untouched before the handoff.
+    assert(player.Attach(view, {.native_combat=true}) && player.edits.size()==4 && player.Current(view));
+    assert(profiles[1] == player.anchor && profiles[5] == player.anchor);
+    for (int i = 8; i < 16; ++i) assert(profiles[i] == original[i]);
+    assert(player.Detach(view) && profiles == original);
     assert(player.Attach(view) && player.edits.size()==6 && !profiles[20] && !profiles[21]);
     assert(profiles[56] == 1 && profiles[57] == player.anchor);
     const auto* rates = reinterpret_cast<const unsigned char*>(&profiles[58]);
@@ -1445,7 +2018,39 @@ void CheckPlayerView() {
     assert(player.anchor == player.names[Player::Neck] && std::abs(eyes.height - 15.07) < .001);
     {
         const auto saved = local_view;
+        assert(player.collar && player.actor_rotation.address);
+        assert(!player.Tilt(view,player.actor,0.,true) && player.pitch.aspect == manager_address+164);
+        const Player::Vec eye{106,200,81}, rotation{-85,125,4};
+        const float fov = 90, aspect = 16.f/9.f;
+        std::memcpy(local_view.data()+112,&eye,sizeof(eye));
+        std::memcpy(local_view.data()+160,&fov,sizeof(fov));
+        std::memcpy(local_view.data()+164,&aspect,sizeof(aspect));
+        const auto apply = [&] {
+            std::memcpy(local_view.data()+136,&rotation,sizeof(rotation));
+            assert(player.ApplyView(view,manager_address,manager_address+112,eyes,.016f));
+            assert(capture::At<double>(local_view.data(),144) == 85.);
+            assert(capture::At<double>(local_view.data(),152) == 4.);
+            assert(!std::memcmp(local_view.data()+112,&eye,sizeof(eye)) && capture::At<float>(local_view.data(),160)==fov);
+            return capture::At<double>(local_view.data(),136);
+        };
+        const auto standing = apply();
+        leaning = true;
+        assert(std::abs(apply()-standing) < 1. && standing <= -53.);
+        leaning = false;
+        const double distant = -180.;
+        std::memcpy(local_view.data()+112,&distant,8);
+        std::memcpy(local_view.data()+136,&rotation,sizeof(rotation));
+        const auto sequence = local_view;
+        assert(!player.ApplyView(view,manager_address,manager_address+112,eyes,.016f) && local_view == sequence);
+        target(80);
+        const auto other_view = local_view;
+        assert(!player.ApplyView(view,manager_address,manager_address+112,eyes,.016f) && local_view == other_view);
+        std::copy(saved.begin(),saved.end(),local_view.begin());
+    }
+    {
+        const auto saved = local_view;
         auto local = player;
+        local.look = {};
         assert(!local.Tilt(view,local.actor,0.,true));
         local.BindViewBody(view);
         assert(local.view_actor == "Hero" && local.view_controller == "Controller");

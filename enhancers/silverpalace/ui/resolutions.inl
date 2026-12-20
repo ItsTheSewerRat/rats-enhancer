@@ -33,7 +33,7 @@ int Gameplay(void* state) {
     const auto active = dialogue::player.to_integer(state, 1, &valid);
     if (valid) {
         view::player.gameplay_until = active ? GetTickCount64() + 100 : 0;
-
+        if (!active) view::player.movement.landing = 0;
     }
     return 0;
 }
