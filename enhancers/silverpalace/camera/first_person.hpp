@@ -11,36 +11,35 @@ namespace silverpalace::camera {
 struct FirstPerson : StateModifier {
     static constexpr char key[] = "Camera.FirstPerson";
     static constexpr char fov_key[] = "Camera.FirstPerson.FOV";
-    static constexpr std::array pitch_limits{-65., 89.9};
+    static constexpr char shadows_key[] = "Camera.FirstPerson.HairAccessoryShadows";
+    static constexpr std::array pitch_limits{-89.9, 89.9};
     static constexpr double radians = std::numbers::pi / 180.;
     struct Settings {
         int fov = 90;
         double height = 4, forward = 6;
-        bool native_combat = false;
+        bool head_shadows = true, native_combat = false;
         void Clamp() { fov = std::clamp(fov, 60, 120); }
     } settings;
-    // Keep 60% of measured face depth in actor space. Rotate only the upward
-    // part of the eye offset: negative pitch carries it forward over the
-    // collar instead of rotating the face depth down through the chest.
-    static Vector SocketOffset(const Settings& values) {
-        return {0, 0, std::clamp(values.height, 0., values.forward * .30)};
-    }
+    // Keep the entire eye offset in actor space. A spring-arm socket offset
+    // rotates with pitch and would move the eye forward when looking down.
     static Vector ActorOffset(const Settings& values) {
-        return {values.forward * .60, 0, values.height - SocketOffset(values)[2]};
+        return {values.forward * .60, 0, values.height};
     }
-    // Mirror EP_PHOTO_STATE_FIRST_PERSON's geometry in a temporary state
-    // modifier. Leave yaw, collision, dither and transition overrides unset.
+    // Keep input within the outer stops where the game supports them. The
+    // final POV can tighten these bounds as the character turns or leans.
     const char* Prepare(Session& session, const engine::Bindings& bindings, uint32_t* flags) {
         return PrepareState(session, bindings, flags, [&](auto enable, auto set) -> const char* {
             settings.Clamp();
-            if (!enable("bSocketOffsetOverride") || !set("SocketOffset", "StructProperty", SocketOffset(settings))
+            if (!enable("bSocketOffsetOverride") || !set("SocketOffset", "StructProperty", Vector{})
                 || !enable("bTargetOffsetOverride") || !set("TargetOffset", "StructProperty", Vector{})
                 || !enable("bActorOffsetOverride") || !set("ActorOffset", "StructProperty", ActorOffset(settings))
                 || !enable("bSpringArmLengthOverride") || !set("SpringArmLength", "FloatProperty", 0.f)
                 || !enable("bCameraFOVOverride") || !set("CameraFOV", "FloatProperty", static_cast<float>(settings.fov))
-                || !UnlockPitch(enable, set))
+                || !enable("bPitchLimitOverride") || !set("PitchLimit", "StructProperty", pitch_limits))
                 return "First-person camera fields not recognized";
-            // The attachment provides head translation. Do not smooth that movement a second time.
+            // Apply the yaw stops in PlayerView. The native relative limit
+            // follows the travel-facing capsule and spins on backward input.
+            // The attachment follows the animated bone. Do not smooth that movement a second time.
             for (const auto* axis : {"Horizontal", "Vertical", "Rot"}) {
                 const std::string lag = std::string(axis) + "Lag";
                 if (!enable(("bEnable" + lag + "Override").c_str())
@@ -51,7 +50,7 @@ struct FirstPerson : StateModifier {
                     return "Camera lag parameters not recognized";
             }
             return nullptr;
-        });
+        }, settings.native_combat);
     }
     const char* Resolve(Session& session) {
         uint32_t flags = 0;

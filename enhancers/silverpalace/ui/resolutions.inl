@@ -4,6 +4,40 @@ resolutions::Lua lua;
 std::atomic<HWND> window{};
 std::atomic<uint64_t> last_screen{};
 
+// The fast tick gets an identity only while the final local camera pass
+// is live. A numeric request collects movement state without a view body.
+int Gameplay(void* state) {
+    namespace view = camera_controls::view;
+    if (!runtime_active.load() || (!view::look_active && !view::leaving)) return 0;
+    if (!dialogue::player.top(state)) {
+        if (!view::player.view_actor.empty() && (view::leaving ||
+            (view::last_player_view && GetTickCount64() - view::last_player_view < 250))) {
+            dialogue::player.push_string(state, view::player.view_actor.c_str());
+            dialogue::player.push_string(state, view::player.view_controller.c_str());
+            // Possession can precede the input system's switch to Riding.
+            dialogue::player.push_integer(state, view::head_shadows ? 1 : 0);
+            dialogue::player.push_integer(state, view::mounted ? 1 : 0);
+            return 4;
+        }
+        view::body_status = 0;
+        view::player.body_ready = false;
+        if (view::mounted || view::leaving) return 0;
+        dialogue::player.push_integer(state, 1);
+        return 1;
+    }
+    int valid = 0;
+    const auto result = dialogue::player.to_integer(state, 2, &valid);
+    view::body_status = valid ? static_cast<int>(result) : 0;
+    view::player.body_ready = valid && result > 0;
+    if (view::mounted || view::leaving) return 0;
+    const auto active = dialogue::player.to_integer(state, 1, &valid);
+    if (valid) {
+        view::player.gameplay_until = active ? GetTickCount64() + 100 : 0;
+
+    }
+    return 0;
+}
+
 int List(void* state) {
     dialogue::player.Connect(state);
     return lua.Query(state, window.load(), resolutions::MonitorSize, [](SIZE screen, unsigned count) {
@@ -31,7 +65,7 @@ void Install() {
         HMODULE pinned = nullptr;
         if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
                 reinterpret_cast<LPCWSTR>(&List), &pinned)) return;
-        if (const auto error = dialogue::player.Bind(engine::bindings, lua)) dialogue::status = error;
+        if (const auto error = dialogue::player.Bind(engine::bindings, lua, Gameplay)) dialogue::status = error;
         MH_STATUS status = MH_UNKNOWN;
         if (rats::inline_hook::Change(functions.list, &lua.original, &List, true, &status)) {
             runtime_log.emplace_back("Windowed resolutions: native selector ready");

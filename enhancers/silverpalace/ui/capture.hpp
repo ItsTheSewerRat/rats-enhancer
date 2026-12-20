@@ -827,7 +827,7 @@ private:
                     const Identity id{slot.object, object.index, slot.serial, object.type};
                     if (kind == "SPCameraProxyComponent") player_.proxies.push_back(id);
                     if (kind == "SPPawnAvatarComponent") player_.avatars.push_back(id);
-                    if (kind == "NPCFlowManager" || kind == "NPCCrowdManager" || kind == "SPRoleManagerSystem")
+                    if (kind == "NPCFlowManager" || kind == "NPCCrowdManager" || kind == "SPRoleManagerSystem" || kind == "SPCharacterInfoFacade")
                         player_.systems.push_back(id);
                     if (kind == "SPGameSystemManager" && Path(object.type) == "/Script/SPGameCore.SPGameSystemManager")
                         player_.managers.push_back(id);
@@ -843,9 +843,9 @@ private:
                             && ObjectName(object.outer) == "/Script/Engine") player_.types[name] = id;
                         if ((name == "SPCameraSystemContext" || name == "SPCameraCoreModule"
                              || name == "SPCameraRoleSlotManageModule" || name == "SP_EntryPointID"
-                             || name == "SPPawnAvatarComponent" || name == "SPCameraProxyComponent"
+                             || name == "SPPawnAvatarComponent" || name == "SPCameraProxyComponent" || name == "SPStructComponentBridge"
                              || name == "SceneNPCActor" || name == "HumanFlowActor"
-                             || name == "NPCFlowConfig" || name == "NPCFlowManager" || name == "SPRoleManagerSystem"
+                             || name == "NPCFlowConfig" || name == "NPCFlowManager" || name == "SPRoleManagerSystem" || name == "SPCharacterInfoFacade"
                              || name == "NPCCrowdManager" || name == "NPCCrowdConfig"
                              || name == "CameraBasicConfig" || name == "SPZoomInputEntryPointExtConfig"
                              || name == "SPObserveCameraEntryPointExtConfig" || name == "SPCameraCollisionModule")
@@ -857,8 +857,17 @@ private:
                             && Path(object.outer) == "/Script/SPGameFramework.SilverUtility") player_.types["SetCameraDitherState"] = id;
                         if (owner == "SPRoleManagerSystem") {
                             const auto name = Name(object.name, object.number);
-                            if ((name == "Vr_IsRidingState" || name == "Ca_GetCurrentCharacter" || name == "GetHorseActor")
+                            if ((name == "Vr_IsRidingState" || name == "Vr_GetRidingStateDetail"
+                                 || name == "Ca_GetCurrentCharacter" || name == "GetHorseActor" || name == "Qm_IsCharacterInNormalLocomotion")
                                 && Path(object.outer) == "/Script/SPGameFramework.SPRoleManagerSystem") player_.types[name] = id;
+                        }
+                        if (owner == "SPCharacterInfoFacade" && Name(object.name, object.number) == "GetCharacterSpecialMoveState"
+                            && Path(object.outer) == "/Script/SPGameFramework.SPCharacterInfoFacade")
+                            player_.types["GetCharacterSpecialMoveState"] = id;
+                        if (owner == "SPStructComponentBridge") {
+                            const auto name = Name(object.name, object.number);
+                            if ((name == "K2_GetActiveTPSOrStrafeState" || name == "K2_HasCharacterStatesComponent")
+                                && Path(object.outer) == "/Script/SPGameFramework.SPStructComponentBridge") player_.types[name] = id;
                         }
                         if (owner == "PrimitiveComponent" && Name(object.name, object.number) == "SetDitherByCameraOption"
                             && Path(object.outer) == "/Script/Engine.PrimitiveComponent") player_.types["SetDitherByCameraOption"] = id;
@@ -868,11 +877,10 @@ private:
                             if ((name == "GetSkeletalMeshPartComponent" && Path(object.outer) == "/Script/SPGameFramework.SPPawnAvatarComponent")
                                 || (name == "GetBoneIndex"
                                     && Path(object.outer) == "/Script/Engine.SkinnedMeshComponent")
-                                || ((name == "HideBoneByName" || name == "UnHideBoneByName" || name == "IsBoneHiddenByName")
-                                    && Path(object.outer) == "/Script/Engine.SkinnedMeshComponent")
-                                || (name == "GetComponentByClass" && Path(object.outer) == "/Script/Engine.Actor")
-                                || ((name == "IsVisible" || name == "SetVisibility" || name == "DoesSocketExist"
-                                     || name == "GetSocketLocation")
+                                || ((name == "GetComponentByClass" || name == "K2_GetActorRotation")
+                                    && Path(object.outer) == "/Script/Engine.Actor")
+                                || ((name == "DoesSocketExist"
+                                     || name == "GetSocketLocation" || name == "K2_SetRelativeRotation")
                                     && Path(object.outer) == "/Script/Engine.SceneComponent")) player_.types[name] = id;
                         }
                     }

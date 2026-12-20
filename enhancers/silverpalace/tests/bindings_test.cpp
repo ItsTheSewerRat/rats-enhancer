@@ -658,12 +658,12 @@ void CheckFile(const wchar_t* path) {
     std::fflush(stdout);
     assert(!result.zoom_info.empty());
     assert(!result.add_view.empty() && !result.remove_view.empty() && result.view_tag);
-    assert(!result.mesh_part.empty() && !result.mesh_visible.empty() && !result.mesh_visibility.empty() && !result.socket_exists.empty());
+    assert(!result.mesh_part.empty() && !result.socket_exists.empty());
     assert(result.high_priority_view_tag && result.high_priority_view_tag != result.view_tag);
-    assert(result.visual_bone_option && !result.hide_bone.empty() && !result.show_bone.empty() && !result.bone_hidden.empty());
     assert(!result.bone_index.empty());
     assert(!result.component_by_class.empty() && !result.socket_location.empty());
-    assert(!result.riding.empty() && !result.current_character.empty() && !result.horse.empty());
+    assert(!result.actor_rotation.empty() && !result.set_relative_rotation.empty());
+    assert(!result.riding.empty() && !result.riding_detail.empty() && !result.current_character.empty() && !result.horse.empty());
     assert(std::find(result.view_states.begin(), result.view_states.end(), 0) == result.view_states.end());
     assert(std::set<uint8_t>(result.view_states.begin(), result.view_states.end()).size() == result.view_states.size());
     assert(result.tls_index && result.sinks && tables == 1 && result.predicate && result.release_string);

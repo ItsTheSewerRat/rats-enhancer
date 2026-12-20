@@ -55,14 +55,34 @@ thread_local bool tilt_active = false;
 
 void FinishView(uintptr_t manager, float dt, uintptr_t pov) {
     native_pass(manager, dt, pov);
-    if ((!tilt_active && !view::mounted && !blend.Active()) || !runtime_active.load()) return;
+    if ((!tilt_active && !view::look_active && !blend.Active()) || !runtime_active.load()) return;
     engine::ReadScope reads;
     if (!engine::IsGameThread() || GetCurrentThreadId() != dispatch.thread) return;
-    if (view::mounted) {
-        if (view::session && view::player.RideView(*view::session, manager, pov, view::modifier.settings))
-            view::last_ride = GetTickCount64();
+    if (view::look_active && view::session) {
+        const auto& pitch = view::player.pitch;
+        const auto now = GetTickCount64();
+        const bool bridging = now < view::dismount_until && view::player.actor == view::dismount_actor;
+        if (manager == pitch.owner.address && pov == pitch.pending && pov) {
+            // Correct the incoming rider view without advancing the handoff twice.
+            view::player.ApplyView(*view::session, manager, pov, view::modifier.settings, dt, view::mounted || bridging);
+        } else if (manager == pitch.owner.address && pov == pitch.pov) {
+            bool local = view::player.ApplyView(*view::session, manager, pov, view::modifier.settings, dt, !view::mounted && bridging);
+            if (!view::mounted) {
+                if (local && (bridging)) blend = {};
+            } else if (local) {
+                view::last_ride = now;
+            } else {
+                // Never use the temporary third-person POV as a blend target.
+                view::refresh_mount = true;
+                if (bridging || (view::last_ride && now - view::last_ride < 100)) {
+                    local = view::player.ApplyView(*view::session, manager, pov, view::modifier.settings, dt, true);
+                    if (local) blend = {};
+                }
+            }
+            view::last_player_view = local ? now : 0;
+        }
     }
-    if (!view::mounted && tilt_active && session) {
+    if (!view::look_active && tilt_active && session) {
         if (profile.center && !mount.state.address && !combat.value_or(false))
             player.CenterView(*session, manager, pov, dt);
         if (player.pitch.degrees && player.pitch.Apply(*session, manager, pov)) last_tilt = GetTickCount64();

@@ -48,71 +48,249 @@ void ObserveCombat(ui_capture::Session& s, ULONGLONG now) {
 
 namespace view {
 bool enabled = false, failed = false, releasing = false, fresh = false;
-std::unique_ptr<ui_capture::Session> session;
+std::unique_ptr<ui_capture::Session> session, refreshing;
 camera::FirstPerson modifier;
 camera::PlayerView player;
+std::vector<camera::PreviousView> previous;
+ULONGLONG next_restore = 0;
 camera::FirstPerson::Settings settings;
-thread_local bool mounted = false;
-ULONGLONG last_ride = 0;
+thread_local bool mounted = false, look_active = false, head_shadows = true;
+std::atomic<int> body_status{0};
+int last_body_status = 0;
+const char* BodyIssue(int code) {
+    switch (code) {
+        case -1: return "Waiting for the local avatar";
+        case -2: return "Avatar parts unavailable";
+        case -3: return "Body copy unavailable";
+        case -4: return "Body pose unavailable";
+        case -5: return "Shadow mesh unavailable";
+        case -6: return "Player view exclusion unavailable";
+        case -7: return "Restoring player meshes";
+        case -8: return "Waiting for the local rider";
+        default: return nullptr;
+    }
+}
+bool leaving = false, entering = false, indoors = false;
+bool refresh_mount = false;
+thread_local ULONGLONG dismount_until = 0;
+ui_capture::Identity dismount_actor{};
+ULONGLONG last_ride = 0, last_player_view = 0;
 bool Active() { return mounted || modifier.Active(); }
-ULONGLONG next_check = 0;
+ULONGLONG next_check = 0, next_maintenance = 0, next_warm = 0, wait_until = 0;
 std::string status = "Off";
 
 void Load(const char* section) {
     rats::config::Get(section, camera::FirstPerson::key, enabled);
     rats::config::Get(section, camera::FirstPerson::fov_key, settings.fov);
+    rats::config::Get(section, camera::FirstPerson::shadows_key, settings.head_shadows);
     settings.Clamp();
 }
 
+void report(const std::string& message) {
+    if (status != message) runtime_log.push_back("First person: " + message);
+    status = message;
+}
+
+const char* BindLook() {
+    const auto* error = player.Tilt(*session, player.actor, 0., true);
+    if (!error) error = third::BindPass(player.pitch);
+    look_active = !error;
+    if (!player.mount.rider.address)
+        report(error ? error : player.anchor == player.names[camera::PlayerView::Neck] ? "Neck camera" : "Head camera");
+    return error;
+}
+
+// Warm the reflection tables and player components during loading. Only
+// getters run here. Profile and view body changes require activation.
+bool Prepare(ULONGLONG now, bool warming, const camera::PlayerView::Mount* ride = nullptr) {
+    auto& next = warming ? next_warm : next_check;
+    if (!session) {
+        refreshing.reset();
+        const auto& dither = camera_controls::session;
+        if (warming && !wait_until) wait_until = now + 1500;
+        if (warming && now < wait_until && ((camera_controls::enabled && (!dither || !dither->Done()))
+            || (third::session && !third::session->Done()) || (ui_binding_capture && !ui_binding_capture->Done()))) {
+            next = now + 100;
+            return false;
+        }
+        session = CreateWidgetSession(false);
+        if (!session) {
+            if (!warming) report("Waiting for camera data");
+            next = now + 2000;
+            return false;
+        }
+        const auto* cached = third::session && third::session->Done() && third::session->ViewCurrent() ? third::session.get()
+            : dither && dither->Done() && dither->ViewCurrent() ? dither.get() : ui_binding_capture.get();
+        session->BeginCameraBinding(cached, true, !fresh);
+        fresh = false;
+        if (!warming) status = "Finding gameplay camera...";
+    }
+    if (!session->Done()) {
+        session->Step(std::chrono::microseconds(warming ? 700 : 3000));
+        if (!session->Done()) return false;
+        // A title-screen binding may predate the district's system managers.
+        // Share the completed scan without taking either session's ownership.
+        if (session->ViewCurrent()) {
+            if (camera_controls::session && camera_controls::session->Done()) {
+                camera_controls::session->RefreshPlayerObjects(*session);
+                next_mesh = 0;
+            }
+            if (third::session && third::session->Done() && !third::Active())
+                third::session->RefreshPlayerObjects(*session);
+        }
+    }
+    if (!session->ViewCurrent()) {
+        if (!warming) report("Waiting for active gameplay camera");
+        session.reset();
+        next = now + (warming ? 2000 : 250);
+        return false;
+    }
+    // Keep using the live camera while a title-screen cache catches up.
+    // The pawn's direct properties can become available on the very next tick.
+    if (refreshing) {
+        refreshing->Step(std::chrono::microseconds(warming ? 700 : 2000));
+        if (refreshing->Done()) {
+            if (refreshing->ViewCurrent()) session->RefreshPlayerObjects(*refreshing);
+            refreshing.reset();
+        }
+    }
+    if (!player.FindNames(*session, false, std::chrono::microseconds(warming ? 500 : 2000))) return false;
+    if (warming) {
+        const auto pawn = camera::PlayerView::ControllerPawn(*session);
+        if (!pawn.address || (player.actor == pawn && player.body.address && !player.issue && player.Current(*session))) {
+            next = now + 500;
+            return false;
+        }
+    }
+    modifier.settings = settings;
+    if (const auto error = modifier.Resolve(*session)) {
+        if (!warming) report(error);
+        player = {};
+        session.reset();
+        next = now + 5000;
+        return false;
+    }
+    player.mount = ride ? *ride : camera::PlayerView::Riding(*session,
+        reinterpret_cast<camera::PlayerView::Event>(modifier.dispatch), engine::bindings);
+    player.issue = player.Bind(*session, modifier);
+    if (std::any_of(previous.begin(), previous.end(), [](const auto& old) { return old.player.actor == player.actor; })) {
+        report("Restoring returning character");
+        next = now + 80;
+        return false;
+    }
+    if (!player.issue) refreshing.reset();
+    if (!refreshing && player.NeedsPlayerRefresh()) {
+        refreshing = CreateWidgetSession(false);
+        if (refreshing) {
+            if (!warming) report("Refreshing player camera components");
+            refreshing->BeginCameraBinding(session.get(), true, false);
+        } else player.refreshed_for = {};
+    }
+    if (refreshing) return false;
+    if (warming) next = now + 200;
+    else if (player.issue) {
+        report(player.issue);
+        next = now + 80;
+    }
+    return !player.issue;
+}
+
 void Tick(bool running) {
+    const auto now = GetTickCount64();
+    head_shadows = settings.head_shadows;
+    // Keep polling the live role even while the first-person profile is detached.
     const bool requested = running && enabled;
+    const char* inactive = "Off";
+    if (!requested) dismount_until = 0;
+    if (!previous.empty() && session && session->Done() && (!running || now >= next_restore)) {
+        std::erase_if(previous, [&](auto& old) { return old.Restore(*session); });
+        next_restore = now + 200;
+    }
+    if (leaving && !releasing) {
+        if (running && !requested && blend.Active() && blend.elapsed < .14
+            && blend.NearHead(*session, player, 30., blend.travelled < 30.)) return;
+        player.ReleaseViewBody();
+        leaving = false;
+    }
     if (!requested && !Active() && !player.HasOverrides()) {
-        if (failed || status != "Off" || (!running && session)) {
-            if (!running || failed || player.issue || (session && !session->Done())) {
+        if (failed || status != inactive || (!running && session)) {
+            // Toggling off during acquisition must not discard the warm
+            // session. Prepare continues it and revalidates the live pawn.
+            if (!running || failed) {
                 fresh = running && player.issue;
+                refreshing.reset();
                 session.reset();
                 player = {};
             }
             failed = releasing = false;
             next_check = 0;
-            status = "Off";
+            status = inactive;
         }
+        if (running && now >= next_warm) Prepare(now, true);
         return;
     }
-    const auto now = GetTickCount64();
-    if (now < next_check && (running || releasing)) return;
-    const auto report = [](const std::string& message) {
-        if (status != message) runtime_log.push_back("First person: " + message);
-        status = message;
-    };
+    if (!refresh_mount && now < next_check && (requested || releasing)) return;
+    refresh_mount = false;
     const bool retired = session && session->Done() && !session->CameraCurrent();
-    const bool changed = requested && Active() && !retired && !failed && !releasing
-        && (player.mount != camera::PlayerView::Riding(*session, player.event, engine::bindings) || !player.Current(*session));
-    const bool drift = requested && Active() && !retired && !changed && !failed && !releasing
-        && player.CheckNeck(*session);
-    const bool reconfigure = drift || (Active() && modifier.settings.fov != settings.fov);
+    const bool check_owner = requested && Active() && !retired && !failed && !releasing;
+    const auto ride = check_owner ? camera::PlayerView::Riding(*session, player.event, engine::bindings)
+                                  : camera::PlayerView::Mount{};
+    if (check_owner && mounted && !ride.state.address) {
+        if (!dismount_until) {
+            dismount_actor = player.actor;
+            dismount_until = now + 1500;
+        }
+        const auto pawn = camera::PlayerView::ControllerPawn(*session);
+        if (now < dismount_until && (!pawn.address || pawn == player.mount.horse)) {
+            next_check = now + 10;
+            return;
+        }
+    }
+    bool changed = check_owner && (player.mount != ride || !player.Current(*session));
+    if (retired || (dismount_until && now >= dismount_until)) dismount_until = 0;
+    const bool maintain = now >= next_maintenance;
+    const bool reconfigure = Active() && modifier.settings.fov != settings.fov;
     if (retired || changed || !requested || failed || releasing || reconfigure) {
-        mounted = false;
-        last_ride = 0;
+        // Keep the first-person body for the first few centimetres of a pullback.
+        leaving = running && !requested && !retired && Active() && !failed && !releasing;
+        entering = false;
+        mounted = look_active = false;
+        player.gameplay_until = 0;
+        last_ride = last_player_view = 0;
+        body_status = last_body_status = 0;
         // Revert the local profile before removing the modifiers that refresh it.
-        releasing = !player.Restore(*session);
-        if (!retired && modifier.Active() && !modifier.Release(*session)) releasing = true;
+        releasing = !(leaving ? player.Detach(*session) : player.Restore(*session));
+        const bool held = !retired && modifier.Active() && !modifier.Release(*session, player.proxy);
+        releasing |= held;
+        if (running && !retired && releasing
+            && camera::PreviousView::Separate(player, modifier, camera::PlayerView::ControllerPawn(*session))) {
+            previous.push_back({session->Camera(), std::move(player), std::move(modifier)});
+            player = {};
+            player.names = previous.back().player.names;
+            player.previous_pool = previous.back().player.previous_pool;
+            player.buffer = std::move(previous.back().player.buffer);
+            modifier = {};
+            changed = true;
+            leaving = releasing = false;
+        }
         if (releasing) {
-            report("Camera restoration pending");
-            next_check = now + 2000;
+            report(held ? "Camera modifier release pending" : !player.edits.empty()
+                ? "Camera profile restoration pending" : "Body rotation restoration pending");
+            next_check = now + 150;
             return;
         }
         if (retired || changed || !requested) {
             modifier = {};
             fresh = retired;
-            if (retired || !running || failed || !session->ViewCurrent()) {
+            if (retired || !running || failed || (!leaving && !session->ViewCurrent())) {
                 player = {};
                 session.reset();
             }
             failed = false;
-            report(requested ? "Waiting for active character" : "Off");
+            report(requested ? "Waiting for active character" : inactive);
             next_check = 0;
-            return;
+            // Rebind a different character or mount in the same game tick.
+            if (!requested || !changed || !session) return;
         }
         if (failed) {
             // A character or camera transition can reject a modifier while
@@ -123,74 +301,54 @@ void Tick(bool running) {
             return;
         }
     }
+    if (maintain) {
+        next_maintenance = now + 250;
+        const int result = body_status.load();
+        if (result && result != last_body_status) {
+            last_body_status = result;
+            if (const auto* issue = BodyIssue(result)) runtime_log.emplace_back(std::string("First person: ") + issue);
+            else runtime_log.emplace_back("First person: separate body, " + std::to_string(result) + " shadow meshes");
+        }
+    }
     if (mounted) {
         if (last_ride && now - last_ride < 500) {
-            player.HideHead(*session);
+            if (maintain && !entering) player.BindViewBody(*session);
             report("Mounted first person");
         } else {
-            player.RestoreHead(*session);
+            player.ReleaseViewBody();
             report("Waiting for mounted camera pass");
         }
-        next_check = now + 250;
+        next_check = now + 80;
         return;
     }
     if (modifier.Active()) {
-        player.HideHead(*session);
-        next_check = now + 250;
-        return;
-    }
-    if (!session) {
-        session = CreateWidgetSession(false);
-        if (!session) { report("Waiting for camera data"); next_check = now + 2000; return; }
-        const auto& dither = camera_controls::session;
-        const auto* cached = dither && dither->Done() && dither->ViewCurrent() ? dither.get() : ui_binding_capture.get();
-        session->BeginCameraBinding(cached, true, !fresh);
-        fresh = false;
-        status = "Finding gameplay camera...";
-    }
-    if (!session->Done()) {
-        session->Step();
-        if (!session->Done()) return;
-    }
-    if (!session->ViewCurrent()) {
-        report("Waiting for active gameplay camera");
-        session.reset();
-        next_check = now + 5000;
-        return;
-    }
-    if (!player.FindNames(*session)) return;
-    modifier.settings = settings;
-    const auto retry = [&](const char* error) {
-        report(error);
-        player = {};
-        session.reset();
-        next_check = now + 5000;
-    };
-    if (const auto error = modifier.Resolve(*session)) { retry(error); return; }
-    player.mount = camera::PlayerView::Riding(*session, reinterpret_cast<camera::PlayerView::Event>(modifier.dispatch), engine::bindings);
-    player.issue = player.Bind(*session, modifier);
-    if (player.NeedsPlayerRefresh()) {
-        auto updated = CreateWidgetSession(false);
-        if (updated) {
-            report("Refreshing player camera components");
-            updated->BeginCameraBinding(session.get(), true, false);
-            session = std::move(updated);
-            return;
+        if (!look_active || !player.pitch.Matches(*session, player.pitch.owner.address, player.pitch.pov)) {
+            BindLook();
         }
-        player.refreshed_for = {};
-    }
-    if (player.issue) {
-        report(player.issue);
-        next_check = now + 250;
+        indoors = camera::PlayerView::IndoorActive(*session, player.event, engine::bindings);
+        if (maintain && !entering) player.BindViewBody(*session);
+        next_check = now + 80;
         return;
     }
+    if (!Prepare(now, false, check_owner ? &ride : nullptr)) return;
+    // Prepare may just have resolved a new camera during an ongoing fight.
+    // Keep the existing third-person view during name/component discovery.
+    // Only hand over the profile once the new character is ready to bind.
+    third::Tick(false);
+    if (third::controlled || third::Active()) {
+        report("Waiting for third-person camera restoration");
+        next_check = now + 80;
+        return;
+    }
+    indoors = !player.mount.rider.address && camera::PlayerView::IndoorActive(*session, player.event, engine::bindings);
     player.FitCamera(*session, &modifier.settings);
+    if (player.actor != dismount_actor || player.mount.rider.address) dismount_until = 0;
     if (player.mount.rider.address) {
-        const auto* error = player.Tilt(*session, player.actor, 0.);
-        if (!error) error = third::BindPass(player.pitch);
+        const auto* error = BindLook();
         mounted = !error;
+        entering = mounted;
         report(error ? error : "Waiting for mounted camera pass");
-        next_check = now + 250;
+        next_check = now + (mounted ? 80 : 250);
         return;
     }
     if (!player.Attach(*session, modifier.settings)) {
@@ -201,7 +359,12 @@ void Tick(bool running) {
     }
     uint32_t flags = 0;
     if (const auto error = modifier.Prepare(*session, engine::bindings, &flags)) {
-        if (player.Restore(*session)) retry(error);
+        if (player.Restore(*session)) {
+            report(error);
+            player = {};
+            session.reset();
+            next_check = now + 5000;
+        }
         else { failed = releasing = true; report("Camera restoration pending"); }
         return;
     }
@@ -210,10 +373,10 @@ void Tick(bool running) {
         releasing = !player.Restore(*session) || modifier.Active();
         report(releasing ? "Camera restoration pending" : "Waiting for gameplay camera modifiers");
     } else {
-        player.HideHead(*session);
-        report(player.follow_neck ? "Neck camera" : "Head camera");
+        entering = true;
+        BindLook();
     }
-    next_check = now + 250;
+    next_check = now + (failed ? 250 : 80);
 }
 }
 
@@ -249,7 +412,7 @@ void UpdateTransition(bool running, ULONGLONG now) {
         current.camera = s.Camera();
         current.pawn = first ? view::player.actor : third::pawn;
         current.horse = first ? view::player.mount.horse : third::mount.horse;
-        current.indoors = first ? camera::PlayerView::IndoorActive(s, view::player.event, engine::bindings) : third::indoors;
+        current.indoors = first ? view::indoors : third::indoors;
         current.fight = combat.value_or(false);
     }
     if (current != previous_view) {
@@ -258,7 +421,7 @@ void UpdateTransition(bool running, ULONGLONG now) {
         auto* s = route.mode == ViewState::First ? view::session.get() : third::session.get();
         const bool same_eyes = first && previous_view.mode == ViewState::First && previous_view.pawn == current.pawn
             && previous_view.horse == current.horse;
-        if (!same_eyes && s && s->Done() && s->Camera() == route.camera && s->CameraCurrent()
+        if (!same_eyes && !(first && view::dismount_until) && s && s->Done() && s->Camera() == route.camera && s->CameraCurrent()
             && (!previous_view.camera.address || previous_view.camera == route.camera)) {
             camera::PlayerView local;
             local.mount.horse = route.horse;
@@ -273,14 +436,21 @@ void UpdateTransition(bool running, ULONGLONG now) {
         }
         previous_view = current;
     }
+    if (first && view::entering && (!view::mounted || view::last_ride)
+        && (!blend.Active() || blend.elapsed >= blend.duration - .03
+            || blend.NearHead(*view::session, view::player, 36., blend.started && blend.remaining <= 36.))) {
+        view::player.BindViewBody(*view::session);
+        view::entering = false;
+    }
 }
 
 void Tick() {
     const bool running = runtime_active.load();
     const auto now = GetTickCount64();
-    if (!running || view::enabled) third::Tick(false);
-    if (!third::Active()) view::Tick(running);
-    if (running && !view::enabled) third::Tick(!view::Active() && !view::player.HasOverrides());
+    if (!running) third::Tick(false);
+    else if (view::enabled && (third::controlled || third::Active())) third::Tick(false);
+    view::Tick(running);
+    if (running && !view::enabled) third::Tick(!view::Active() && (view::leaving || !view::player.HasOverrides()));
     UpdateTransition(running, now);
     // Runtime teardown releases the active override without changing the saved choice.
     const bool requested = running && enabled;

@@ -18,36 +18,45 @@ struct PlayerView {
     Id actor{}, proxy{}, avatar{}, body{};
     struct Mount {
         Id rider{}, horse{}, role{}, state{};
+        bool detailed = false;
         bool operator==(const Mount&) const = default;
+        bool Active(Session& s, Event dispatch) const {
+            if (!dispatch || !s.CurrentCameraObject(role) || !s.CurrentCameraObject(state, role.type)) return false;
+            // Detail returns the riding flag after its wings and grounded outputs.
+            uint8_t args[3]{};
+            dispatch(role.address, state.address, args);
+            return args[detailed ? 2 : 0] == 1;
+        }
     } mount;
     Id refreshed_for{};
     // Even a full scan can be stale if it completed before the player
     // spawned. Allow one new scan per missing pawn, never every frame.
     bool NeedsPlayerRefresh() {
-        if (!actor.address || (avatar.address && (proxy.address || mount.rider.address))) {
+        const bool missing_rider = mount.state.address && !mount.rider.address;
+        const auto& owner = missing_rider ? mount.horse : actor;
+        if (!owner.address || (!missing_rider && avatar.address && (proxy.address || mount.rider.address))) {
             refreshed_for = {};
             return false;
         }
-        if (actor.address == refreshed_for.address && actor.serial == refreshed_for.serial
-            && actor.index == refreshed_for.index && actor.type == refreshed_for.type) return false;
-        refreshed_for = actor;
+        if (owner == refreshed_for) return false;
+        refreshed_for = owner;
         return true;
     }
-    Id component{}, socket_location{};
-    Id hide_bone{}, show_bone{}, bone_hidden{};
-    Id bone_index{};
-    bool bone_ready = false, owns_head = false;
-    bool HasOverrides() const { return owns_head || !hidden.empty() || !edits.empty(); }
-    bool component_ready = false;
-    Id part{}, visible{}, visibility{}, exists{};
+    Id socket_location{}, actor_rotation{};
+    Id bone_index{}, part{}, exists{};
+    std::string view_actor, view_controller;
+    Id view_pose{};
+    bool body_ready = false;
+    bool HasOverrides() const {
+        return !view_actor.empty() || !edits.empty();
+    }
     Event event = nullptr;
     const char* issue = nullptr;
-    bool hide_ready = false;
-    std::vector<Id> hidden;
-    static constexpr std::array keys{"head", "Face", "Hair", "Hat", "Hair2",
-                                     "HairWorld", "HairFight", "HairInCombat",
-                                     "eyeBall_l", "eyeBall_r", "head_tip_end", "neck_01", "insideeye_l", "insideeye_r", "Ground", "MainBody"};
-    enum Landmark : size_t { Head, Face, Hair, Hat, Left = 8, Right, Tip, Neck, InnerLeft, InnerRight, Ground };
+    bool parts_ready = false;
+    static constexpr std::array keys{"head", "eyeBall_l", "eyeBall_r", "head_tip_end", "neck_01", "insideeye_l", "insideeye_r",
+                                     "Ground", "thigh_l", "thigh_r", "clavicle_l", "clavicle_r", "MainBody"};
+    enum Landmark : size_t { Head, Left, Right, Tip, Neck, InnerLeft, InnerRight, Ground,
+                             ThighL, ThighR, ClavicleL, ClavicleR };
     bool location_ready = false;
     std::array<Name, keys.size()> names{};
     uint32_t next_block = 0, last_cursor = 0;
@@ -56,14 +65,14 @@ struct PlayerView {
 
     // Look up existing FNames without adding names to the game. A bounded
     // batch runs only while acquiring the character, never on a movement tick.
-    bool FindNames(Session& s, bool zoom_only = false) {
+    bool FindNames(Session& s, bool zoom_only = false, std::chrono::microseconds budget = std::chrono::milliseconds(2)) {
         if (previous_pool != s.pool_address_) {
             names = {};
             previous_pool = s.pool_address_;
             next_block = last_cursor = 0;
         }
-        if (zoom_only ? names[Ground] != 0 : names[Head] && names[Face] && names[Hair] && names[Hat] && names[Left] && names[Right] && names[Tip] && names[Neck]
-            && names[InnerLeft] && names[InnerRight] && names.back()) return true;
+        if (zoom_only ? names[Ground] != 0 : names[Head] && names[Left] && names[Right] && names[Tip] && names[Neck]
+            && names[InnerLeft] && names[InnerRight] && names.back() && names[ThighL] && names[ThighR]) return true;
         // A character can finish loading after the welcome screen scan.
         // Revisit only the final partial block and newly appended blocks.
         if (last_cursor && next_block) {
@@ -74,7 +83,7 @@ struct PlayerView {
             last_cursor = 0;
         }
         const auto stop = (std::min)(s.pool_block_ + 1, next_block + 32);
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(2);
+        const auto deadline = std::chrono::steady_clock::now() + budget;
         for (; next_block < stop; ++next_block) {
             uintptr_t block = 0;
             const size_t count = next_block == s.pool_block_ ? s.pool_cursor_ : 65536 * s.stride_;
@@ -89,7 +98,8 @@ struct PlayerView {
                 if (!length || text + bytes > count) break;
                 const auto initial = buffer[text] | 32;
                 if (!(header & 1) && length >= 3 && length <= 12
-                    && (initial == 'g' || initial == 'h' || initial == 'f' || initial == 'm' || initial == 'e' || initial == 'n' || initial == 'i')) {
+                    && (initial == 'g' || initial == 'h' || initial == 'm' || initial == 'e'
+                        || initial == 'n' || initial == 'i' || initial == 't' || initial == 'c')) {
                     const auto id = (next_block << 16) | static_cast<uint32_t>(i / s.stride_);
                     for (size_t k = 0; k < keys.size(); ++k) {
                         if (names[k] || length != std::strlen(keys[k])
@@ -239,16 +249,27 @@ struct PlayerView {
     // The vehicle can own the controller and camera while the visible rider
     // remains the role manager's current character. Never use a horse's skull.
     static Mount Riding(Session& s, Event dispatch, const engine::Bindings& bindings) {
-        if (!dispatch || !s.CameraCurrent() || !s.player_.types.contains("Vr_IsRidingState")) return {};
-        const auto& camera = s.Camera();
-        const auto& fields = s.Properties(camera.type);
-        auto role = Identity(s, WeakField(s, camera.address, fields, "RoleManagerCache"));
-        if (!role.address) {
-            if (const auto* core = Nested(s, fields, 0x100000, "CoreModule", "SPCameraCoreModule"))
-                role = Identity(s, WeakField(s, camera.address + core->offset,
-                    s.Properties(s.player_.types.at("SPCameraCoreModule").address), "CachedRoleManager"));
-        }
+        if (!dispatch || !s.CameraCurrent() || !RefreshObjects(s)) return {};
+        const auto role = RoleManager(s);
         if (!role.address) return {};
+        Mount result{};
+        result.role = role;
+        // Include flying mounts when identifying the local rider.
+        const auto detail = s.player_.types.find("Vr_GetRidingStateDetail");
+        if (detail != s.player_.types.end() && s.CurrentCameraObject(detail->second, role.type)) {
+            const auto& fn = detail->second;
+            const auto& args = s.Properties(fn.address);
+            const auto valid = [&](const char* name, int offset, unsigned flags) {
+                const auto* arg = FirstPerson::Field(args, name, "BoolProperty", 1, 3);
+                return arg && arg->owner == fn.address && arg->offset == offset && (arg->flags & 0x580) == flags;
+            };
+            if (args.size() == 3 && valid("Out_WithWings", 0, 0x180) && valid("Out_Grounded", 1, 0x180)
+                && valid("ReturnValue", 2, 0x580) && s.FunctionFlags(fn, bindings.riding_detail, 3, 3, 0)) {
+                result.state = fn;
+                result.detailed = true;
+                if (!result.Active(s, dispatch)) return {};
+            }
+        }
         const auto get = [&](const char* name, const auto& entries, const char* type, auto* result) {
             const auto it = s.player_.types.find(name);
             if (it == s.player_.types.end() || !s.CurrentCameraObject(it->second, role.type)) return false;
@@ -259,13 +280,38 @@ struct PlayerView {
             dispatch(role.address, it->second.address, result);
             return true;
         };
-        uint8_t riding = 0;
+        if (!result.detailed) {
+            uint8_t riding = 0;
+            if (!get("Vr_IsRidingState", bindings.riding, "BoolProperty", &riding) || riding != 1) return {};
+            result.state = s.player_.types.at("Vr_IsRidingState");
+        }
         uintptr_t rider = 0, horse = 0;
-        if (!get("Vr_IsRidingState", bindings.riding, "BoolProperty", &riding) || riding != 1 || !RefreshObjects(s)
-            || !get("Ca_GetCurrentCharacter", bindings.current_character, "ObjectProperty", &rider)
-            || !get("GetHorseActor", bindings.horse, "ObjectProperty", &horse) || !rider || rider == horse) return {};
-        const auto character = Identity(s, rider);
-        return character.address ? Mount{character, Identity(s, horse), role, s.player_.types.at("Vr_IsRidingState")} : Mount{};
+        if (!get("GetHorseActor", bindings.horse, "ObjectProperty", &horse) || !horse) {
+            const auto subsystem = Identity(s, s.ObjectField(role.address, s.Properties(role.type), "VehicleSubsystem"));
+            if (subsystem.address) horse = s.ObjectField(subsystem.address, s.Properties(subsystem.type), "CurrentVehicle");
+        }
+        result.horse = Identity(s, horse);
+        if (!result.horse.address) return result;
+        get("Ca_GetCurrentCharacter", bindings.current_character, "ObjectProperty", &rider);
+        if (rider && rider != horse) result.rider = Identity(s, rider);
+        if (!result.rider.address) result.rider = ControllerPawn(s, horse);
+        if (result.rider.address) return result;
+        // Both controller slots can point to the horse. Only accept a unique
+        // local camera owner whose root is actually attached to that horse.
+        for (const auto& proxy : s.player_.proxies) {
+            if (!s.CurrentCameraObject(proxy)) continue;
+            const auto& props = s.Properties(proxy.type);
+            if (s.ObjectField(proxy.address, props, "CameraSystem") != s.Camera().address) continue;
+            const auto owner = Identity(s, s.ObjectField(proxy.address, props, "OwnerCharacter"));
+            if (!owner.address || owner.address == horse || !s.CurrentCameraObject(proxy, owner.address)) continue;
+            const auto root = Identity(s, s.ObjectField(owner.address, s.Properties(owner.type), "RootComponent"));
+            if (!root.address || !s.CurrentCameraObject(root, owner.address)) continue;
+            const auto parent = Identity(s, s.ObjectField(root.address, s.Properties(root.type), "AttachParent"));
+            if (!parent.address || !s.CurrentCameraObject(parent, horse)) continue;
+            if (result.rider.address && result.rider != owner) { result.rider = {}; break; }
+            result.rider = owner;
+        }
+        return result;
     }
     static bool IndoorActive(Session& s, Event dispatch, const engine::Bindings& bindings) {
         const auto it = s.player_.types.find("IsIndoorCameraActive");
@@ -435,25 +481,17 @@ struct PlayerView {
             }
             const auto count = static_cast<uint8_t>(args.size());
             return s.FunctionFlags(*id, entries, count, extent, 0x4000000).has_value()
-                || (extent == 9 && s.FunctionFlags(*id, entries, count, 12, 0x4000000).has_value());
+                || (extent == 9 && s.FunctionFlags(*id, entries, count, 12, 0x4000000).has_value())
+                || (extent > 32 && s.FunctionFlags(*id, entries, count, (extent+7)&~7, 0x4000000).has_value());
         };
-        const auto parts = method(&part, "GetSkeletalMeshPartComponent", bindings.mesh_part, 16,
-                      {{"PartName","NameProperty",0,8},{"ReturnValue","ObjectProperty",8,8}});
-        bone_ready = bindings.visual_bone_option
-            && method(&hide_bone, "HideBoneByName", bindings.hide_bone, 9,
-                      {{"BoneName","NameProperty",0,8},{"PhysBodyOption","ByteProperty",8,1}})
-            && method(&show_bone, "UnHideBoneByName", bindings.show_bone, 8, {{"BoneName","NameProperty",0,8}})
-            && method(&bone_hidden, "IsBoneHiddenByName", bindings.bone_hidden, 9,
-                      {{"BoneName","NameProperty",0,8},{"ReturnValue","BoolProperty",8,1}});
+        parts_ready = method(&part, "GetSkeletalMeshPartComponent", bindings.mesh_part, 16,
+                             {{"PartName","NameProperty",0,8},{"ReturnValue","ObjectProperty",8,8}});
         if (!method(&bone_index, "GetBoneIndex", bindings.bone_index, 12,
                     {{"BoneName","NameProperty",0,8},{"ReturnValue","IntProperty",8,4}})) bone_index = {};
-        component_ready = method(&component, "GetComponentByClass", bindings.component_by_class, 16,
-                      {{"ComponentClass","ClassProperty",0,8},{"ReturnValue","ObjectProperty",8,8}});
         location_ready = method(&socket_location, "GetSocketLocation", bindings.socket_location, 32,
                       {{"InSocketName","NameProperty",0,8},{"ReturnValue","StructProperty",8,24}});
-        hide_ready = parts && method(&visible, "IsVisible", bindings.mesh_visible, 1, {{"ReturnValue","BoolProperty",0,1}})
-            && method(&visibility, "SetVisibility", bindings.mesh_visibility, 2,
-                      {{"bNewVisibility","BoolProperty",0,1},{"bPropagateToChildren","BoolProperty",1,1}});
+        if (!method(&actor_rotation, "K2_GetActorRotation", bindings.actor_rotation, 24,
+                    {{"ReturnValue","StructProperty",0,24}})) actor_rotation = {};
         return method(&exists, "DoesSocketExist", bindings.socket_exists, 9,
                       {{"InSocketName","NameProperty",0,8},{"ReturnValue","BoolProperty",8,1}});
     }
@@ -498,17 +536,9 @@ struct PlayerView {
             m.rotation = VectorField(s, m.root, "RelativeRotation");
         }
     }
-    Id Component(Session& s, const char* type) const {
-        const auto it = s.player_.types.find(type);
-        if (!component_ready || it == s.player_.types.end() || !s.CurrentCameraObject(it->second)
-            || !CanCall(s, actor, component)) return {};
-        struct { uintptr_t type, result; } args{it->second.address, 0};
-        event(actor.address, component.address, &args);
-        const auto id = Identity(s, args.result);
-        Object object{};
-        if (!id.address || !s.IsA(id.type, args.type) || !s.Live(id.address, &object)
-            || object.outer != actor.address) return {};
-        return id;
+    bool LocalMesh(Session& s, const Id& mesh) const {
+        return mesh.address && (s.CurrentCameraObject(mesh, actor.address)
+            || (avatar.address && s.CurrentCameraObject(avatar, actor.address) && s.CurrentCameraObject(mesh, avatar.address)));
     }
     static bool FitPair(const Vec& head, const Vec& tip, const Vec& left, const Vec& right,
                         FirstPerson::Settings* result) {
@@ -545,46 +575,136 @@ struct PlayerView {
         result->forward = depth;
         return true;
     }
-    Vec SocketLocation(Name key) const {
+    Vec SocketLocation(Name key, uintptr_t mesh = 0) const {
         struct { Name key; Vec point; } args{key, {}};
-        event(body.address, socket_location.address, &args);
+        event(mesh ? mesh : body.address, socket_location.address, &args);
         return args.point;
     }
-    // Vehicle exploration has no EModifyCameraStateAvailableEPID. Use the
-    // current frame's native rotation and the rider's animated world socket.
-    bool RideView(Session& s, uintptr_t manager, uintptr_t output, const FirstPerson::Settings& settings) const {
-        if (!mount.rider.address || actor != mount.rider || !anchor || !location_ready || !pitch.location || !pitch.fov
-            || !pitch.Matches(s, manager, output) || !s.CameraCurrent() || !s.CurrentCameraObject(actor)
-            || (mount.horse.address && !s.CurrentCameraObject(mount.horse))
-            || !s.CurrentCameraObject(body) || !s.CurrentCameraObject(socket_location) || !event) return false;
-        Vec rotation{}, previous{};
-        if (!s.Value(pitch.address, &rotation) || !s.Value(pitch.location, &previous)
-            || !std::isfinite(rotation[1]) || !Writable(pitch.location, sizeof(Vec)) || !Writable(pitch.fov, sizeof(float))) return false;
-        // Dismount can happen between the periodic owner checks. Stop at
-        // once even when the game retains its proxy as the live view target.
-        if (!s.CurrentCameraObject(mount.role) || !s.CurrentCameraObject(mount.state, mount.role.type)) return false;
-        uint8_t riding = 0;
-        event(mount.role.address, mount.state.address, &riding);
-        if (riding != 1) return false;
-        auto eye = SocketLocation(anchor);
-        if (eye == Vec{}) return false;
-        const auto yaw = rotation[1] * (3.141592653589793 / 180.);
-        eye[0] += std::cos(yaw) * settings.forward * .60;
-        eye[1] += std::sin(yaw) * settings.forward * .60;
-        eye[2] += settings.height;
-        const auto distance = std::hypot(eye[0]-previous[0], eye[1]-previous[1], eye[2]-previous[2]);
-        if (!std::isfinite(distance) || distance > 2000) return false;
-        const auto fov = static_cast<float>(settings.fov);
-        std::memcpy(reinterpret_cast<void*>(pitch.location), &eye, sizeof(eye));
-        std::memcpy(reinterpret_cast<void*>(pitch.fov), &fov, sizeof(fov));
+    ULONGLONG gameplay_until = 0;
+    bool collar = false;
+    double handoff = 0;
+    FirstPerson::Settings ride_fit{};
+    Name ride_anchor = 0;
+    // The four regular gameplay modifiers do not run on the horse or in
+    // EP_EXPLORE_SPECIAL_MOVEMENT. Follow the same live anchor on those paths.
+    bool ApplyView(Session& s, uintptr_t manager, uintptr_t output, const FirstPerson::Settings& settings,
+                   float dt, bool dismount = false) {
+        const bool riding = mount.rider.address != 0;
+        const bool pending = output && output == pitch.pending;
+        if (!output || manager != pitch.owner.address || (output != pitch.pov && !pending)
+            || !pitch.location || !pitch.fov || !s.CameraCurrent()
+            || !s.CurrentCameraObject(actor) || !s.CurrentCameraObject(body) || !event) return false;
+        const bool gameplay = !riding && !dismount && gameplay_until > GetTickCount64();
+        const bool anchored = riding || dismount || (pending && gameplay);
+        if (gameplay && ControllerPawn(s) != actor) return false;
+        if (pending && !anchored) return false;
+        if (!pitch.Matches(s, manager, pitch.pov)) {
+            // Possession can switch the target between the game tick and
+            // this pass. Only accept another verified target of this manager.
+            if (!dismount && !gameplay) return false;
+            const auto previous = pitch;
+            if (Tilt(s, actor, 0., true) || pitch.owner != previous.owner || pitch.pov != previous.pov
+                || (pending && pitch.pending != output) || !pitch.Matches(s, manager, pitch.pov)) {
+                pitch = previous;
+                return false;
+            }
+        }
+        // Traversal and dismounts can blend two POVs after the modifier
+        // pass. Apply the same ownership checks to the incoming endpoint.
+        if (pending) {
+            uintptr_t target = 0, local_proxy = 0;
+            if (!s.Value(pitch.pending_target, &target) || !target) return false;
+            if (target != actor.address && target != pitch.target.address
+                && !(pitch.proxy_field && s.Value(pitch.proxy_field, &local_proxy)
+                     && target == local_proxy && Identity(s, target).address)
+                && !CoreCamera(s, target, pitch.controller, pitch.owner)) return false;
+        }
+        if (dismount) {
+            // Only bridge the same local character while possession returns.
+            auto pawn = ControllerPawn(s, mount.horse.address);
+            if (!pawn.address && mount.horse.address) pawn = ControllerPawn(s);
+            if (pawn.address) {
+                if (pawn != actor && pawn != mount.horse) return false;
+            } else if (mount.rider != actor || (pitch.target != actor && pitch.target != mount.horse)) {
+                // Between possessions, only an explicit view of the existing
+                // rider or mount identifies the character unambiguously.
+                return false;
+            }
+        } else if (riding && (actor != mount.rider || (mount.horse.address && !s.CurrentCameraObject(mount.horse))
+                   || !mount.Active(s, event))) return false;
+        const auto offset = output - pitch.pov;
+        Vec rotation{}, eye{};
+        float fov = 0;
+        if (!s.Value(pitch.address + offset, &rotation) || !s.Value(pitch.location + offset, &eye)
+            || !s.Value(pitch.fov + offset, &fov) || !std::isfinite(rotation[0]) || !std::isfinite(rotation[1])) return false;
+        const bool sockets = location_ready && s.CurrentCameraObject(socket_location);
+        const double yaw = rotation[1];
+        Vec origin{};
+        const auto eye_at = [yaw](Vec socket, const FirstPerson::Settings& fit) {
+            const auto reach = FirstPerson::ActorOffset(fit)[0];
+            socket[0] += std::cos(yaw * FirstPerson::radians) * reach;
+            socket[1] += std::sin(yaw * FirstPerson::radians) * reach;
+            socket[2] += fit.height;
+            return socket;
+        };
+        if (anchored) {
+            if (!anchor || !sockets) return false;
+            origin = SocketLocation(anchor);
+            if (origin == Vec{}) return false;
+            // A fresh on-foot eye fit can differ during the dismount pose.
+            // Keep the rider's calibration until the blend has handed over.
+            if ((!dismount && !pending) || ride_anchor != anchor) {
+                ride_fit = settings;
+                ride_anchor = anchor;
+            }
+            const auto rider = eye_at(origin, ride_fit);
+            const auto distance = std::hypot(rider[0]-eye[0], rider[1]-eye[1], rider[2]-eye[2]);
+            if (!std::isfinite(distance) || distance > 2000) return false;
+            // Ignore the game's third-person pullback. Once the foot profile
+            // reaches the eyes, ease between two *live* poses, never a frozen frame.
+            const bool near_eyes = !riding && !pending && distance < 6. && fov > 1 && fov < 179;
+            if (!pending && !near_eyes) handoff = 0;
+            const double t = pending ? 0. : handoff * handoff * (3. - 2. * handoff);
+            if (near_eyes && dt > 0 && dt < .2f)
+                handoff = std::min(1., handoff + dt / .16);
+            if (t < 1.) {
+                if (!Writable(pitch.location + offset, sizeof(Vec)) || !Writable(pitch.fov + offset, sizeof(float))) return false;
+                for (size_t i = 0; i < eye.size(); ++i) eye[i] = std::lerp(rider[i], eye[i], t);
+                fov = near_eyes ? std::lerp(static_cast<float>(ride_fit.fov), fov, static_cast<float>(t)) : static_cast<float>(ride_fit.fov);
+                std::memcpy(reinterpret_cast<void*>(pitch.location + offset), &eye, sizeof(eye));
+                std::memcpy(reinterpret_cast<void*>(pitch.fov + offset), &fov, sizeof(fov));
+            }
+            // On a mount, preserve the game's complete rotation and controls.
+            if (pending || riding) return true;
+        } else if (gameplay && sockets && anchor) {
+            origin = SocketLocation(anchor);
+            if (origin != Vec{}) {
+                // The camera pass can be a pose ahead of the visible torso.
+                // Follow the neck on the rendered copy through braking and
+                // acceleration, retaining the calibrated eye offset.
+                if (body_ready && anchor == names[Neck] && view_pose.address
+                    && s.CurrentCameraObject(view_pose, actor.address)) {
+                    const auto visible = SocketLocation(anchor, view_pose.address);
+                    if (visible != Vec{} && std::hypot(visible[0]-origin[0], visible[1]-origin[1], visible[2]-origin[2]) < 45.)
+                        origin = visible;
+                }
+                const auto target = eye_at(origin, settings);
+                const double error = std::hypot(eye[0]-target[0], eye[1]-target[1], eye[2]-target[2]);
+                if (error > (body_ready ? .001 : 1.) && error < (gameplay ? 2000. : 50.) && Writable(pitch.location, sizeof(Vec))) {
+                    const auto t = body_ready ? 1. : std::min(1., (error - 1.) / 3.);
+                    for (size_t i = 0; i < eye.size(); ++i) eye[i] = std::lerp(eye[i], target[i], t);
+                    std::memcpy(reinterpret_cast<void*>(pitch.location), &eye, sizeof(eye));
+                }
+            }
+        }
         return true;
     }
     void FitEyes(Session& s, FirstPerson::Settings* result) const {
         result->height = 4;
         result->forward = FirstPerson::Settings{}.forward;
-        if (!location_ready || !anchor || anchor != names[Head] || !CanCall(s, body, exists) || !CanCall(s, body, socket_location))
+        if (!location_ready || !names[Head] || !CanCall(s, body, exists) || !CanCall(s, body, socket_location))
             return;
-        const auto head = SocketLocation(anchor);
+        const auto head = SocketLocation(names[Head]);
         const bool tip = HasSocket(names[Tip]);
         if (!tip && !HasSocket(names[Neck])) return;
         auto top = SocketLocation(names[tip ? Tip : Neck]);
@@ -616,52 +736,42 @@ struct PlayerView {
         result->forward *= scale;
     }
 
-    // A hidden skull can trail the animated torso on some rigs. Preserve
-    // the eye fit measured before hiding it and change anchors only once.
+    // Calibrate from the skull. On some rigs it trails the torso
+    // as soon as the character moves, so track the neck from the first frame.
     Id fitted_body{};
-    FirstPerson::Settings neck_fit{};
-    bool neck_available = false, follow_neck = false;
-
-    bool CheckNeck(Session& s, const FirstPerson::Settings* initial = nullptr) {
-        if (follow_neck || anchor != names[Head] || (!initial && !neck_available)
-            || !CanCall(s, body, socket_location)) return false;
-        const auto head = SocketLocation(names[Head]), neck = SocketLocation(names[Neck]);
-        const double rise = head[2] - neck[2];
-        if (initial) {
-            if (!(rise > 2 && rise < 24)) return false;
-            neck_fit = *initial;
-            neck_fit.height += rise;
-            neck_available = true;
-        }
-        const double separation = std::hypot(head[0]-neck[0], head[1]-neck[1]);
-        follow_neck = separation > 16 && separation < 100 && std::abs(rise) < 30;
-        return follow_neck;
-    }
+    std::optional<FirstPerson::Settings> neck_fit;
 
     void FitCamera(Session& s, FirstPerson::Settings* result) {
-        if (body.address != fitted_body.address || body.serial != fitted_body.serial || body.index != fitted_body.index) {
+        const bool sockets = location_ready && CanCall(s, body, exists) && CanCall(s, body, socket_location);
+        collar = sockets && HasSocket(names[Neck]);
+        if (!CanCall(s, actor, actor_rotation)) actor_rotation = {};
+        if (body != fitted_body) {
             fitted_body = body;
-            neck_available = follow_neck = false;
+            neck_fit.reset();
+            handoff = 0;
+            ride_anchor = 0;
         }
-        if (!follow_neck) {
+        anchor = names[Head];
+        if (!collar || !neck_fit) {
             FitEyes(s, result);
-            if (!location_ready || !CanCall(s, body, exists) || !HasSocket(names[Neck])
-                || !CheckNeck(s, result)) return;
+            if (!collar) return;
+            const auto head = SocketLocation(names[Head]), neck = SocketLocation(names[Neck]);
+            const double rise = head[2] - neck[2];
+            if (head == Vec{} || neck == Vec{} || !(rise > 2 && rise < 24)) return;
+            neck_fit = *result;
+            neck_fit->height += rise;
         }
         anchor = names[Neck];
-        result->height = neck_fit.height;
-        result->forward = neck_fit.forward;
+        result->height = neck_fit->height;
+        result->forward = neck_fit->forward;
     }
 
     Id Mesh(Session& s, Name name) const {
         if (!name || !avatar.address || !s.CurrentCameraObject(avatar) || !s.CurrentCameraObject(part)) return {};
         struct { Name key; uintptr_t value; } args{name, 0};
         event(avatar.address, part.address, &args);
-        auto id = Identity(s, args.value);
-        Object object{};
-        if (!id.address || !s.Live(id.address, &object)
-            || (object.outer != actor.address && object.outer != avatar.address)) return {};
-        return id;
+        const auto id = Identity(s, args.value);
+        return LocalMesh(s, id) ? id : Id{};
     }
     bool HasSocket(Name name) const {
         if (!name) return false;
@@ -669,64 +779,39 @@ struct PlayerView {
         event(body.address, exists.address, &args);
         return args.result == 1;
     }
-    bool Visible(const Id& mesh) const {
-        uint8_t result = 0;
-        event(mesh.address, visible.address, &result);
-        return result != 0;
-    }
-    bool SetVisible(const Id& mesh, bool show) const {
-        uint8_t args[2]{static_cast<uint8_t>(show), 0};
-        event(mesh.address, visibility.address, args);
-        return Visible(mesh) == show;
-    }
-    // Face, hair and hat are separate components. The body mesh also
-    // contains vertices weighted to the skull. Leave neck_01 and the rest
-    // of the hierarchy visible. PBO_None is verified in the registration table.
-    std::optional<bool> HeadHidden(Session& s) const {
-        if (!bone_ready || !names[Head] || !CanCall(s, body, bone_hidden)) return {};
-        struct { Name bone; uint8_t result; } args{names[Head], 0xff};
-        event(body.address, bone_hidden.address, &args);
-        if (args.result > 1) return {};
-        return args.result != 0;
-    }
-    void HideHead(Session& s) {
-        if (HeadHidden(s) == false && CanCall(s, body, hide_bone) && CanCall(s, body, show_bone)) {
-            struct { Name bone; uint8_t physics; } args{names[Head], 0};
-            event(body.address, hide_bone.address, &args);
-            owns_head = true;
-        }
-        if (!hide_ready || !body.address || !s.CurrentCameraObject(visible) || !s.CurrentCameraObject(visibility)) return;
-        std::erase_if(hidden, [&](const Id& held) { return !s.CurrentCameraObject(held); });
-        for (size_t i = Face; i < Left; ++i) {
-            const auto mesh = Mesh(s, names[i]);
-            if (!mesh.address || mesh.address == body.address) continue;
-            if (!Visible(mesh)) continue;
-            if (SetVisible(mesh, false) && std::none_of(hidden.begin(), hidden.end(),
-                [&](const Id& held) { return held.address == mesh.address && held.serial == mesh.serial; }))
-                hidden.push_back(mesh);
+    // Only authorize the Lua body for the rider/pawn and controller we
+    // actually calibrated. A camera proxy or the horse is never the avatar.
+    void BindViewBody(Session& s) {
+        if (!s.CurrentCameraObject(actor) || !LocalMesh(s, body) || !s.CurrentCameraObject(pitch.controller)
+            || !pitch.Matches(s, pitch.owner.address, pitch.pov)) return ReleaseViewBody();
+        view_actor = s.ObjectName(actor.address);
+        view_controller = s.ObjectName(pitch.controller.address);
+        if (view_actor.empty() || view_controller.empty()) return ReleaseViewBody();
+        if (!body_ready || (view_pose.address && s.CurrentCameraObject(view_pose, actor.address))) return;
+        // The Lua body owns one poseable driver snapped to the main mesh.
+        // Resolve it at maintenance time, never by enumerating the world.
+        view_pose = {};
+        const auto* children = FirstPerson::Field(s.Properties(body.type), "AttachChildren", "ArrayProperty", 16, 0x100000);
+        ui_capture::Array list{};
+        std::array<uintptr_t, 128> parts{};
+        if (!children || !RefreshObjects(s) || !s.Value(body.address + children->offset, &list)
+            || list.count < 1 || list.count > list.capacity || list.count > static_cast<int>(parts.size())
+            || !ui_capture::Pointer(list.data) || !s.Read(list.data, parts.data(), list.count*sizeof(uintptr_t))) return;
+        for (int i = 0; i < list.count; ++i) {
+            const auto part = Identity(s, parts[i]);
+            if (!part.address || !s.CurrentCameraObject(part, actor.address)
+                || s.Path(part.type) != "/Script/Engine.PoseableMeshComponent"
+                || s.ObjectField(part.address, s.Properties(part.type), "AttachParent") != body.address
+                || !CanCall(s, part, socket_location)) continue;
+            if (view_pose.address) { view_pose = {}; return; }
+            view_pose = part;
         }
     }
-    bool RestoreHead(Session& s) {
-        if (owns_head) {
-            if (!s.CurrentCameraObject(body)) owns_head = false;
-            else if (const auto hidden_now = HeadHidden(s)) {
-                if (!*hidden_now) owns_head = false;
-                else if (CanCall(s, body, show_bone)) {
-                    Name bone = names[Head];
-                    event(body.address, show_bone.address, &bone);
-                    owns_head = HeadHidden(s) != false;
-                }
-            }
-        }
-        if (hidden.empty()) return !owns_head;
-        if (!s.CurrentCameraObject(visible) || !s.CurrentCameraObject(visibility)) return false;
-        std::erase_if(hidden, [&](const Id& mesh) {
-            Object object{};
-            return !s.CurrentCameraObject(mesh) || !s.Live(mesh.address, &object)
-                || (object.outer != actor.address && object.outer != avatar.address)
-                || Visible(mesh) || SetVisible(mesh, true);
-        });
-        return hidden.empty() && !owns_head;
+    void ReleaseViewBody() {
+        view_pose = {};
+        view_actor.clear();
+        view_controller.clear();
+        body_ready = false;
     }
 
     // The local proxy owns a runtime TMap of entry point IDs to instanced
@@ -886,7 +971,7 @@ struct PlayerView {
             const auto start = entry->position.size();
             if (!put("SpringLength", "FloatProperty", 0.f)
                 || !put("DefaultFOV", "FloatProperty", static_cast<float>(settings.fov))
-                || !put("SocketOffset", "StructProperty", FirstPerson::SocketOffset(settings))
+                || !put("SocketOffset", "StructProperty", FirstPerson::Vector{})
                 || !put("TargetOffset", "StructProperty", FirstPerson::Vector{})
                 || !put("ActorOffset", "StructProperty", FirstPerson::ActorOffset(settings))) {
                 entry->position.resize(start);
@@ -1000,7 +1085,7 @@ struct PlayerView {
         if (!edits.empty()) return false;
         framing = {};
         indoor_zoom = 0;
-        if (!third && (!anchor || (anchor != names[Head] && !(follow_neck && anchor == names[Neck])))) return false;
+        if (!third && (!anchor || (anchor != names[Head] && !(neck_fit && anchor == names[Neck])))) return false;
         if (!proxy.address || !s.CurrentCameraObject(proxy) || !s.player_.types.contains("SP_EntryPointID")) return false;
         const auto key_type = s.player_.types.at("SP_EntryPointID");
         int32_t size = 0;
@@ -1119,14 +1204,34 @@ struct PlayerView {
         return edits.empty();
     }
     bool Restore(Session& s) {
-        const auto restored = RestoreHead(s);
-        return Detach(s) && restored;
+        ReleaseViewBody();
+        return Detach(s);
+    }
+    const char* BindMainMesh(Session& s, bool has_socket_method) {
+        const auto mesh = Identity(s, s.ObjectField(actor.address, s.Properties(actor.type), "Mesh"));
+        if (!LocalMesh(s, mesh)) return "Waiting for the character mesh";
+        if (!has_socket_method || !CanCall(s, mesh, exists) || !location_ready || !CanCall(s, mesh, socket_location))
+            return "Socket method unavailable";
+        // GetBoneIndex can be absent from an early scan. The live class
+        // chain and the head socket check in Bind are sufficient in that case.
+        if (!CanCall(s, mesh, bone_index)) {
+            auto type = mesh.type;
+            for (int depth = 0; ; ++depth) {
+                if (!type || depth >= 32) return "Waiting for the skeletal mesh";
+                if (s.Path(type) == "/Script/Engine.SkinnedMeshComponent") break;
+                if (!s.Value(type + s.super_offset_, &type)) return "Waiting for the skeletal mesh";
+            }
+        }
+        body = mesh;
+        return nullptr;
     }
     const char* Bind(Session& s, const StateModifier& modifier, bool proxy_only = false) {
         event = reinterpret_cast<Event>(modifier.dispatch);
         proxy = avatar = body = {};
-        hide_ready = false;
+        parts_ready = false;
         anchor = 0;
+        if (mount.state.address && !mount.rider.address)
+            return mount.horse.address ? "Waiting for mounted rider" : "Waiting for the local mount";
         const auto previous = actor;
         actor = mount.rider.address ? mount.rider : ControllerPawn(s);
         if (!actor.address) return "Waiting for the local player";
@@ -1139,8 +1244,9 @@ struct PlayerView {
             }
             s.properties_.clear();
         }
+        movement = {};
         const bool has_socket_method = Methods(s, engine::bindings);
-        if (!mount.rider.address) proxy = Component(s, "SPCameraProxyComponent");
+        if (!mount.rider.address) proxy = Component(s, actor, event, "SPCameraProxyComponent");
         const auto local = [&](const Id& id) {
             if (!id.address || !s.CurrentCameraObject(id)) return false;
             const auto& fields = s.Properties(id.type);
@@ -1156,7 +1262,11 @@ struct PlayerView {
             }
         }
         if (proxy_only) return proxy.address ? nullptr : "Local camera proxy unavailable";
-        avatar = Component(s, "SPPawnAvatarComponent");
+        const auto type = s.player_.types.find("SPPawnAvatarComponent");
+        avatar = Identity(s, WeakField(s, actor.address, s.Properties(actor.type), "PawnAvatarComponent"));
+        if (!avatar.address || type == s.player_.types.end() || !s.CurrentCameraObject(type->second)
+            || !s.CurrentCameraObject(avatar, actor.address) || !s.IsA(avatar.type, type->second.address))
+            avatar = Component(s, actor, event, "SPPawnAvatarComponent");
         if (!avatar.address) {
             for (const auto& id : s.player_.avatars) {
                 Object object{};
@@ -1165,22 +1275,24 @@ struct PlayerView {
                 avatar = id;
             }
         }
-        if (hide_ready) body = Mesh(s, names.back());
-        if (!body.address) body = Identity(s, s.ObjectField(actor.address, s.Properties(actor.type), "Mesh"));
-        if (!body.address) return "Waiting for the character mesh";
+        if (parts_ready) body = Mesh(s, names.back());
+        // A newly spawned pawn can have a fully animated Mesh before its
+        // modular part accessor is available. Require a local skeletal owner
+        // and validated socket functions before using that mesh as the anchor.
+        if (!body.address) {
+            if (const auto* error = BindMainMesh(s, has_socket_method)) return error;
+        }
         if (!has_socket_method) return "Socket method unavailable";
-        // Start on the skull for eye calibration. FitCamera selects the tracking bone.
+        // Eye calibration requires an actual head bone.
         if (!HasSocket(names[Head])) return "Waiting for head bone";
         if (CanCall(s, body, bone_index)) {
             struct { Name key; int32_t result; } bone{names[Head],-1};
             event(body.address, bone_index.address, &bone);
             if (bone.result < 0) return "Waiting for head bone";
         }
-        anchor = names[Head];
         if (mount.rider.address && (!location_ready || !CanCall(s, body, socket_location))) return "Rider socket location unavailable";
         if (!proxy.address && !mount.rider.address) return "Local camera proxy unavailable";
         if (!avatar.address) return "Local avatar unavailable";
-        if (!hide_ready) return "Avatar visibility method unavailable";
         return nullptr;
     }
 };

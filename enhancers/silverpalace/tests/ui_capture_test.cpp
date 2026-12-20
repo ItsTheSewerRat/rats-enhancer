@@ -341,13 +341,15 @@ void CheckFirstPerson(bool preserved) {
             assert(p[1] == 32 && p[408] == 255);
             const auto* bone = p+16;
             for (int i : {0,32,64,96,104,112}) assert(bone[i] == 1);
-            assert(capture::At<double>(bone,88) + capture::At<double>(bone,24) == expected.height && capture::At<float>(bone,100) == expected.fov);
+            assert(capture::At<View::Vector>(bone,8) == View::Vector{});
+            assert(capture::At<double>(bone,88) == expected.height && capture::At<float>(bone,100) == expected.fov);
             assert(capture::At<float>(bone,108) == 0 && !bone[136] && !bone[137]);
             for (int i : {140,152,160,172,180,188}) assert(bone[i] == 1);
             for (int i : {144,184}) assert(capture::At<float>(bone,i) == 1000.f);
             assert(capture::At<float>(bone,164) == 1000.f && capture::At<float>(bone,168) == 0.01f);
             for (int i : {156,176,192}) assert(capture::At<float>(bone,i) == 0);
             assert(capture::At<double>(bone,120) == -89.9 && capture::At<double>(bone,128) == 89.9);
+            assert(!bone[196] && !bone[197]); // The capsule can face away from the torso.
             if (p[0] == reject_state) return;
             const uint64_t id = 1000ull + p[0];
             assert(owned.insert(id).second);
@@ -377,15 +379,11 @@ void CheckFirstPerson(bool preserved) {
     const double forward = capture::At<double>(pose,72);
     assert(capture::At<double>(pose,88) + pivot == 24);
     const double lens = capture::At<double>(pose,8);
-    assert(lens == 0 && forward == 6 && pivot == 3 && trim == 0);
-    // Reproduce the measured tall rig and check level and downward views.
+    assert(lens == 0 && forward == 6 && pivot == 0 && trim == 0);
+    // The full height must stay in the fixed offset, even on a tall rig.
     const View::Settings tall{90, 6.069786, 9.049700};
-    const auto fixed = View::ActorOffset(tall), rotating = View::SocketOffset(tall);
-    assert(std::abs(fixed[2] + rotating[2] - tall.height) < 1e-6 && std::abs(fixed[0] - 5.42982) < 1e-6);
-    for (double pitch : {0., -0.5, -1., -1.569}) {
-        const double depth = fixed[0] - std::sin(pitch)*rotating[2];
-        assert(depth >= fixed[0] && depth < 8.15 && (pitch > -1.5 || depth > 8.14));
-    }
+    const auto fixed = View::ActorOffset(tall);
+    assert(fixed[2] == tall.height && std::abs(fixed[0] - 5.42982) < 1e-6);
     assert(capture::At<float>(pose,164) == 1000.f && capture::At<float>(pose,168) == 0.01f);
     assert(capture::At<double>(pose,16) == 0);
     view.settings = {150};
@@ -857,9 +855,7 @@ void CheckPlayerView() {
     f.Put(addr(98)+0xc4, uint8_t{1});
     f.Put(addr(98)+0xc6, uint16_t{24});
     f.Put(addr(98)+0xf8, addr(99));
-    f.Object(53,"HideBoneByName",22,14);
-    f.Object(54,"UnHideBoneByName",22,14);
-    f.Object(55,"IsBoneHiddenByName",22,14);
+    f.Object(53,"DoesSocketExist",22,14);
     f.Put(addr(45)+0x58, int32_t{192});
     f.Object(83,"SPRoleManagerSystem",1,10);
     f.Object(84,"Roles",83,140);
@@ -1044,6 +1040,9 @@ void CheckPlayerView() {
     player.actor = Player::ControllerPawn(view);
     assert(player.actor.address == addr(31));
     silverpalace::engine::Bindings camera_bindings{};
+    camera_bindings.actor_rotation = {addr(99)};
+    player.Methods(view,camera_bindings);
+    assert(player.actor_rotation.address == addr(98));
     const auto target = [&](int index) {
         const auto actor = addr(index);
         std::memcpy(local_view.data()+96,&actor,sizeof(actor));
@@ -1161,30 +1160,41 @@ void CheckPlayerView() {
         assert(std::abs(std::abs(value(144))-180.) < .001);
         std::copy(saved.begin(),saved.end(),local_view.begin());
     }
-    // The controller can possess the mount. Fit the rider only, and leave
-    // camera rotation, unrelated targets and the next on-foot frame alone.
+    // Keep the rider eye position but leave every mounted view angle native.
     {
         silverpalace::engine::Bindings riding{};
         riding.riding = {Fixture::base+0xb000+8*85};
         riding.current_character = {Fixture::base+0xb000+8*86};
         riding.horse = {Fixture::base+0xb000+8*87};
-        static bool riding_now = true;
+        static bool riding_now = true, detailed_now = false, horse_current = false;
+        static double rider_x = 100.;
         const auto dispatch = +[](uintptr_t object, uintptr_t method, void* params) {
+            if (method == Fixture::Address(98)) {
+                assert(object == Fixture::Address(riding_now || detailed_now ? 88 : 31));
+                const Player::Vec rotation{0.,90.,0.};
+                std::memcpy(params,rotation.data(),sizeof(rotation));
+                return;
+            }
             if (method == Fixture::Address(49)) {
                 assert(object == Fixture::Address(34));
-                const Player::Vec head{100,200,300};
+                const Player::Vec head{rider_x,200,300};
                 std::memcpy(static_cast<unsigned char*>(params)+8,head.data(),sizeof(head));
                 return;
             }
             assert(object == Fixture::Address(84));
             if (method == Fixture::Address(85)) *static_cast<uint8_t*>(params) = riding_now;
-            else *static_cast<uintptr_t*>(params) = Fixture::Address(method == Fixture::Address(86) ? 31 : 88);
+            else if (method == Fixture::Address(96)) {
+                auto* args = static_cast<uint8_t*>(params);
+                args[0] = args[1] = 1;
+                args[2] = detailed_now;
+            } else *static_cast<uintptr_t*>(params) = Fixture::Address(method == Fixture::Address(86) && !horse_current ? 31 : 88);
         };
         assert(!Player::Riding(view,dispatch,{}).rider.address);
         Player rider;
         rider.mount = Player::Riding(view,dispatch,riding);
         assert(rider.mount.rider.address == addr(31) && rider.mount.horse.address == addr(88));
         rider.actor = rider.mount.rider;
+        rider.actor_rotation = Player::Identity(view, addr(98));
         rider.body = Player::Identity(view, addr(34));
         rider.socket_location = Player::Identity(view, addr(49));
         rider.location_ready = true;
@@ -1195,11 +1205,11 @@ void CheckPlayerView() {
         for (int index : {88,79,82,31}) {
             target(index);
             assert(!rider.Tilt(view,rider.actor,0.) && rider.Current(view));
-            const auto update = [&] { return rider.RideView(view,manager_address,manager_address+112,{96}); };
+            const auto update = [&] { return rider.ApplyView(view,manager_address,manager_address+112,{96},.016f); };
             const double yaw = 90.;
             std::memcpy(local_view.data()+144,&yaw,8);
             const auto before = local_view;
-            assert(!rider.RideView(view,manager_address,manager_address+128,{96}) && local_view == before);
+            assert(!rider.ApplyView(view,manager_address,manager_address+128,{96},.016f) && local_view == before);
             assert(update());
             assert(capture::At<double>(local_view.data(),112)==100.);
             assert(std::abs(capture::At<double>(local_view.data(),120)-203.6)<1.e-6);
@@ -1213,10 +1223,96 @@ void CheckPlayerView() {
         assert(rider.Tilt(view,rider.actor,0.));
         target(79);
         assert(!rider.Tilt(view,rider.actor,0.));
+        rider.BindViewBody(view);
+        assert(rider.view_actor == "Hero" && rider.view_controller == "Controller");
+        for (double yaw : {-180., -120., 0., 95., 210., 355.}) {
+            Player::Vec rider_eye{};
+            for (double pitch : {-89., 0., 90.}) {
+                const Player::Vec native{pitch,yaw,-2.};
+                std::memcpy(local_view.data()+136,&native,sizeof(native));
+                assert(rider.ApplyView(view,manager_address,manager_address+112,{96},.016f));
+                assert(capture::At<float>(local_view.data(),168) == capture::At<float>(saved.data(),168));
+                if (pitch == -89.) rider_eye = capture::At<Player::Vec>(local_view.data(),112);
+                else assert(capture::At<Player::Vec>(local_view.data(),112) == rider_eye);
+                assert(std::memcmp(local_view.data()+136,&native,sizeof(native)) == 0);
+            }
+        }
+        rider.ReleaseViewBody();
+        std::memcpy(local_view.data()+136,saved.data()+136,sizeof(Player::Vec));
+        const double ahead = 90.;
+        std::memcpy(local_view.data()+144,&ahead,8);
         const auto dismount = local_view;
         riding_now = false;
-        assert(!rider.RideView(view,manager_address,manager_address+112,{96}) && local_view == dismount);
+        assert(!rider.ApplyView(view,manager_address,manager_address+112,{96},.016f) && local_view == dismount);
+        // The temporary pullback can occur before or after possession changes.
+        const auto mounted = rider.mount;
+        const auto bridge = [&] { return rider.ApplyView(view,manager_address,manager_address+112,{96,6,9},.08f,true); };
+        const double pullback = -180.;
+        target(31); // The controller handed back the view after the last tick.
+        f.Put(addr(30)+148,int32_t{0}); // Neither pawn is possessed for one frame.
+        std::memcpy(local_view.data()+112,&pullback,8);
+        assert(bridge() && capture::At<double>(local_view.data(),112)==100. && rider.pitch.target == rider.actor);
+        f.Put(addr(30)+148,int32_t{1});
+        assert(capture::At<double>(local_view.data(),128)==304.);
+        rider.mount = {};
+        target(79);
+        std::memcpy(local_view.data()+112,&pullback,8);
+        assert(bridge() && capture::At<double>(local_view.data(),112)==100.);
+        const float foot_fov = 90.f;
+        for (double weight : {0., .5, 1.}) {
+            rider_x = 100. + weight * 6.;
+            const double near_eye = rider_x - 1.;
+            std::memcpy(local_view.data()+112,&near_eye,8);
+            std::memcpy(local_view.data()+160,&foot_fov,4);
+            assert(bridge());
+            assert(std::abs(capture::At<double>(local_view.data(),112) - (rider_x-weight)) < 1.e-6);
+            assert(std::abs(capture::At<float>(local_view.data(),160) - (96.-6.*weight)) < 1.e-5);
+        }
+        rider_x = 100.;
+        const double foot_step = rider_x - 16.;
+        std::memcpy(local_view.data()+112,&foot_step,8);
+        assert(bridge() && capture::At<double>(local_view.data(),112)==100. && !rider.handoff);
+        // The incoming camera can already be in the blend while the active
+        // target is the proxy. Reject unrelated incoming views.
+        const auto incoming = [&](int index) {
+            const auto actor = addr(index);
+            std::memcpy(local_view.data()+208,&actor,8);
+            std::memcpy(local_view.data()+224,&pullback,8);
+            return rider.ApplyView(view,manager_address,manager_address+224,{96},.016f,true);
+        };
+        assert(!incoming(80) && capture::At<double>(local_view.data(),224) == pullback);
+        assert(incoming(31) && capture::At<double>(local_view.data(),224) == 103.6);
+        assert(incoming(79) && capture::At<float>(local_view.data(),272) == 96.f && !rider.handoff);
+        std::memcpy(local_view.data()+112,&pullback,8);
+        assert(bridge() && capture::At<double>(local_view.data(),112)==100. && !rider.handoff);
+        target(80);
+        assert(!bridge());
+        target(79);
+        rider.mount = mounted;
         assert(!Player::Riding(view,dispatch,riding).rider.address);
+        // Vehicle possession can change the current character and clear the camera's role cache.
+        f.Put(addr(30)+372,int32_t{0});
+        riding.riding_detail = {Fixture::base+0xb000+8*96};
+        detailed_now = horse_current = true;
+        rider.mount = Player::Riding(view,dispatch,riding);
+        assert(rider.mount.detailed && rider.mount.rider == rider.actor && rider.mount.horse.address == addr(88));
+        assert(rider.ApplyView(view,manager_address,manager_address+112,{96},.016f));
+        f.Put(addr(30)+144,int32_t{88});
+        Player pending;
+        pending.mount = Player::Riding(view,dispatch,riding);
+        assert(!pending.mount.rider.address && pending.Bind(view, {}) && !pending.actor.address);
+        assert(pending.NeedsPlayerRefresh() && !pending.NeedsPlayerRefresh());
+        view.RefreshPlayerObjects(refreshed);
+        f.Put(addr(36)+240,addr(97));
+        assert(Player::Riding(view,dispatch,riding).rider == rider.actor);
+        f.Put(addr(36)+240,addr(38));
+        assert(!Player::Riding(view,dispatch,riding).rider.address);
+        f.Put(addr(36)+240,uintptr_t{0});
+        f.Put(addr(30)+144,int32_t{31});
+        detailed_now = horse_current = false;
+        assert(!rider.ApplyView(view,manager_address,manager_address+112,{96},.016f));
+        assert(!Player::Riding(view,dispatch,riding).rider.address);
+        f.Put(addr(30)+372,int32_t{1});
         std::copy(saved.begin(),saved.end(),local_view.begin());
         f.Put(addr(31)+144,addr(75));
     }
@@ -1253,7 +1349,7 @@ void CheckPlayerView() {
         const auto* values = reinterpret_cast<const unsigned char*>(&profiles[i]);
         assert(capture::At<float>(values,0)==0 && capture::At<float>(values,4)==90);
         assert(std::abs(capture::At<double>(values,56)-3.6)<1e-6 && capture::At<double>(values,8)==0 && !profiles[i+10]);
-        assert(capture::At<double>(values,24)>0 && capture::At<double>(values,24)+capture::At<double>(values,72)==4);
+        assert(capture::At<double>(values,24)==0 && capture::At<double>(values,72)==4);
     }
     profiles[21] = 1;
     profiles[34] = original[34];
@@ -1292,7 +1388,13 @@ void CheckPlayerView() {
     player.location_ready = true;
     static double scale = 1;
     static bool eyes_present = true, tip_present = true, corners = false, collapsed = false, trailing = false;
+    static bool leaning = false, neck_present = true;
     player.event = +[](uintptr_t object, uintptr_t method, void* args) {
+        if (method == Fixture::Address(98)) {
+            assert(object == Fixture::Address(31));
+            *static_cast<Player::Vec*>(args) = {0,0,0};
+            return;
+        }
         assert(object == Fixture::Address(34));
         auto* p = static_cast<unsigned char*>(args);
         const auto key = capture::At<uint64_t>(p,0);
@@ -1301,6 +1403,7 @@ void CheckPlayerView() {
         const bool inner_left = key == active->Name("insideeye_l"), inner_right = key == active->Name("insideeye_r");
         if (method == Fixture::Address(53)) {
             p[8] = (inner_left || inner_right) ? corners : (left || right) ? eyes_present : !tip || tip_present;
+            if (key == active->Name("neck_01")) p[8] = neck_present;
             return;
         }
         assert(method == Fixture::Address(49));
@@ -1310,7 +1413,7 @@ void CheckPlayerView() {
         } else if (corners && (left || right)) {
             point = {104.12,200+(left ? -2.763 : 2.763),81.07};
         } else if (tip) point[2] += (corners ? 20.894 : 14)*scale;
-        else if (key == active->Name("neck_01")) point[2] -= 9*scale;
+        else if (key == active->Name("neck_01")) { point[2] -= 9*scale; if (leaning) point[0] += 7; }
         else if (left || right) {
             point[0] += 4*scale;
             point[1] += (left ? -3 : 3)*scale;
@@ -1337,24 +1440,65 @@ void CheckPlayerView() {
     collapsed = true;
     assert(player.Current(view));
     assert(player.Detach(view) && profiles == original);
-    collapsed = false; // Refit before hiding the head on a new activation.
-    player.FitCamera(view,&eyes);
-    assert(!player.CheckNeck(view) && player.anchor == player.names[Player::Head]);
-    assert(player.Attach(view,eyes));
-    trailing = true;
-    assert(player.CheckNeck(view) && !player.CheckNeck(view));
-    assert(player.anchor == player.names[Player::Head]); // Detach still owns the original socket.
-    assert(player.Detach(view) && profiles == original);
+    collapsed = false; // Refit on a new activation.
     player.FitCamera(view,&eyes);
     assert(player.anchor == player.names[Player::Neck] && std::abs(eyes.height - 15.07) < .001);
-    assert(std::abs(eyes.forward - 9.05) < .001 && eyes.fov == 96);
+    {
+        const auto saved = local_view;
+        auto local = player;
+        assert(!local.Tilt(view,local.actor,0.,true));
+        local.BindViewBody(view);
+        assert(local.view_actor == "Hero" && local.view_controller == "Controller");
+        local.body_ready = true;
+        const float native_near = 6.25f;
+        std::memcpy(local_view.data()+168,&native_near,sizeof(native_near));
+        local.gameplay_until = GetTickCount64() + 60000;
+        const Player::Vec eye{100+eyes.forward*.60,200,66+eyes.height};
+        const float fov = 90.f;
+        std::memcpy(local_view.data()+160,&fov,sizeof(fov));
+        const auto apply = [&](double pitch) {
+            const Player::Vec rotation{pitch,0,0};
+            std::memcpy(local_view.data()+112,&eye,sizeof(eye));
+            std::memcpy(local_view.data()+136,&rotation,sizeof(rotation));
+            assert(local.ApplyView(view,manager_address,manager_address+112,eyes,.016f));
+            assert(capture::At<Player::Vec>(local_view.data(),112) == eye);
+            assert(capture::At<float>(local_view.data(),160) == fov && capture::At<double>(local_view.data(),144) == 0.);
+            assert(capture::At<float>(local_view.data(),168) == native_near);
+        };
+        for (double angle : {0., -20., -40., -65., -65., 89.9, 0.}) {
+            apply(angle);
+            assert(capture::At<double>(local_view.data(),136) == angle);
+        }
+        target(80);
+        assert(!local.ApplyView(view,manager_address,manager_address+112,eyes,.016f));
+        local.BindViewBody(view);
+        assert(local.view_actor.empty() && !local.body_ready);
+        target(31);
+        local.BindViewBody(view);
+        assert(local.Restore(view) && local.view_actor.empty() && local.view_controller.empty());
+        assert(capture::At<float>(local_view.data(),168) == native_near);
+        std::copy(saved.begin(),saved.end(),local_view.begin());
+    }
+    assert(player.Attach(view,eyes));
+    // The first stride must not require a second attachment, even if the head trails.
+    trailing = true;
+    assert(player.Current(view) && profiles[57] == player.names[Player::Neck]);
+    assert(player.Detach(view) && profiles == original);
+    eyes = {};
+    eyes.fov = 102;
+    player.FitCamera(view,&eyes);
+    assert(player.anchor == player.names[Player::Neck] && std::abs(eyes.height - 15.07) < .001);
+    assert(std::abs(eyes.forward - 9.05) < .001 && eyes.fov == 102);
     assert(player.Attach(view,eyes) && player.Current(view) && profiles[57] == player.names[Player::Neck]);
     assert(player.Detach(view) && profiles == original);
     trailing = false;
-    player.anchor = player.names[Player::Head];
+    eyes.fov = 96;
+    neck_present = false;
     ++player.fitted_body.serial;
     player.FitCamera(view,&eyes);
-    assert(!player.follow_neck);
+    assert(!player.collar && !player.neck_fit && player.anchor == player.names[Player::Head]);
+    assert(std::abs(eyes.height - 6.07) < .001);
+    neck_present = true;
     corners = false;
     tip_present = false;
     player.FitEyes(view,&eyes);
@@ -1363,8 +1507,9 @@ void CheckPlayerView() {
     scale = .75;
     player.FitEyes(view,&eyes);
     assert(eyes.fov == 96 && eyes.forward == 4.5 && eyes.height == 3);
-    player.component = Player::Identity(view,addr(52));
-    player.component_ready = true;
+    player.FitCamera(view,&eyes);
+    assert(player.anchor == player.names[Player::Neck] && eyes.height == 9.75 && eyes.forward == 4.5);
+    camera_bindings.component_by_class = {addr(93)};
     player.anchor = player.names[Player::Head];
     player.event = +[](uintptr_t object, uintptr_t fn, void* args) {
         const auto address = Fixture::Address;
@@ -1373,45 +1518,21 @@ void CheckPlayerView() {
         const auto part = address(capture::At<uintptr_t>(p,0) == address(28) ? 33 : 32);
         std::memcpy(p+8, &part, 8);
     };
-    assert(player.Component(view,"SPPawnAvatarComponent").address == addr(33));
-    assert(player.Component(view,"SPCameraProxyComponent").address == addr(32));
-    player.part = Player::Identity(view,addr(39));
-    player.visible = Player::Identity(view,addr(40));
-    player.visibility = Player::Identity(view,addr(41));
-    player.hide_ready = player.bone_ready = true;
-    player.anchor = player.names[Player::Head];
-    player.hide_bone = Player::Identity(view, addr(53));
-    player.show_bone = Player::Identity(view, addr(54));
-    player.bone_hidden = Player::Identity(view, addr(55));
-    static bool skull = false;
-    static std::map<uintptr_t,bool> shown{{addr(34),true},{addr(35),true},{addr(36),false},{addr(37),true},{addr(38),true}};
-    player.event = +[](uintptr_t mesh, uintptr_t fn, void* args) {
-        auto* p = static_cast<unsigned char*>(args);
-        if (fn == Fixture::Address(53) || fn == Fixture::Address(54) || fn == Fixture::Address(55)) {
-            assert(mesh == Fixture::Address(34) && capture::At<uint64_t>(p,0) == active->Name("head"));
-            if (fn == Fixture::Address(55)) p[8] = skull;
-            else if (fn == Fixture::Address(53)) { assert(!skull && p[8] == 0); skull = true; }
-            else { assert(skull); skull = false; }
-        } else if (fn == Fixture::Address(39)) {
-            const auto part = capture::At<uint64_t>(p,0);
-            const auto target = Fixture::Address(part == active->Name("Face") ? 35 : part == active->Name("Hair") ? 36 :
-                part == active->Name("Hat") ? 37 : part == active->Name("Hair2") ? 38 : 34);
-            std::memcpy(p+8,&target,8);
-        } else if (fn == Fixture::Address(40)) *p = shown.at(mesh);
-        else { assert(fn == Fixture::Address(41) && p[1] == 0); shown.at(mesh) = *p != 0; }
-    };
-    player.anchor = player.names[Player::Neck];
-    player.HideHead(view);
-    assert(skull && player.owns_head);
-    player.HideHead(view);
-    assert(player.hidden.size()==2 && !shown.at(addr(35)) && !shown.at(addr(37)));
-    assert(shown.at(addr(34)) && shown.at(addr(38)));
-    f.Put(Fixture::base + 0x20000 + 37*sizeof(capture::Slot) + offsetof(capture::Slot,serial),int32_t{2});
-    assert(player.RestoreHead(view) && shown.at(addr(35)) && !shown.at(addr(36)) && !shown.at(addr(37)));
-    assert(!skull && !player.owns_head);
-    skull = true; // A game-owned hide is never undone.
-    player.HideHead(view);
-    assert(!player.owns_head && player.RestoreHead(view) && skull);
+    assert(Player::Component(view,player.actor,player.event,"SPPawnAvatarComponent",camera_bindings).address == addr(33));
+    assert(Player::Component(view,player.actor,player.event,"SPCameraProxyComponent",camera_bindings).address == addr(32));
+    // Only the local actor is requested. No visibility or bone events
+    // should run, including when a component belongs to a different actor.
+    player.event = +[](uintptr_t, uintptr_t, void*) { assert(false); };
+    assert(!player.Tilt(view,player.actor,0.,true));
+    player.BindViewBody(view);
+    assert(player.view_actor == "Hero" && player.view_controller == "Controller" && player.HasOverrides());
+    player.ReleaseViewBody();
+    assert(player.view_actor.empty() && player.view_controller.empty());
+    const auto local_body = player.body;
+    player.body = Player::Identity(view, addr(38));
+    player.BindViewBody(view);
+    assert(player.view_actor.empty());
+    player.body = local_body;
 
     // Same local controller, now using the office profile and its own zoom channel.
     f.Object(89,"IsIndoorCameraActive",22,20);

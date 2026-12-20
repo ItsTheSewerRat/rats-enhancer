@@ -1,1 +1,2 @@
 401 RCDATA "@CMAKE_CURRENT_SOURCE_DIR@/dialogue/autoplay.lua"
+402 RCDATA "@CMAKE_CURRENT_SOURCE_DIR@/camera/gameplay.lua"

@@ -1,14 +1,20 @@
 // SPDX-License-Identifier: MIT
 
 bool DrawCamera(reshade::api::effect_runtime*, const char* search) {
-    constexpr std::string_view keywords = "Camera Third person zoom range distance shoulder prevent sprint zoom unlock vertical camera angle pitch limits look up down view tilt framing use game camera in combat exploration First person first-person view FOV field of view height character head Disable character dithering fade transparency player NPC Photo mode screenshots RenoDX SDR HDR PNG EXR";
+    constexpr std::string_view keywords = "Camera Third person zoom range distance shoulder prevent sprint zoom unlock vertical camera angle pitch limits look up down view tilt framing use game camera in combat exploration First person first-person view FOV field of view height character head and neck shadows on body hair accessories Disable character dithering fade transparency player NPC Photo mode screenshots RenoDX SDR HDR PNG EXR";
     if (*search && std::search(keywords.begin(), keywords.end(), search, search + std::strlen(search),
         [](unsigned char a, unsigned char b) { return std::tolower(a) == std::tolower(b); }) == keywords.end()) return false;
     const std::lock_guard lock(probe::callback_mutex);
     namespace view = camera_controls::view;
     rats::ui::skin::SeparatorText("Camera view");
     DrawFeature(FirstPerson, "Use first person during exploration and combat. Horizontal FOV stays fixed across characters.");
-    if (view::enabled) {
+    const bool first = view::enabled;
+    if (first) {
+        ImGui::PushID("FirstPerson");
+        if (rats::ui::skin::SettingCheckbox("Head and neck shadows on body", &view::settings.head_shadows))
+            rats::config::Set(kConfigSection, camera::FirstPerson::shadows_key, view::settings.head_shadows);
+        ImGui::SetItemTooltip("Let the head, neck, hair and accessories cast shadows on your body and clothing. The full character always casts a ground shadow.");
+        ImGui::PopID();
         ImGui::TextUnformatted("Horizontal FOV");
         ImGui::SetNextItemWidth(-FLT_MIN);
         if (rats::ui::skin::SliderInt("##first_person_fov", &view::settings.fov, 60, 120, "%d°", ImGuiSliderFlags_AlwaysClamp)) {
@@ -23,9 +29,12 @@ bool DrawCamera(reshade::api::effect_runtime*, const char* search) {
         }
     }
     rats::ui::StatusText(dispatch.thread ? view::status.c_str() : runtime_status.load());
+    if (first) {
+        if (const auto* issue = view::BodyIssue(view::body_status.load())) rats::ui::StatusText(issue);
+    }
     namespace third = camera_controls::third;
     DrawFeature(UnlockPitch, "Look almost straight up or down (±89.9°). With default framing, lowering the camera past its normal limit eases it toward center.");
-    if (third::settings.unlock_pitch && !third::enabled && !view::enabled) rats::ui::StatusText(third::status);
+    if (third::settings.unlock_pitch && !third::enabled && !first) rats::ui::StatusText(third::status);
     rats::ui::skin::SeparatorText("Third-person camera");
     DrawFeature(ThirdPerson, "Customize the gameplay camera. First person takes precedence while enabled.");
     if (third::enabled) {
@@ -76,7 +85,7 @@ bool DrawCamera(reshade::api::effect_runtime*, const char* search) {
         }
         if (released) third::next_check = 0;
         ImGui::PopID();
-        rats::ui::StatusText(view::enabled ? "Paused during first person" : !cfg.Enabled() ? "Game defaults" : third::status);
+        rats::ui::StatusText(first ? "Paused during first person" : !cfg.Enabled() ? "Game defaults" : third::status);
     }
     rats::ui::skin::SeparatorText("Camera fade");
     DrawFeature(CharacterDithering, "Suppress camera dithering for the player and other characters. Camera collision stays enabled.");
