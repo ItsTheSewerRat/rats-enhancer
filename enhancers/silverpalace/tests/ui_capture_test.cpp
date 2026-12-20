@@ -982,7 +982,72 @@ void CheckAudioNames(bool preserved) {
     active=nullptr;
 }
 
+struct ScanClock {
+    using Clock = std::chrono::steady_clock;
+    static inline Clock::time_point time{};
+    static inline Clock::duration advance{};
+    static Clock::time_point now() {
+        const auto value = time;
+        time += advance;
+        return value;
+    }
+};
+
+void CheckLargeHudScan() {
+    using namespace std::chrono_literals;
+    Fixture fixture;
+    active = &fixture;
+    constexpr int32_t count = 1999999, chunks = (count + 65535) / 65536;
+    constexpr uintptr_t slots = 0x20000000, objects = 0x30000000;
+    fixture.Put(Fixture::base + 0x100, capture::ObjectArray{Fixture::base + 0x300, 0, chunks * 65536, count, chunks, chunks});
+    for (int i = 0; i < chunks; ++i)
+        fixture.Put(Fixture::base + 0x300 + i * sizeof(uintptr_t), slots + i * 65536 * sizeof(capture::Slot));
+    // Generate unrelated objects without allocating a full game-sized heap.
+    const auto reader = +[](uintptr_t address, void* output, size_t size) {
+        if (address < slots) return Read(address, output, size);
+        if (address >= objects) {
+            const auto index = static_cast<int32_t>((address - objects) / 64);
+            // Reflection setup probes both supported object layouts.
+            assert(index >= 160 && index < count && (size == 40 || size == 48));
+            if (!Read(Fixture::Address(140), output, size)) return false;
+            std::memcpy(static_cast<unsigned char*>(output) + 12, &index, sizeof(index));
+            return true;
+        }
+        ++read_count;
+        const auto first = (address - slots) / sizeof(capture::Slot);
+        const auto length = size / sizeof(capture::Slot);
+        assert(length && first + length <= count && (first % 65536) + length <= 65536);
+        // The manager is in the second batch. Fall back to individual reads.
+        if (first == 128 && length > 1) return false;
+        for (size_t i = 0; i < length; ++i) {
+            const auto index = first + i;
+            capture::Slot slot{objects + index * 64, 0, 0, 1, 0};
+            if (index < 160) std::memcpy(&slot, active->data.data() + 0x20000 + index * sizeof(slot), sizeof(slot));
+            std::memcpy(static_cast<unsigned char*>(output) + i * sizeof(slot), &slot, sizeof(slot));
+        }
+        return true;
+    };
+    read_count = 0;
+    capture::Session scan(reader, {{Fixture::base + 0x100, 0x100}}, Fixture::base, fixture.data.size(), true);
+    for (int i = 0; i < 250 && !scan.Done(); ++i) {
+        const auto before = read_count;
+        scan.Step<ScanClock>();
+        assert(read_count - before < 17000);
+        ScanClock::time += 1min; // The inspector was closed between steps.
+    }
+    assert(scan.MainWidget() && scan.MainWidget()->manager.address == Fixture::Address(144));
+    assert(read_count > 2000000 && read_count < count + 25000);
+
+    // Time consumed within a step still trips the active-work guard.
+    capture::Session stalled(Read, {{Fixture::base + 0x100, 0x100}}, Fixture::base, fixture.data.size(), true);
+    ScanClock::advance = 46s;
+    stalled.Step<ScanClock>();
+    ScanClock::advance = 0s;
+    assert(stalled.Done() && !stalled.MainWidget() && stalled.Status().find("45 s") != std::string::npos);
+}
+
 int main() {
+    CheckLargeHudScan();
     {
         using Receiver = silverpalace::photos::ScreenshotReceiver;
         using Array = capture::Array;
@@ -1552,6 +1617,26 @@ int main() {
         capture::Session session(Read, {{Fixture::base + 0x100, 0x100}}, Fixture::base, fixture.data.size(), true);
         for (unsigned i = 0; i < 1000 && !session.Done(); ++i) session.Step();
         assert(session.Done() && !session.MainWidget());
+    }
+    for (const int index : {11, 144}) {
+        // A derived manager can appear before or after its class metadata.
+        Fixture fixture;
+        active = &fixture;
+        fixture.Object(150, "DerivedManager", 1, 10);
+        fixture.Put(Fixture::Address(150) + 0x40, Fixture::Address(11));
+        fixture.Put(Fixture::Address(150) + 0x58, int32_t{0x380});
+        fixture.Object(144, "UIManager", 150, 140);
+        if (index == 11) {
+            for (int32_t slot : {11, 144}) {
+                const auto address = Fixture::Address(slot == 11 ? 144 : 11);
+                fixture.Put(Fixture::base + 0x20000 + slot * sizeof(capture::Slot), address);
+                fixture.Put(address + 12, slot);
+            }
+        }
+        fixture.Put(Fixture::base + 0x18c, fixture.cursor);
+        capture::Session session(Read, {{Fixture::base + 0x100, 0x100}}, Fixture::base, fixture.data.size(), true);
+        for (unsigned i = 0; i < 1000 && !session.Done(); ++i) session.Step();
+        assert(session.MainWidget() && session.MainWidget()->manager.index == index);
     }
     std::cout << "Read-only UI capture: layouts, manager/root links, missing metadata and invalid parent links PASS\n";
 }
