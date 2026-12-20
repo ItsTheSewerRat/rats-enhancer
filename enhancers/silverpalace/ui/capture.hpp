@@ -16,7 +16,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace silverpalace::camera { struct PlayerView; struct StateModifier; struct MeshDither; struct MaterialDither; struct PedestrianFade; }
+namespace silverpalace::camera { struct PlayerView; struct StateModifier; struct MeshDither; struct MaterialDither; struct PedestrianFade; struct Transition; }
 
 namespace silverpalace::ui_capture {
 using ReadMemory = bool (*)(uintptr_t, void*, size_t);
@@ -534,6 +534,7 @@ private:
     friend struct silverpalace::camera::MeshDither;
     friend struct silverpalace::camera::MaterialDither;
     friend struct silverpalace::camera::PedestrianFade;
+    friend struct silverpalace::camera::Transition;
     template<class Entry> bool MapEntries(uintptr_t table, std::vector<Entry>* out, int32_t limit = 4096) {
         auto& slots = *out;
         ui_capture::Array array{};

@@ -1079,6 +1079,88 @@ void CheckPlayerView() {
         assert(player.Tilt(view,player.actor,10.) && !player.pitch.address);
         f.Put(addr(30)+i,int32_t{1});
     }
+    {
+        silverpalace::camera::Transition blend;
+        const auto saved = local_view;
+        const auto write_pose = [&](double x, double pitch, float fov) {
+            std::memcpy(local_view.data()+112,&x,8);
+            std::memcpy(local_view.data()+136,&pitch,8);
+            std::memcpy(local_view.data()+160,&fov,4);
+        };
+        const auto value = [&](int offset) { return capture::At<double>(local_view.data(),offset); };
+        const auto apply = [&](float dt) { blend.Apply(view,manager_address,manager_address+112,dt); };
+        target(79);
+        write_pose(100.,5.,90.f);
+        assert(!player.Tilt(view,player.actor,0.,true) && blend.Begin(view,player.pitch));
+        write_pose(300.,25.,70.f);
+        const auto before = local_view;
+        blend.Apply(view,manager_address,manager_address+128,.14f);
+        assert(local_view==before && !blend.started);
+        apply(.14f);
+        assert(std::abs(value(112)-200.)<.001 && std::abs(value(136)-15.)<.001);
+        assert(std::abs(capture::At<float>(local_view.data(),160)-80.f)<.001f);
+        for (size_t j=0; j<local_view.size(); ++j)
+            if (j<112 || (j>=144 && j<160) || j>=164) assert(before[j]==local_view[j]);
+        write_pose(340.,25.,70.f);
+        apply(.07f); // Live rider movement is added to the blend.
+        assert(std::abs(value(112)-308.75)<.001);
+        assert(blend.Begin(view,player.pitch)); // Reverse mid-transition from the displayed pose.
+        write_pose(100.,5.,90.f);
+        apply(.01f);
+        assert(value(112)>305. && value(112)<309.);
+        for (int i=0;i<30;++i) { write_pose(100.,5.,90.f); apply(.01f); }
+        assert(!blend.Active() && value(112)==100. && value(136)==5.);
+        assert(blend.Begin(view,player.pitch));
+        target(80);
+        write_pose(500.,-12.,100.f);
+        apply(.02f);
+        assert(!blend.Active() && value(112)==500. && value(136)==-12.);
+        target(79);
+        assert(blend.Begin(view,player.pitch));
+        write_pose(5000.,5.,90.f);
+        apply(.02f);
+        assert(!blend.Active() && value(112)==5000.);
+        for (int fps : {30,60,120}) {
+            write_pose(100.,5.,90.f);
+            assert(blend.Begin(view,player.pitch));
+            for (int i=0; i<fps/10; ++i) {
+                write_pose(300.,25.,70.f);
+                apply(1.f/fps);
+            }
+            assert(std::abs(value(112)-158.309)<.01);
+        }
+        write_pose(300.,25.,70.f);
+        apply(0.f);
+        assert(!blend.Active() && value(112)==300.);
+        // The frontal and both shoulder views, including wraparound at the
+        // back and crossing the horizon from either vertical stop.
+        const auto angle = [&](double yaw, double pitch) {
+            write_pose(300.,pitch,90.f);
+            std::memcpy(local_view.data()+144,&yaw,8);
+        };
+        for (const auto start : {-180., -120., -90., 0., 90., 120., 180.}) {
+            for (const double up : {-1.,1.}) {
+                angle(start,up*89.);
+                assert(blend.Begin(view,player.pitch));
+                double previous = start;
+                for (int i = 0; i < 60; ++i) {
+                    angle(0.,-up*73.);
+                    apply(.01f);
+                    assert(std::abs(value(144)-previous) < 7.);
+                    assert(std::abs(value(144)) <= std::abs(previous)+.001);
+                    previous = value(144);
+                    if (i == 0) assert(std::abs(value(136)-up*89.) < 1.);
+                }
+                assert(!blend.Active() && previous == 0. && value(136) == -up*73.);
+            }
+        }
+        angle(179.,0.);
+        assert(blend.Begin(view,player.pitch));
+        angle(-179.,0.);
+        apply(.14f);
+        assert(std::abs(std::abs(value(144))-180.) < .001);
+        std::copy(saved.begin(),saved.end(),local_view.begin());
+    }
     // The controller can possess the mount. Fit the rider only, and leave
     // camera rotation, unrelated targets and the next on-foot frame alone.
     {

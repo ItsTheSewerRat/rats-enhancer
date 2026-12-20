@@ -21,6 +21,10 @@ void Tick(bool running);
 const char* BindPass(const camera::PlayerView::PitchEdit& target);
 }
 
+// Only the game thread owns transition state. The render thread just changes
+// the requested options under the existing settings lock.
+thread_local camera::Transition blend;
+ULONGLONG blend_until = 0;
 std::optional<bool> combat;
 ui_capture::Identity combat_role{}, combat_camera{};
 ULONGLONG next_combat = 0;
@@ -215,12 +219,69 @@ void Tick(bool running) {
 
 #include "third_person.inl"
 
+// Compare applied modes, not button requests or scroll samples. A failed
+// acquisition must not animate an unrelated camera or restart every tick.
+struct ViewState {
+    enum Mode { Native, Third, First } mode = Native;
+    ui_capture::Identity camera{}, pawn{}, horse{};
+    bool indoors = false, fight = false;
+    std::array<bool, 6> overrides{};
+    bool operator==(const ViewState&) const = default;
+} previous_view;
+
+void UpdateTransition(bool running, ULONGLONG now) {
+    if (!running) {
+        previous_view = {};
+        blend = {};
+        combat.reset();
+        next_combat = 0;
+        return;
+    }
+    if (blend.Active() && now >= blend_until) blend = {};
+    const bool first = view::Active() && !view::releasing && !view::failed;
+    const bool third_person = third::controlled && third::pawn.address;
+    ViewState current{};
+    if (first || third_person) {
+        auto& s = first ? *view::session : *third::session;
+        if (!first) current.overrides = third::overrides;
+        else ObserveCombat(s, now);
+        current.mode = first ? ViewState::First : ViewState::Third;
+        current.camera = s.Camera();
+        current.pawn = first ? view::player.actor : third::pawn;
+        current.horse = first ? view::player.mount.horse : third::mount.horse;
+        current.indoors = first ? camera::PlayerView::IndoorActive(s, view::player.event, engine::bindings) : third::indoors;
+        current.fight = combat.value_or(false);
+    }
+    if (current != previous_view) {
+        blend = {};
+        const auto& route = current.mode == ViewState::Native ? previous_view : current;
+        auto* s = route.mode == ViewState::First ? view::session.get() : third::session.get();
+        const bool same_eyes = first && previous_view.mode == ViewState::First && previous_view.pawn == current.pawn
+            && previous_view.horse == current.horse;
+        if (!same_eyes && s && s->Done() && s->Camera() == route.camera && s->CameraCurrent()
+            && (!previous_view.camera.address || previous_view.camera == route.camera)) {
+            camera::PlayerView local;
+            local.mount.horse = route.horse;
+            if (route.horse.address) local.mount.rider = route.pawn;
+            if (!local.Tilt(*s, route.pawn, 0., true) && !third::BindPass(local.pitch)
+                && blend.Begin(*s, local.pitch)) {
+                // Respond promptly to a manual switch. Keep the extra time
+                // for a frontal orbit and the normal rider/character blends.
+                if (first && previous_view.mode != ViewState::First && !current.horse.address) blend.duration = .14;
+                blend_until = now + 600;
+            }
+        }
+        previous_view = current;
+    }
+}
+
 void Tick() {
     const bool running = runtime_active.load();
     const auto now = GetTickCount64();
     if (!running || view::enabled) third::Tick(false);
     if (!third::Active()) view::Tick(running);
     if (running && !view::enabled) third::Tick(!view::Active() && !view::player.HasOverrides());
+    UpdateTransition(running, now);
     // Runtime teardown releases the active override without changing the saved choice.
     const bool requested = running && enabled;
     const bool clear = !fade.active && !material.active && meshes.edits.empty() && pedestrians.edits.empty() && groups.edits.empty();

@@ -55,7 +55,7 @@ thread_local bool tilt_active = false;
 
 void FinishView(uintptr_t manager, float dt, uintptr_t pov) {
     native_pass(manager, dt, pov);
-    if ((!tilt_active && !view::mounted) || !runtime_active.load()) return;
+    if ((!tilt_active && !view::mounted && !blend.Active()) || !runtime_active.load()) return;
     engine::ReadScope reads;
     if (!engine::IsGameThread() || GetCurrentThreadId() != dispatch.thread) return;
     if (view::mounted) {
@@ -66,6 +66,16 @@ void FinishView(uintptr_t manager, float dt, uintptr_t pov) {
         if (profile.center && !mount.state.address && !combat.value_or(false))
             player.CenterView(*session, manager, pov, dt);
         if (player.pitch.degrees && player.pitch.Apply(*session, manager, pov)) last_tilt = GetTickCount64();
+    }
+    if (blend.Active()) {
+        const auto valid = [](const auto& source) {
+            return source && source->Done() && source->Camera() == blend.camera;
+        };
+        if (GetTickCount64() >= blend_until) blend = {};
+        else if (controlled && valid(session)) blend.Apply(*session, manager, pov, dt);
+        else if (valid(view::session)) blend.Apply(*view::session, manager, pov, dt);
+        else if (valid(session)) blend.Apply(*session, manager, pov, dt);
+        else blend = {};
     }
 }
 
