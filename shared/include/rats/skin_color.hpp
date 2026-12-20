@@ -17,14 +17,15 @@ struct OverlayOutput {
     float nits = 0;
 
     static OverlayOutput Resolve(api::color_space display, uint32_t override_space, float brightness) {
-        using enum api::color_space;
-        if (override_space >= uint32_t(srgb) && override_space <= uint32_t(hdr10_hlg))
+        if (override_space >= uint32_t(api::color_space::srgb) && override_space <= uint32_t(api::color_space::hdr10_hlg))
             display = static_cast<api::color_space>(override_space);
-        if (display == scrgb) return {scrgb, 0};
-        if (display != hdr10_pq && display != hdr10_hlg) return {};
+        if (display == api::color_space::scrgb) return {api::color_space::scrgb, 0};
+        if (display != api::color_space::hdr10_pq && display != api::color_space::hdr10_hlg) return {};
         return {display, std::isfinite(brightness) ? std::clamp(brightness, 20.f, 400.f) : 203.f};
     }
-    bool operator==(const OverlayOutput&) const = default;
+    bool operator==(const OverlayOutput& other) const {
+        return space == other.space && nits == other.nits;
+    }
 };
 
 OverlayOutput ReadOverlayOutput(api::effect_runtime* runtime);
@@ -57,10 +58,9 @@ public:
     // Only the GPU upload changes. Keep the original pixels, IDs and alpha
     // intact for texture selection and for switching back to SDR.
     api::format Prepare(api::format format, api::subresource_data& data, std::vector<uint16_t>& storage) {
-        using enum api::format;
         if (output_.space == api::color_space::scrgb)
             return api::format_to_default_typed(format, 1); // Hardware sRGB decode, linear BT.709.
-        if (!output_.nits || (format != b8g8r8a8_unorm && format != r8g8b8a8_unorm)) return format;
+        if (!output_.nits || (format != api::format::b8g8r8a8_unorm && format != api::format::r8g8b8a8_unorm)) return format;
         if (transfer_.empty()) BuildTransfer();
         static const auto linear = [] {
             std::array<float, 256> table{};
@@ -73,7 +73,7 @@ public:
         const auto code = [&](float value) {
             return transfer_[static_cast<unsigned>(value * 65535.f + .5f)];
         };
-        const unsigned red = format == b8g8r8a8_unorm ? 2 : 0;
+        const unsigned red = format == api::format::b8g8r8a8_unorm ? 2 : 0;
         const auto* src = static_cast<const uint8_t*>(data.data);
         storage.resize(data.slice_pitch);
         for (size_t i = 0; i < storage.size(); i += 4) {
@@ -85,7 +85,7 @@ public:
             storage[i+3] = static_cast<uint16_t>(src[i+3] * 257u);
         }
         data = {storage.data(), data.row_pitch * 2, data.slice_pitch * 2};
-        return r16g16b16a16_unorm;
+        return api::format::r16g16b16a16_unorm;
     }
 };
 } // namespace rats::ui::skin
