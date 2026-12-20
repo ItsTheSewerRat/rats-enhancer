@@ -16,6 +16,7 @@ Customize the HUD, switch to first person and adjust audio and graphics from the
 - Adjust field of view, zoom range, height, shoulder offset and view tilt.
 - Unlock the vertical camera angle to look almost straight up or down.
 - Disable sprint zoom and close-up fading for your character and NPCs.
+- Adjust character outline strength or turn outlines off.
 
 **Dialogue**
 

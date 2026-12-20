@@ -5,7 +5,7 @@ set_source_files_properties("${mixer_rc}" PROPERTIES OBJECT_DEPENDS
 set(dialogue_rc "${CMAKE_CURRENT_BINARY_DIR}/dialogue.rc")
 configure_file(dialogue/dialogue.rc.in "${dialogue_rc}" @ONLY)
 set_source_files_properties("${dialogue_rc}" PROPERTIES OBJECT_DEPENDS
-  "${CMAKE_CURRENT_SOURCE_DIR}/dialogue/autoplay.lua;${CMAKE_CURRENT_SOURCE_DIR}/camera/gameplay.lua")
+  "${CMAKE_CURRENT_SOURCE_DIR}/dialogue/autoplay.lua;${CMAKE_CURRENT_SOURCE_DIR}/camera/gameplay.lua;${CMAKE_CURRENT_SOURCE_DIR}/camera/outlines.lua")
 rats_add_enhancer(silverpalace addon.cpp hdr/hud_target.cpp "${mixer_rc}" "${dialogue_rc}")
 add_library(silverpalace-photos STATIC hdr/photos.cpp)
 target_include_directories(silverpalace-photos SYSTEM PRIVATE "${RATS_RESHADE_DIR}/deps/stb")

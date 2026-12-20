@@ -143,6 +143,12 @@ void Init(reshade::api::effect_runtime* runtime) {
         }
         rats::config::Get(kConfigSection, camera_controls::key, camera_controls::enabled);
         camera_controls::view::Load(kConfigSection);
+        int strength = 100;
+        bool disabled = false;
+        rats::config::Get(kConfigSection, outlines::strength_key, strength);
+        rats::config::Get(kConfigSection, outlines::disable_key, disabled);
+        outlines::percent = std::clamp(strength, 0, 200);
+        outlines::disabled = disabled;
         camera_controls::third::Config(kConfigSection, false);
         InitDevice(nullptr);
         char key[128]{}; size_t length = sizeof(key);

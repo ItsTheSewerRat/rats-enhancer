@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "../ui/resolutions.hpp"
+#include "../camera/outlines.hpp"
 #include <atomic>
 #include <string>
 
@@ -28,7 +29,7 @@ struct Player {
     int (*pcall)(void*, int, int, int, intptr_t, Continuation) = nullptr;
     resolutions::Lua::PushString push_string = nullptr;
     resolutions::Lua::ToInteger to_integer = nullptr;
-    std::string source, gameplay_source;
+    std::string source, gameplay_source, outline_source;
     Callback gameplay = nullptr;
 
     const char* Bind(const engine::Bindings& bindings, const resolutions::Lua& lua, Callback on_gameplay) {
@@ -81,6 +82,7 @@ struct Player {
         };
         source = script(401);
         gameplay_source = script(402);
+        outline_source = script(403);
         gameplay = on_gameplay;
         if (source.empty()) return "Embedded dialogue script unavailable";
         top = reinterpret_cast<decltype(top)>(count);
@@ -95,6 +97,7 @@ struct Player {
     }
 
     static int Delay(void* state);
+    static int Outlines(void* state);
     static int Attach(void* state);
     void Connect(void* state) const {
         if (!pcall || !active.load()) return;
@@ -109,6 +112,21 @@ struct Player {
     }
 };
 inline Player player;
+
+inline int Player::Outlines(void* state) {
+    const auto request = active.load() ? outlines::Requested() : 100;
+    if (player.top(state)) {
+        int valid = 0;
+        const auto applied = player.to_integer(state, 1, &valid);
+        if (valid && applied == request) {
+            const auto result = player.to_integer(state, 2, &valid);
+            if (valid) outlines::result = static_cast<int>(result);
+        }
+        return 0;
+    }
+    player.push_integer(state, request);
+    return 1;
+}
 
 inline int Player::Delay(void* state) {
     const int ms = active.load() ? milliseconds.load() : 0;
@@ -147,6 +165,8 @@ inline int Player::Attach(void* state) {
     };
     if (player.gameplay && !player.gameplay_source.empty())
         run(player.gameplay_source, "=Silver Palace gameplay", player.gameplay);
+    if (!player.outline_source.empty())
+        run(player.outline_source, "=Silver Palace outlines", Outlines);
     if (!milliseconds.load()) return 0;
     const auto result = run(player.source, "=Silver Palace dialogue", Delay);
     if (result == 1) {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 bool DrawCamera(reshade::api::effect_runtime*, const char* search) {
-    constexpr std::string_view keywords = "Camera Third person zoom range distance shoulder prevent sprint zoom unlock vertical camera angle pitch limits look up down view tilt framing use game camera in combat exploration First person first-person view FOV field of view height character head and neck shadows on body hair accessories Disable character dithering fade transparency player NPC Photo mode screenshots RenoDX SDR HDR PNG EXR";
+    constexpr std::string_view keywords = "Camera Third person zoom range distance shoulder prevent sprint zoom unlock vertical camera angle pitch limits look up down view tilt framing use game camera in combat exploration First person first-person view FOV field of view height character head and neck shadows on body hair accessories Disable character dithering fade transparency player NPC Disable character outlines outline shader strength thickness Photo mode screenshots RenoDX SDR HDR PNG EXR";
     if (*search && std::search(keywords.begin(), keywords.end(), search, search + std::strlen(search),
         [](unsigned char a, unsigned char b) { return std::tolower(a) == std::tolower(b); }) == keywords.end()) return false;
     const std::lock_guard lock(probe::callback_mutex);
@@ -95,6 +95,30 @@ bool DrawCamera(reshade::api::effect_runtime*, const char* search) {
     rats::ui::skin::SeparatorText("Camera fade");
     DrawFeature(CharacterDithering, "Suppress camera dithering for the player and other characters. Camera collision stays enabled.");
     rats::ui::StatusText(dispatch.thread ? camera_controls::status.c_str() : runtime_status.load());
+    rats::ui::skin::SeparatorText("Character outlines");
+    bool disabled = outlines::disabled.load();
+    if (rats::ui::skin::SettingCheckbox("Disable character outlines", &disabled)) {
+        outlines::result = -2;
+        outlines::disabled = disabled;
+        rats::config::Set(kConfigSection, outlines::disable_key, disabled);
+    }
+    ImGui::BeginDisabled(disabled);
+    ImGui::TextUnformatted("Outline strength");
+    int strength = outlines::percent.load();
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (rats::ui::skin::SliderInt("##outline_strength", &strength, 0, 200, "%d%%", ImGuiSliderFlags_AlwaysClamp)) {
+        outlines::result = -2;
+        outlines::percent = strength;
+        rats::config::Set(kConfigSection, outlines::strength_key, strength);
+    }
+    ImGui::SetItemTooltip("Scale the outline on supported character materials. 100%% restores the original and 0%% disables outlines.");
+    ImGui::EndDisabled();
+    if (outlines::Requested() != 100) {
+        const int result = outlines::result.load();
+        if (result <= 0) rats::ui::StatusText(result == -1 ? "Open the game's Graphics settings to connect."
+            : result == -2 ? "Waiting for characters" : result == -3 ? "Character materials unavailable"
+            : outlines::Requested() ? "No adjustable outline parameters found" : "No character outlines found");
+    }
     if (photo_mode::available.load()) {
         rats::ui::skin::SeparatorText("Photo mode");
         bool save = photo_mode::enabled.load();
