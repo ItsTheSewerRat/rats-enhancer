@@ -36,6 +36,7 @@ Customize the HUD, switch to first person and adjust audio and graphics from the
 
 **Live CVar editor**
 
+- Browse registered CVars missing from your menu and add them by category.
 - Read and edit Unreal Engine graphics CVars individually or in batches.
 - Link multiple CVars to a single slider, toggle or dropdown.
 - Save presets and share setups through the clipboard.

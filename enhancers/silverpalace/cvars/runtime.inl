@@ -6,6 +6,7 @@ constexpr char kCVarWaitingStatus[] = "Waiting for engine callback";
 std::atomic<bool> editor_enabled{true}, runtime_active{false};
 std::atomic<const char*> runtime_status{"Waiting for ReShade"};
 engine::Dispatch dispatch;
+console::browser::Catalog cvar_browser;
 std::atomic<bool> cvar_pending{true};
 bool lookup_ready = false;
 ULONGLONG next_lookup = 0;
@@ -88,7 +89,10 @@ void ConsoleTick() {
 }
 
 void UpdateCVars(uintptr_t manager) {
-    if (manager == console::manager && lookup_ready && !cvar_pending.load()) return;
+    const auto now = GetTickCount64();
+    if (manager == console::manager && lookup_ready && !cvar_pending.load() &&
+        now >= cvar_browser.visible_until && !cvar_browser.building && cvar_browser.detail.name.empty()
+        && (runtime_active.load() || !cvar_browser.owner)) return;
     if (manager != console::manager || (lookup_ready && !console::LookupValid())) {
         lookup_ready = false;
         next_lookup = 0;
@@ -102,4 +106,5 @@ void UpdateCVars(uintptr_t manager) {
                 lookup_ready ? "Live CVars: typed lookup verified" : "Live CVars: lookup failed, UI remains active");
     }
     if (lookup_ready && cvar_pending.exchange(false)) ConsoleTick();
+    cvar_browser.Tick(lookup_ready && runtime_active.load(), now);
 }

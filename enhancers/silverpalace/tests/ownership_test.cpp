@@ -2,6 +2,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include "../cvars/console.hpp"
+#include "../cvars/browser.hpp"
 #include <cassert>
 #include <map>
 #include <string>
@@ -73,6 +74,49 @@ void CheckBoolBinding() {
     slots[19] = boolean;
     object.current = 1;
     assert(!console::Bind(address,&var,false) && console::ReadValue(var,&value,&flags) && value == 1);
+    {
+        using namespace console::browser;
+        // Simulate the manager's typed lookup without reading game memory.
+        Object variables[5]{object,object,object,object,object};
+        variables[1].flags |= 4;
+        variables[2].flags |= 8;
+        variables[3].flags |= 16;
+        Registry::Pair pairs[256]{};
+        std::wstring names[]{L"r.A", L"r.B", L"r.C", L"r.D", L"r.E"};
+        for (size_t i = 0; i < std::size(names); ++i) {
+            pairs[i].key = {reinterpret_cast<uintptr_t>(names[i].data()),4,4};
+            pairs[i].value = reinterpret_cast<uintptr_t>(&variables[i]);
+        }
+        struct Manager { uintptr_t table; Registry::Array entries; };
+        Manager fake{object.table, {reinterpret_cast<uintptr_t>(pairs),256,256}};
+        const auto find = +[](uintptr_t instance, const wchar_t* name) -> uintptr_t {
+            const auto* entries = reinterpret_cast<const Manager*>(instance);
+            return reinterpret_cast<Registry::Pair*>(entries->entries.data)[name[2] - L'A'].value;
+        };
+        console::manager = reinterpret_cast<uintptr_t>(&fake);
+        console::lookup_slot = 8;
+        console::lookup = slots[1] = reinterpret_cast<uintptr_t>(find);
+        auto& code = engine::bindings.code;
+        code = {std::min(code.begin,slots[1]),std::max(code.end,slots[1]+1)};
+        Catalog browser;
+        browser.Tick(true, 1);
+        assert(!browser.building);
+        browser.visible_until = 10000;
+        browser.Tick(true, 1);
+        assert(browser.building && !browser.published);
+        for (int i = 0; !browser.published && i < 256; ++i) browser.Tick(true, 2);
+        assert(browser.published && browser.published->size()==3 && !browser.limited);
+        assert((*browser.published)[1].read_only && (*browser.published)[2].name=="r.E");
+        browser.visible = {0,2};
+        browser.Tick(true, 3);
+        assert(browser.values.at(0)=="1");
+        variables[0].current = 0;
+        browser.Tick(true, 504);
+        assert(browser.values.at(0)=="0");
+        browser.Tick(false, 505);
+        assert(!browser.published && browser.visible.empty() && browser.values.empty());
+        console::manager = console::lookup_slot = console::lookup = slots[1] = 0;
+    }
     object.flags |= 4;
     assert(!console::ReadValue(var,&value,&flags) && flags == object.flags);
     slots[8] = yes;
@@ -82,7 +126,58 @@ void CheckBoolBinding() {
     engine::bindings = {};
     assert(VirtualFree(page,0,MEM_RELEASE));
 }
+void CheckBrowser() {
+    using namespace silverpalace::console;
+    using namespace silverpalace::console::browser;
+    Registry::Pair pairs[64]{};
+    struct Manager { uintptr_t table[5]{}; Registry::Array entries; uintptr_t reserved[64]{}; };
+    Manager instance{{}, {reinterpret_cast<uintptr_t>(pairs), 64, 64}};
+    std::wstring names[]{L"r.Test", L"r.Other", L"r.New", L"r.Unknown", L"Not valid"};
+    for (size_t i = 0; i < std::size(names); ++i) {
+        const auto count = static_cast<int>(names[i].size() + 1);
+        pairs[2*i].key = {reinterpret_cast<uintptr_t>(names[i].c_str()), count, count};
+        pairs[2*i].value = 100 + i;
+    }
+    const auto lookup = [&](const wchar_t* name) -> uintptr_t {
+        for (size_t i = 0; i < 3; ++i) if (name == names[i]) return 100+i;
+        return 0;
+    };
+    const auto owner = reinterpret_cast<uintptr_t>(&instance);
+    auto map = Registry::Locate(owner, lookup);
+    assert(map.address == reinterpret_cast<uintptr_t>(&instance.entries) && map.Current());
+    wchar_t text[192]{};
+    assert(map.Name(4, text, lookup) == 102 && names[2] == text);
+    assert(!map.Name(1, text, lookup) && !map.Name(6, text, lookup));
+    assert(!map.Name(8, text, [](const wchar_t*) { assert(false); return uintptr_t{}; }));
+    ++pairs[4].value;
+    assert(!map.Name(4, text, lookup) && !Registry::Locate(owner, lookup).address);
+    ++instance.entries.count;
+    assert(!map.Current());
+
+    Literals literals;
+    std::vector<std::wstring> found;
+    const auto accept = [&](const wchar_t* name) { found.emplace_back(name); };
+    literals.Feed(std::wstring_view(L"r.First"), accept);
+    constexpr wchar_t second[] = L"Part\0not a.variable\0r.Second";
+    literals.Feed(second, accept);
+    assert((found == std::vector<std::wstring>{L"r.FirstPart", L"r.Second"}));
+
+    auto rows = std::make_shared<Rows>(Rows{
+        {"r.Test", Kind::Float}, {"r.Linked", Kind::Boolean}, {"r.Third", Kind::String, true},
+        {"r.First", Kind::Float}, {"R.FIRST", Kind::Float}, {"r.Second", Kind::Integer}});
+    Index list;
+    list.Rebuild(rows, {"R.TEST", "r.linked"});
+    assert((list.available == std::vector<size_t>{3, 5, 2}));
+    list.Filter("IR", 0, true);
+    assert((list.filtered == std::vector<size_t>{3}));
+    list.Filter("", 1, false);
+    assert((list.filtered == std::vector<size_t>{5}));
+    list.Rebuild(rows, {});
+    assert(list.available.size() == 5 && list.filtered.empty());
+}
+
 int main() {
+    CheckBrowser();
     CheckBoolBinding();
     // Never create a priority layer without a matching Unset method.
     for (uint32_t priority : {0u, 0x05000000u}) {

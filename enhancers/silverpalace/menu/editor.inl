@@ -129,6 +129,7 @@ void DrawPresetDescription(size_t) {}
 #include <rats/cvars/share.inl>
 #include "presets.inl"
 #include <rats/cvars/editor.inl>
+#include "browser.inl"
 
 std::atomic<reshade::api::effect_runtime*> shortcut_runtime{};
 hotkeys::Shortcuts shortcut_bindings;
@@ -241,8 +242,17 @@ bool DrawCVars(reshade::api::effect_runtime*, const char* search) {
         if (hook_installed) { next_lookup = 0; cvar_pending = true; }
         else { hook_attempted = false; validation_attempts = 0; next_validation = 0; }
     }
+    static bool browsing = false;
+    constexpr auto label = "Enable live CVar editing";
+    const auto& style = ImGui::GetStyle();
+    const auto width = ImGui::GetContentRegionAvail().x;
+    const auto button_width = std::max(ImGui::CalcTextSize("Browse CVars").x, ImGui::CalcTextSize("Saved controls").x)
+        + 2 * style.FramePadding.x + ImGui::GetFontSize();
+    const auto reserve = button_width + style.ItemSpacing.x;
+    const bool inline_button = width >= ImGui::CalcTextSize(label).x + 4 * ImGui::GetFontSize() + reserve;
+    const float button_x = ImGui::GetCursorPosX() + width - button_width;
     bool enabled = editor_enabled.load();
-    if (rats::ui::skin::SettingCheckbox("Enable live CVar editing", &enabled)) {
+    if (rats::ui::skin::SettingCheckbox(label, &enabled, inline_button ? reserve : 0.f)) {
         const std::lock_guard lock(probe::callback_mutex);
         editor_enabled.store(enabled);
         cvar_pending = true;
@@ -250,6 +260,13 @@ bool DrawCVars(reshade::api::effect_runtime*, const char* search) {
         for (auto& entry : console_graphics_settings) { entry.refresh = true; entry.failed = false; }
     }
     ImGui::SetItemTooltip("Off restores owned values and their SetBy priority. Saved controls are retained.");
+    if (inline_button) ImGui::SameLine(button_x);
+    if (rats::ui::skin::Button(browsing ? "Saved controls" : "Browse CVars", {inline_button ? button_width : -1.f, 0}))
+        browsing = !browsing;
+    if (browsing) {
+        DrawCVarBrowser();
+        return true;
+    }
     if (ImGui::BeginChild("##cvar_editor")) {
         if (DrawCVarEditor(search)) cvar_pending = true;
     }

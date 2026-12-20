@@ -33,6 +33,7 @@
 #include <unordered_set>
 #include <vector>
 #include "cvars/console.hpp"
+#include "cvars/browser.hpp"
 #include "cvars/ownership.hpp"
 #include "hdr/labels.hpp"
 #include "hdr/photos.hpp"
