@@ -42,10 +42,19 @@ inline uintptr_t TypedStore(const Body& body){uintptr_t result=0;bool getter=fal
 // keep only the validated addresses and field offsets, not this scan storage.
 struct Metadata {
  struct Section {uintptr_t address=0;bool executable=false;std::vector<unsigned char> bytes;};
- uintptr_t base=0;std::vector<Section> sections;
+ uintptr_t base=0;
+ uint32_t image_size=0;
+ std::vector<Section> sections;
+ bool Executable(uintptr_t target,size_t length)const{
+  return length && std::any_of(sections.begin(),sections.end(),[&](const auto& code){
+   return code.executable && target>=code.address && code.bytes.size()>=length &&
+          target-code.address<=code.bytes.size()-length;
+  });
+ }
  bool Load(){
   base=reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));IMAGE_DOS_HEADER dos{};IMAGE_NT_HEADERS64 nt{};
   if(!memory::Read(base,&dos,sizeof(dos)) || dos.e_magic!=IMAGE_DOS_SIGNATURE || dos.e_lfanew<=0 || dos.e_lfanew>1048576 || !memory::Read(base+dos.e_lfanew,&nt,sizeof(nt)) || nt.Signature!=IMAGE_NT_SIGNATURE || nt.FileHeader.Machine!=IMAGE_FILE_MACHINE_AMD64 || nt.FileHeader.NumberOfSections>96)return false;
+  image_size=nt.OptionalHeader.SizeOfImage;
   size_t total=0;
   for(unsigned i=0;i<nt.FileHeader.NumberOfSections;++i){IMAGE_SECTION_HEADER h{};if(!memory::Read(base+dos.e_lfanew+24+nt.FileHeader.SizeOfOptionalHeader+i*sizeof(h),&h,sizeof(h)))return false;
    if(!(h.Characteristics&IMAGE_SCN_MEM_READ) || (h.Characteristics&(IMAGE_SCN_MEM_DISCARDABLE|IMAGE_SCN_MEM_WRITE)) || !h.Misc.VirtualSize)continue;
@@ -175,7 +184,10 @@ inline bool Resolve(Bindings* result){
       store.disp.disp32 && store.disp.disp32<b.hdr && !(store.disp.disp32&7))++texture_stores;
   }
  }
- if(fallback_refs<2 || local_refs<2 || !flagged_refs || texture_stores<2 || metadata.Root(candidate)!=candidate)return false;
+ // Forward to the same entry as the native calls. This is a callee, not
+ // a detour site. Leaf functions and jump stubs can lack unwind records.
+ if(fallback_refs<2 || local_refs<2 || !flagged_refs || texture_stores<2 || !metadata.Executable(candidate,1))return false;
+
  b.external=candidate;
  result->failure="Unavailable: LGUI pass layout";
  uint32_t data=0,base=0;

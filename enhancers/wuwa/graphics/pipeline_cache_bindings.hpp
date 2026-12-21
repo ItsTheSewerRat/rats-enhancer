@@ -220,9 +220,7 @@ inline bool Resolve(Binding* output) {
     auto getter=calls.front();
     for(unsigned depth=0;depth<3;++depth){
       std::array<uint8_t,96> bytes{};
-      if(std::none_of(m.sections.begin(),m.sections.end(),[&](const auto& code){
-        return code.executable && getter>=code.address && code.bytes.size()>=bytes.size() && getter-code.address<=code.bytes.size()-bytes.size();
-      }) || !memory::Read(getter,bytes.data(),bytes.size()))break;
+      if(!m.Executable(getter,bytes.size()) || !memory::Read(getter,bytes.data(),bytes.size()))break;
       uintptr_t slot=0;int reg=-1;bool checked=false,guard=false;
       bool jump=false;
       for(size_t at=0;at+16<=bytes.size();){
@@ -239,17 +237,14 @@ inline bool Resolve(Binding* output) {
           checked=true;
         }
         if(checked && (d.opcode==0x74 || (d.opcode==0x0f && d.opcode2==0x84)))guard=true;
-        if(!guard || d.modrm_rm+8*d.rex_b!=reg || (d.modrm_mod!=1 && d.modrm_mod!=2))continue;
-        const auto field=d.modrm_mod==1?uint32_t(d.disp.disp8):d.disp.disp32;
+        // Both reflected functions test their singleton and access a field
+        // through it. The field type and the count calculation can differ.
+        if(!guard || !(d.flags&F_MODRM) || d.modrm_rm+8*d.rex_b!=reg ||
+            (d.modrm_mod!=1 && d.modrm_mod!=2) || d.modrm_rm==4)continue;
+        const auto field=d.modrm_mod==1?uint32_t(int32_t(int8_t(d.disp.disp8))):d.disp.disp32;
         if(field>=4096 || field<8)continue;
-
-        // Some builds check a state field before loading the count or
-        // use a wider counter. The field is never read by the addon.
-        // Match the guarded cache owner shared by both reflected getters.
-        if(d.opcode!=0x8b && d.opcode!=0x38 && d.opcode!=0x80 && d.opcode!=0x83 &&
-            d.opcode!=0x39 && d.opcode!=0x3b && d.opcode!=0xf6 &&
-            !(d.opcode==0x0f && (d.opcode2==0xb6 || d.opcode2==0xb7)))continue;
-        if((slot&7) || !hdr::Unique(slot,&owners[k]))return false;
+        if((slot&7) || slot<m.base || m.image_size<8 || slot-m.base>m.image_size-8 ||
+            m.Executable(slot,1) || !hdr::Unique(slot,&owners[k]))return false;
         break;
       }
       if(!jump)break;
