@@ -241,7 +241,7 @@ inline void Init(reshade::api::device* device) {
   if(attempted.exchange(true))return;
   status="Unavailable: cache metadata";
   try {
-    if(!Resolve(&binding))return;
+    if(!Resolve(&binding)){status=binding.failure;return;}
     enabled=true;
     if(!(installed=inline_hook::Change(binding.precompile,&original,&Compile,true))){
       enabled=false;status="Unavailable: cache hook";return;
