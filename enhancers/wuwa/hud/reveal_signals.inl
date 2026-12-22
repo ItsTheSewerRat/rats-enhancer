@@ -67,22 +67,23 @@ void SignalTick(bool selected,DWORD thread,uint32_t scheduler,bool context,bool 
   combat_binding_refresh_needed=!render_combat_valid && (render.candidates!=1 || !wuwa::native::bindings.combat_offset
       || !ValidateNativeChain(Read,render.signal));
   } else {combat_valid=false;in_combat=false;}
+  std::u16string value,confirmed;
   for(auto& signal:quest_text_signals) {
     if(signal.chat?!chat:!quest){signal.baseline=false;continue;}
     lgui::Array before{},after{};
     if(!HudAncestryValid(signal.target) || !Read(signal.field,&before,sizeof(before)) || !lgui::Inspector::ValidArray(before,4096)
         || before.count<1 || before.count>2048){signal.baseline=false;continue;}
-    std::u16string value(before.count,u'\0'),confirmed(before.count,u'\0');
+    value.resize(before.count);confirmed.resize(before.count);
     if(!Read(before.data,value.data(),value.size()*2) || !Read(signal.field,&after,sizeof(after))
         || std::memcmp(&before,&after,sizeof(before)) || !Read(before.data,confirmed.data(),confirmed.size()*2)
         || value!=confirmed || value.back()!=0 || !ValidateIdentity(Read,signal.target.identity)) {signal.baseline=false;continue;}
-    value.pop_back();const auto text=lgui::Utf8(value);
+    value.pop_back();auto text=lgui::Utf8(value);
     if(text.empty() || text.find("Testing text. Please modify")!=std::string::npos){signal.baseline=false;continue;}
     if((signal.baseline && signal.previous!=text) || (signal.chat && signal.appended)){
       if(signal.chat){chat_changed_ms=now;++chat_change_count;}
       else{quest_changed_ms=now;++quest_change_count;}
     }
-    signal.previous=text;signal.baseline=true;signal.appended=false;
+    signal.previous=std::move(text);signal.baseline=true;signal.appended=false;
   }
 }
 bool SignalReveal(const HudControl& group,uint64_t now) {

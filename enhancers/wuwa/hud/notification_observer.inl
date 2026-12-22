@@ -9,15 +9,18 @@ std::vector<NotificationMarker> notification_markers;
 uint64_t notification_last_sample=0;
 void ConfigureNotificationCapture() {
   notification_markers.clear();notification_last_sample=0;
+  std::vector<const lgui::Item*> points;
+  for(const auto& item:ui_snapshot.items)
+    if(item.class_name=="UIItem" && item.display_name=="PnlRedPoint")points.push_back(&item);
+  if(points.empty())return;
   for(const auto& control:hud_controls) {
     if(control.paths.empty() || !control.paths.front().starts_with("@icon:"))continue;
     HudControl bound{control.label,control.paths};
     if(!BindNamedHud(&bound))continue;
     for(const auto& button:bound.targets) {
       std::vector<HudTarget> badges;
-      for(const auto& item:ui_snapshot.items) {
-        if(item.class_name!="UIItem" || item.display_name!="PnlRedPoint")continue;
-        const lgui::Item* node=&item;std::string path;
+      for(const auto* item:points) {
+        const lgui::Item* node=item;std::string path;
         bool belongs=false;
         for(unsigned depth=0;node && depth<16;++depth) {
           if(node->live_address==button.identity.address){belongs=true;break;}
@@ -28,10 +31,10 @@ void ConfigureNotificationCapture() {
         }
         if(!belongs)continue;
         HudControl badge{"Notification observation",{button.path+path}};
-        if(BindHud(&badge,item.index) && badge.targets.size()==1)badges.push_back(badge.targets.front());
+        if(BindHud(&badge,item->index) && badge.targets.size()==1)badges.push_back(std::move(badge.targets.front()));
       }
       // Never silently pick between multiple badges belonging to the same button.
-      if(badges.size()==1 && notification_markers.size()<64)notification_markers.push_back({control.label,button,badges.front()});
+      if(badges.size()==1 && notification_markers.size()<64)notification_markers.push_back({control.label,button,std::move(badges.front())});
     }
   }
 }

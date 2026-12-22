@@ -326,6 +326,12 @@ void InitializeSettings(){
       if(existing==hud_controls.end())hud_controls.push_back({rule.label,{std::string(kStoryHudRoot)+rule.path}});
       else existing->paths.push_back(std::string(kStoryHudRoot)+rule.path);
     }
+  default_controls.fill(-1);
+  for(size_t i=0;i<hud_controls.size();++i) {
+    auto& item=hud_controls[i];
+    item.category=HudMenuGroup(item);
+    if(item.label==kDefaultControls[item.category])default_controls[item.category]=static_cast<int>(i);
+  }
   int profile=1;
   rats::config::Get(kPresetLibrarySection,"Enhancer.Preset",profile);
   LoadEnhancerProfile(std::clamp(profile,0,3));

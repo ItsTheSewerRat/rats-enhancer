@@ -160,10 +160,27 @@ struct Snapshot {
       const auto found=item_paths.find(item.index);
       return found==item_paths.end()?std::string{}:found->second;
     }
-    const Item* node=&item;std::string path;std::set<int32_t> seen;
-    for(unsigned depth=0;node && depth<32 && seen.insert(node->index).second;++depth) {
-      path=node->display_name+(path.empty()?"":"/"+path);
-      if(node->parents.empty())return path;
+    // Hierarchy capture can visit thousands of leaves at once. Collect the
+    // validated chain first and allocate the final string only once.
+    std::array<const Item*,32> chain;
+    size_t count=0,length=0;
+    for(const Item* node=&item;node && count<chain.size();) {
+      for(size_t i=0;i<count;++i)if(chain[i]->index==node->index)return {};
+      chain[count++]=node;
+      length+=node->display_name.size();
+      if(node->parents.empty()) {
+        // Preserve the original treatment of empty trailing display names.
+        size_t first=0;
+        while(first<count && chain[first]->display_name.empty())++first;
+        if(first==count)return {};
+        std::string path;
+        path.reserve(length+count-first-1);
+        while(count>first) {
+          path+=chain[--count]->display_name;
+          if(count>first)path+='/';
+        }
+        return path;
+      }
       if(node->parents.size()!=1)return {};
       node=FindItem(node->parents.front());
     }
@@ -172,8 +189,10 @@ struct Snapshot {
   void IndexPaths() {
     paths_indexed=false;
     path_lookup.clear();sprite_lookup.clear();item_paths.clear();address_lookup.clear();
+    path_lookup.reserve(items.size());item_paths.reserve(items.size());address_lookup.reserve(items.size());
     for(size_t i=0;i<items.size();++i) {
-      const auto path=ItemPath(items[i]);if(!path.empty()){path_lookup[path].push_back(i);item_paths.emplace(items[i].index,path);}
+      auto path=ItemPath(items[i]);
+      if(!path.empty()){path_lookup[path].push_back(i);item_paths.emplace(items[i].index,std::move(path));}
       address_lookup.emplace(items[i].live_address,i);
       const auto asset=items[i].evidence.find("UISpriteBase.sprite");
       if(asset!=items[i].evidence.end())sprite_lookup[asset->second.substr(asset->second.find_last_of('/')+1)].push_back(i);
