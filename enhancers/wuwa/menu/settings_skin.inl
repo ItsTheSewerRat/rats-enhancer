@@ -74,7 +74,7 @@ inline void DrawCast(const Sprite& art, ImVec2 edge, ImVec2 q, int layout) {
                           art.begin.y+(art.end.y-art.begin.y)*(v+y*crop)};
         };
         d->AddImageQuad(ImTextureRef(art.texture),{x1+skew1,edge.y},{x2+skew2,edge.y},{x2-skew2,q.y},{x1-skew1,q.y},
-            uv(x1+skew1,0),uv(x2+skew2,0),uv(x2-skew2,1),uv(x1-skew1,1),Color(white,.95f));
+            uv(x1+skew1,0),uv(x2+skew2,0),uv(x2-skew2,1),uv(x1-skew1,1),ImGui::GetColorU32(ImVec4(1,1,1,.98f)));
     };
     if (layout==wuwa::artwork::rovers_header) {
         panel(edge.x,q.x,0,0,.5f,.39f,rover_crop);
@@ -97,34 +97,51 @@ inline bool Header(const char* version, const char* page) {
     const auto p=ImGui::GetCursorScreenPos();
     const float w=ImGui::GetContentRegionAvail().x, em=ImGui::GetFontSize();
     if (w<13*em) return false;
-    const float h=std::clamp(w*.148f,4.1f*em,8.6f*em);
-    const ImVec2 q{p.x+w,p.y+h};
-    auto* d=ImGui::GetWindowDrawList();
     const auto& logo=current->wordmark;
     const auto& name=current->signature;
+    const auto& art=current->panorama;
     const bool paired=logo && logo.aspect>0 && logo.aspect<3 && w>28*em;
-    const float left=p.x+em*.8f, mid=p.y+h*.5f;
-    const float mark=paired ? std::min(std::min(h,6.1f*em)*.89f*logo.aspect,w*.165f) : 0;
+    const float left=p.x+em*.8f;
+    const float mark=paired ? std::min(6.1f*em*.89f*logo.aspect,w*.165f) : 0;
     const float start=paired ? left+mark+em*1.65f : left;
     const float length=std::min(w*(paired?.235f:.42f),em*(page?13.f:11.5f));
-    const auto night=Color({.023f,.025f,.033f,1});
+    const float room=p.x+w-start-length-em*.5f;
+    const bool cast=art && art.aspect<2.f;
+    const float aspect=cast ? CastAspect(art,layout) : art.aspect;
+    const float h=std::clamp(art && aspect>0 ? room/aspect : w*.148f,4.1f*em,8.6f*em);
+    if (!ImGui::IsRectVisible({w,h})) {
+        ImGui::Dummy({w,h});
+        return true;
+    }
+    const ImVec2 q{p.x+w,p.y+h};
+    const float mid=p.y+h*.5f;
+    auto* d=ImGui::GetWindowDrawList();
+    constexpr ImVec4 background{.023f,.025f,.033f,1};
+    const auto night=Color(background);
     d->AddRectFilled(p,q,night);
     const auto stamp=[&](const Sprite& art,float x,float y,float width) {
         const float half=width/(2*art.aspect);
         d->AddImage(ImTextureRef(art.texture),{x,y-half},{x+width,y+half},art.begin,art.end);
     };
-    if (current->panorama && current->panorama.aspect>0) {
-        const auto& art=current->panorama;
-        const float room=q.x-start-length-em*.5f;
-        const bool cast=art.aspect<2.f;
-        const float span=std::min(room,h*(cast ? CastAspect(art,layout) : art.aspect));
+    if (art && aspect>0) {
+        const float span=std::min(room,h*aspect);
         const ImVec2 edge{q.x-span,p.y};
         if (cast) DrawCast(art,edge,q,layout);
-        else Cover(art,edge,q,Color(white,.95f));
+        else Cover(art,edge,q,ImGui::GetColorU32(ImVec4(1,1,1,.98f)));
         const bool rovers=cast && layout==wuwa::artwork::rovers_header;
-        const float fade=rovers ? .085f : (cast ? .16f : .25f);
-        d->AddRectFilledMultiColor(edge,{edge.x+span*fade,q.y},night,0,0,night);
-        if (!rovers) d->AddRectFilledMultiColor(p,q,0,0,Color(ink,.27f),Color(ink,.27f));
+        const float fade=span*(rovers ? .085f : cast ? .16f : layout==wuwa::artwork::news_header ? .19f : .25f);
+        // Ease both ends so the transition has no hard seam against the artwork.
+        auto from=night;
+        float x=edge.x;
+        for (int i=1;i<=12;++i) {
+            const float t=i/12.f;
+            const float next=edge.x+fade*t;
+            const auto to=Color(background,1-t*t*(3-2*t));
+            d->AddRectFilledMultiColor({x,p.y},{next,q.y},from,to,to,from);
+            x=next;
+            from=to;
+        }
+        if (!rovers) d->AddRectFilledMultiColor(p,q,0,0,Color(ink,.15f),Color(ink,.15f));
     }
     if (paired) {
         stamp(logo,left,mid,mark);
@@ -259,7 +276,8 @@ inline bool Filter(const char* id,const char* hint,char* buffer,size_t capacity)
     auto* d=ImGui::GetWindowDrawList();
     const float y=p.y+h*.5f, x=p.x+h*.48f, edge=p.x+w;
     const ImVec2 q{edge,p.y+h};
-    d->AddRectFilled(p,q,Color({.033f,.034f,.037f,1},.9f),h*.18f);
+    const bool visible=ImGui::IsRectVisible({w,h});
+    if (visible) d->AddRectFilled(p,q,Color({.033f,.034f,.037f,1},.9f),h*.18f);
     ImGui::BeginGroup();
     ImGui::SetCursorScreenPos({p.x+h,p.y});
     ImGui::SetNextItemWidth(w-h*2);
@@ -269,18 +287,20 @@ inline bool Filter(const char* id,const char* hint,char* buffer,size_t capacity)
     const bool active=ImGui::IsItemActive();
     ImGui::PopStyleColor();
     ImGui::PopStyleVar();
-    const auto line=Color(active ? gold : white,active ? .9f : ImGui::IsMouseHoveringRect(p,q) ? .52f : .22f);
-    d->AddRect(p,q,line,h*.18f);
     const auto icon=Color(active ? gold : white,.81f);
-    d->AddCircle({x,y-h*.04f},h*.18f,icon,18,1.6f);
-    d->AddLine({x+h*.13f,y+h*.09f},{x+h*.27f,y+h*.23f},icon,1.8f);
-    if (!*buffer && !active) Text(hint,{p.x+h+4,y},w-2*h,Color(white,.61f),.95f);
+    if (visible) {
+        const auto line=Color(active ? gold : white,active ? .9f : ImGui::IsMouseHoveringRect(p,q) ? .52f : .22f);
+        d->AddRect(p,q,line,h*.18f);
+        d->AddCircle({x,y-h*.04f},h*.18f,icon,18,1.6f);
+        d->AddLine({x+h*.13f,y+h*.09f},{x+h*.27f,y+h*.23f},icon,1.8f);
+        if (!*buffer && !active) Text(hint,{p.x+h+4,y},w-2*h,Color(white,.61f),.95f);
+    }
     ImGui::SameLine(0,0);
     if (*buffer) {
         ImGui::PushID(id);
         if (ImGui::InvisibleButton("##clear",{h,h})) {buffer[0]=0;changed=true;}
         const float r=h*.14f, cx=edge-h*.5f;
-        for (float v : {-r,r}) d->AddLine({cx-r,y-v},{cx+r,y+v},ImGui::IsItemHovered()?Color(gold):icon,1.6f);
+        if (ImGui::IsItemVisible()) for (float v : {-r,r}) d->AddLine({cx-r,y-v},{cx+r,y+v},ImGui::IsItemHovered()?Color(gold):icon,1.6f);
         ImGui::SetItemTooltip("%s",i18n::Tr("Clear search"));
         ImGui::PopID();
     } else ImGui::Dummy({h,h});
@@ -449,10 +469,11 @@ bool Pages(int& page,char (&search)[N],const rats::ui::Page (&pages)[P]) {
     const auto previous=page;
     auto* d=ImGui::GetWindowDrawList();
     const float edge=p.x+side-2;
-    if (vertical) {
+    if (vertical && ImGui::IsRectVisible({side,size.y})) {
         d->AddLine({edge,p.y},{edge,p.y+size.y},Color(white,.13f));
         for (size_t i=0;i<P;++i) {
             const float top=p.y+i*pitch;
+            if (!ImGui::IsRectVisible({p.x,top},{edge,top+pitch})) continue;
             for (float j : {.14f,.5f,.86f})
                 d->AddCircleFilled({edge-em*.21f,top+pitch*j},em*.05f,Color(white,.23f),6);
         }
@@ -469,6 +490,7 @@ bool Pages(int& page,char (&search)[N],const rats::ui::Page (&pages)[P]) {
             search[0]=0;
         }
         ImGui::PopStyleColor(5);
+        if (!ImGui::IsItemVisible()) continue;
         const bool hot=ImGui::IsItemHovered();
         if (hot) ImGui::SetTooltip("%.*s",int(std::strcspn(tab.label,"#")),tab.label);
         const bool selected=!search[0] && int(i)==page;
@@ -499,9 +521,11 @@ bool Pages(int& page,char (&search)[N],const rats::ui::Page (&pages)[P]) {
         titleWidth=std::max(titleWidth,(face.width ? face.width : ImGui::CalcTextSize(tab.label,nullptr,true).x)+em*2.5f);
     }
     if (width>titleWidth+em*10) {
-        const auto y=where.y+h*.5f;
-        TabIcon(pages[page].icon,where.x+em*.66f,y,em*.45f,1,&gold);
-        Text(title,{where.x+em*1.65f,y},titleWidth-1.65f*em,Color(white),1.10f);
+        if (ImGui::IsRectVisible({titleWidth,h})) {
+            const auto y=where.y+h*.5f;
+            TabIcon(pages[page].icon,where.x+em*.66f,y,em*.45f,1,&gold);
+            Text(title,{where.x+em*1.65f,y},titleWidth-1.65f*em,Color(white),1.10f);
+        }
         ImGui::SetCursorPosX(ImGui::GetCursorPosX()+titleWidth);
     }
     ImGui::SetNextItemWidth(-1.f);

@@ -88,7 +88,10 @@ skin::Skin Prepare(api::effect_runtime* runtime, const char* page = rats::addon:
             const auto view = views->Get(dev, &poster->image);
             for (int i = 1; i < artwork::header_count; ++i) previews[i] = poster->Artwork(view,i);
             poster->Illustrate(theme,view,selected);
-            if (selected==artwork::default_header || selected==artwork::split_header)
+            if (previews[artwork::news_header] && (selected==artwork::news_header ||
+                !artwork::ValidHeader(selected) || !previews[selected]))
+                theme.decoration=&settings::decoration<artwork::news_header>;
+            else if (selected==artwork::default_header || selected==artwork::split_header)
                 theme.decoration=&settings::decoration<artwork::split_header>;
             else if (selected==artwork::rovers_header)
                 theme.decoration=&settings::decoration<artwork::rovers_header>;
