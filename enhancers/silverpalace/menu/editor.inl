@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-constexpr char kConfigSection[] = "silverpalace-enhancer";
 constexpr auto& kPresetLibrarySection = kConfigSection;
 constexpr const char* kProfileSections[]{"silverpalace-enhancer-off", kConfigSection};
 constexpr int enhancer_profile = 1;

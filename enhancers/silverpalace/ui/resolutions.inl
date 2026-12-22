@@ -2,7 +2,6 @@
 namespace windowed {
 resolutions::Lua lua;
 std::atomic<HWND> window{};
-std::atomic<uint64_t> last_screen{};
 
 // Check the preloaded face before asking Lua to load a source asset.
 // No engine object or Lua reference crosses the worker boundary.
@@ -197,16 +196,44 @@ int Gameplay(void* state) {
     return 0;
 }
 
+int WindowSizes(void* state) {
+    if (!dialogue::active.load()) return 0;
+    // Keep a confirmed extra size alongside the native ID it supplements.
+    // The game can still store and restore its own valid row 103 selection.
+    constexpr char key[] = "Windowed.Resolution";
+    const auto& player = dialogue::player;
+    const int args = player.top(state);
+    if (args == 1) {
+        char saved[32]{};
+        size_t length = sizeof(saved);
+        if (!rats::config::Get(kConfigSection, key, saved, &length)) return 0;
+        player.push_string(state, saved);
+        return 1;
+    }
+    if (args == 3) {
+        int valid = 0;
+        const auto id = player.to_integer(state, 1, &valid);
+        if (!valid || id < 0 || id > std::ssize(resolutions::presets)) return 0;
+        const auto width = player.to_integer(state, 2, &valid);
+        if (!valid || width < 0 || width > INT_MAX) return 0;
+        const auto height = player.to_integer(state, 3, &valid);
+        if (!valid || height < 0 || height > INT_MAX) return 0;
+        const rats::windowed::Size size{int(width), int(height)};
+        if (!id && !width && !height)
+            rats::config::Set(kConfigSection, key, static_cast<const char*>(nullptr));
+        else if (id && size.Valid())
+            rats::config::Set(kConfigSection, key, (std::to_string(id) + "@" + size.Text()).c_str());
+        return 0;
+    }
+    if (args != 0) return 0;
+    static rats::windowed::Display display;
+    player.push_string(state, display.List(window.load()));
+    return 1;
+}
+
 int List(void* state) {
     dialogue::player.Connect(state);
-    return lua.Query(state, window.load(), resolutions::MonitorSize, [](SIZE screen, unsigned count) {
-        const auto key = (static_cast<uint64_t>(screen.cx) << 32) | static_cast<uint32_t>(screen.cy);
-        if (last_screen.exchange(key) == key) return;
-        char message[128]{};
-        std::snprintf(message, sizeof(message), "Windowed resolutions: supplied %u presets for %ldx%ld",
-            count, screen.cx, screen.cy);
-        reshade::log::message(reshade::log::level::info, message);
-    });
+    return lua.Query(state, window.load(), resolutions::MonitorSize);
 }
 
 void Install() {
@@ -225,7 +252,10 @@ void Install() {
         if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
                 reinterpret_cast<LPCWSTR>(&List), &pinned)) return;
         if (const auto error = dialogue::player.Bind(engine::bindings, lua, Gameplay)) dialogue::status = error;
-        else dialogue::player.text_layout = TextLayout;
+        else {
+            dialogue::player.text_layout = TextLayout;
+            dialogue::player.resolutions_list = WindowSizes;
+        }
         MH_STATUS status = MH_UNKNOWN;
         if (rats::inline_hook::Change(functions.list, &lua.original, &List, true, &status)) {
             runtime_log.emplace_back("Windowed resolutions: native selector ready");

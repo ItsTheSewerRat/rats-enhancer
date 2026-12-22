@@ -15,16 +15,14 @@ inline constexpr SIZE presets[]{
 
 struct Options {
     char text[std::size(presets) * sizeof("3840x2160#")]{};
-    unsigned count = 0;
     explicit Options(SIZE screen) {
         size_t used = 0;
         for (const auto& size : presets) {
             if (size.cx > screen.cx || size.cy > screen.cy) continue;
             const auto added = std::snprintf(text + used, sizeof(text) - used, "%s%ldx%ld",
                 used ? "#" : "", size.cx, size.cy);
-            if (added <= 0 || static_cast<size_t>(added) >= sizeof(text) - used) { count = 0; return; }
+            if (added <= 0 || static_cast<size_t>(added) >= sizeof(text) - used) { text[0] = 0; return; }
             used += added;
-            ++count;
         }
     }
 };
@@ -38,7 +36,7 @@ inline SIZE MonitorSize(HWND window) {
     mode.dmSize = sizeof(mode);
     if (EnumDisplaySettingsW(info.szDevice, ENUM_CURRENT_SETTINGS, &mode) && mode.dmPelsWidth && mode.dmPelsHeight)
         return {static_cast<LONG>(mode.dmPelsWidth), static_cast<LONG>(mode.dmPelsHeight)};
-    return {info.rcMonitor.right - info.rcMonitor.left, info.rcMonitor.bottom - info.rcMonitor.top};
+    return {}; // Let the game supply its list if the current mode is unavailable.
 }
 
 // Lua 5.4 is statically linked. Identify its two public API calls by the
@@ -96,15 +94,13 @@ struct Lua {
         return true;
     }
 
-    int Query(void* state, HWND window, auto monitor_size, auto report) const {
+    int Query(void* state, HWND window, auto monitor_size) const {
         constexpr int windowed = 2; // GraphicsSettingConst.DISPLAY_WINDOWED
         int valid = 0;
         if (!window || to_integer(state, 1, &valid) != windowed || !valid) return original(state);
-        const auto screen = monitor_size(window);
-        const Options options(screen);
-        if (!options.count) return original(state);
+        const Options options(monitor_size(window));
+        if (!options.text[0]) return original(state);
         push_string(state, options.text);
-        report(screen, options.count);
         return 1;
     }
 };

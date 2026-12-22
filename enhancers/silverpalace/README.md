@@ -51,7 +51,7 @@ If the camera or dialogue panel asks for a connection, open the game's Graphics 
 
 **Display and HDR**
 
-- Fix missing windowed resolution options on ultrawide monitors.
+- In the game’s Graphics settings, select **Windowed** to see sizes that fit the current monitor. Choose **Custom**, type a size such as `1600x900` and press Enter to apply or Esc to cancel.
 - **UI → Game menus → D-pad menu navigation (Beta)** uses the D-pad as the left stick in menus on Xbox and XInput controllers. In City Property, tap or hold Left to navigate and press **LT + D-pad Left** for Milestone. Other detected shortcuts keep their original directions. Other controllers can use missing focus directions where the game exposes them. Open the game's Graphics settings once to connect, then close the overlay to navigate.
 - Pause frame generation in game menus while keeping upscaling active (on by default).
 - Include speech bubbles, world icons and wall text in HDR UI composition.
