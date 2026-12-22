@@ -89,6 +89,20 @@ int main() {
     assert(rows[2].is_text && rows[2].text==" 1,2,3 " && layout.controls[0]=="s.Example");
     assert(layout.control_reverse && layout.category_sort==1);
     assert(ReviewCVarImport(&rows,false,false).CanApply(false));
+    {
+        std::vector<SharedCVar> partial;
+        auto review=ReviewCVarImport(&partial,false,false,{b.name});
+        assert((review.keep==std::vector<size_t>{first,second}));
+        assert((review.remove==std::vector<size_t>{third}));
+        assert(ReviewCVarImport(&partial,true,true,{b.name}).remove.empty());
+        assert(ReviewCVarImport(&partial,false,false).remove.size()==3);
+        partial.push_back(rows[2]);
+        partial[0].hotkey=0x142;
+        assert(!ReviewCVarImport(&partial,false,false,{b.name}).CanApply(false));
+        partial[0]=rows[0];
+        partial[0].label="New group";
+        assert(!ReviewCVarImport(&partial,false,false,{b.name}).CanApply(true));
+    }
     rows[0].hotkey=0x141;
     auto review=ReviewCVarImport(&rows,false,false);
     assert(review.error.empty() && !review.CanApply(false) && review.CanApply(true));

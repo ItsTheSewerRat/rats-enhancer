@@ -210,9 +210,21 @@ struct ImportReview {
   }
 };
 
-ImportReview ReviewCVarImport(std::vector<SharedCVar>* rows,bool append,bool overwrite){
+ImportReview ReviewCVarImport(std::vector<SharedCVar>* rows,bool append,bool overwrite,
+                              const std::set<std::string>& preserve={}){
   ImportReview review;
   std::set<size_t> matched;
+  // Partial presets can leave an entire linked group under the user's control.
+  // Resolve by name on each review since the editor may compact removed entries.
+  std::set<size_t> preserved_groups;
+  const auto group=[](size_t i){
+    const auto parent=console_graphics_settings[i].linked_to;
+    return parent==SIZE_MAX?i:parent;
+  };
+  if(!append && !preserve.empty())for(size_t i=0;i<console_graphics_settings.size();++i){
+    const auto& e=console_graphics_settings[i];
+    if(e.saved && !e.removed && preserve.count(e.name))preserved_groups.insert(group(i));
+  }
   size_t next=console_graphics_settings.size();
   for(auto& row:*rows){
     const auto it=std::find_if(console_graphics_settings.begin(),console_graphics_settings.end(),
@@ -230,6 +242,8 @@ ImportReview ReviewCVarImport(std::vector<SharedCVar>* rows,bool append,bool ove
       else action=ImportAction::Keep;
       if(action!=ImportAction::Keep && ((it->variable && (it->kind==console::Kind::String)!=row.is_text)
           || (action==ImportAction::Value && bool(it->text)!=row.is_text)))review.error="Value type conflict: "+row.name;
+      if(action==ImportAction::Update && preserved_groups.count(group(row.destination)))
+        review.error="Replace would change a preserved group. Use Append or unlink: "+row.name;
     }
     if(action==ImportAction::Keep)review.keep.push_back(row.destination);
     else if(action==ImportAction::Add)++review.added;
@@ -242,7 +256,7 @@ ImportReview ReviewCVarImport(std::vector<SharedCVar>* rows,bool append,bool ove
   for(size_t i=0;i<console_graphics_settings.size();++i){
     const auto& e=console_graphics_settings[i];
     if(e.saved && !e.removed && e.widget!=GraphicsWidget::Unlock && !matched.count(i))
-      (append?review.keep:review.remove).push_back(i);
+      (append || preserved_groups.count(group(i))?review.keep:review.remove).push_back(i);
   }
   if(review.keep.size()+review.added+review.updated>=kMaxCustomCVars)review.error="Control limit reached.";
   // Compare only newly assigned keys, using the bindings that will survive
@@ -253,8 +267,9 @@ ImportReview ReviewCVarImport(std::vector<SharedCVar>* rows,bool append,bool ove
       if(found!=review.shared_hotkeys.end())found->second.push_back(label);
     };
     for(const auto& binding:GameHotkeys())include(binding.chord,binding.label);
-    if(append)for(size_t i=0;i<console_graphics_settings.size();++i) {
+    if(append || !preserved_groups.empty())for(size_t i=0;i<console_graphics_settings.size();++i) {
       const auto& entry=console_graphics_settings[i];
+      if(!append && (matched.count(i) || !preserved_groups.count(group(i))))continue;
       if(!entry.removed && entry.widget!=GraphicsWidget::Unlock)
         include(graphics_controls[kConsoleGraphicsControlBase+i].hotkey,entry.name);
     }
@@ -331,12 +346,14 @@ struct CVarReviewDialog {
   bool append=true,overwrite=false;
   SharedCVarLayout layout;
   bool import_layout=true,allow_sharing=false;
+  std::set<std::string> preserve;
   void Refresh() {
-    auto updated=ReviewCVarImport(&pending,append,overwrite);
+    auto updated=ReviewCVarImport(&pending,append,overwrite,preserve);
     if(updated.shared_hotkeys!=review.shared_hotkeys)allow_sharing=false;
     review=std::move(updated);
   }
-  void Open(std::string name,bool merge,int builtin=-1,std::string source={}){
+  void Open(std::string name,bool merge,int builtin=-1,std::string source={},std::set<std::string> keep={}){
+    preserve=std::move(keep);
     title=std::move(name);key=std::move(source);tier=builtin;append=merge;overwrite=false;
     if(builtin>=0)layout={};
     import_layout=layout.present;
@@ -363,7 +380,7 @@ void DrawCVarSharing(std::string* message) {
 }
 void DrawPresetDescription(size_t tier);
 void DrawCVarReview(std::string* message){
-  auto& [pending,review,title,key,tier,append,overwrite,layout,import_layout,allow_sharing]=cvar_dialog;
+  auto& [pending,review,title,key,tier,append,overwrite,layout,import_layout,allow_sharing,preserve]=cvar_dialog;
   if(ImGui::BeginPopupModal(i18n::Label("Review CVar setup"),nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
     ImGui::TextUnformatted(key.empty()?i18n::Tr(title.c_str()):title.c_str());
     if(tier>=0)DrawPresetDescription(tier);
@@ -374,6 +391,7 @@ void DrawCVarReview(std::string* message){
       ImGui::SetItemTooltip("%s",i18n::Tr("Use the shared layout. Unlisted controls and categories follow it."));
     }
     ImGui::TextUnformatted(i18n::Tr(append?(overwrite?"Update matching values. Keep existing switches and hotkeys.":"Add missing controls. Keep existing controls unchanged."):
+        !preserve.empty()?"Replace keeps protected controls and linked groups. Check the deletions below.":
         "Replace resets matching controls and deletes entries missing from this setup."));
     if(!review.error.empty())cvar_dialog.Refresh();
     ImGui::Text(i18n::Tr("%zu add   %zu update   %zu delete   %zu unchanged"),review.added,review.updated,review.remove.size(),review.keep.size());
