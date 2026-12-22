@@ -10,6 +10,7 @@ bool DrawCameraControls(const char* search) {
   const bool behavior=all || matches("Camera behavior");
   const bool automatic=behavior || matches("Prevent automatic zoom running sprint");
   const bool fade=matches("Disable camera fade (Uncensor) character transparency");
+  const bool npc=matches("Disable NPC camera fade non-player characters transparency");
   const bool combat=all || matches("Combat and skills use game camera in combat scripted shots keep my framing let scripted cameras take over skip skill camera animations disable skill camera animations boss fights ultimates");
   if(fade) {
     bool enabled,failed;
@@ -29,7 +30,23 @@ bool DrawCameraControls(const char* search) {
     if(enabled && failed)ImGui::TextDisabled("%s",i18n::Tr("Unavailable for this session."));
     ImGui::Spacing();
   }
-  if(!zoom && !angle && !tilt && !fov && !automatic && !combat)return fade;
+  if(npc) {
+    bool enabled,failed;
+    {
+      const std::lock_guard lock(probe::callback_mutex);
+      enabled=disable_npc_fade;
+      failed=camera_motion_binding.fade_checked && (!camera_motion_binding.fade_control || (fade_result&2));
+    }
+    if(skin::SettingCheckbox(i18n::Label("Disable NPC camera fade"),&enabled)) {
+      const std::lock_guard lock(probe::callback_mutex);
+      disable_npc_fade=enabled;
+      rats::config::Set(kConfigSection,"Camera.DisableNpcFade",enabled);
+    }
+    ImGui::SetItemTooltip("%s",i18n::Tr("Keep nearby NPCs visible during gameplay."));
+    if(enabled && failed)ImGui::TextDisabled("%s",i18n::Tr("Unavailable for this session."));
+    ImGui::Spacing();
+  }
+  if(!zoom && !angle && !tilt && !fov && !automatic && !combat)return fade || npc;
 
   bool master;
   {const std::lock_guard lock(probe::callback_mutex);master=camera_enabled;}

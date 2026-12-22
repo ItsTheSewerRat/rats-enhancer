@@ -227,6 +227,7 @@ void LoadEnhancerProfile(int profile){
     rats::config::Get(kConfigSection,"UI.Enabled",ui_enabled);
     expand_windowed=true;
     rats::config::Get(kConfigSection,"UI.HideMovementPrompt",hide_movement_prompt);
+    rats::config::Get(kConfigSection,"Camera.DisableNpcFade",disable_npc_fade);
     rats::config::Get(kConfigSection,"Camera.NativeDuringCombat",camera_native_in_combat);
     rats::config::Get(kConfigSection,"Camera.GameCameraInCombat",camera_yield_scripted);
     rats::config::Get(kConfigSection,"Camera.OrbitEnabled",camera_orbit_enabled);

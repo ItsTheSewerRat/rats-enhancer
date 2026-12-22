@@ -12,6 +12,8 @@
   "System & About": "系统与关于",
   "UI": "界面",
   "Display": "显示",
+  "Disable NPC camera fade": "禁用 NPC 近距虚化",
+  "Keep nearby NPCs visible during gameplay.": "在游玩时保持附近的 NPC 可见。",
   "Video skip button": "视频跳过按钮",
   "Walk/run notification": "走跑切换提示",
   "System HUD": "系统提示与信息",

@@ -20,7 +20,9 @@ public static class GameplayFade {
     private static Func<object,IDictionary> adjustments;
     private static MethodInfo addReason,removeReason,updateFade;
     private static FieldInfo distanceSquared,startPitch;
-    private static object fadeOwner;
+    private static object fadeOwner,npcOwner;
+    private static Func<object,object> collision;
+    private static Action<object> lockNpc,unlockNpc;
 
     private static Func<object,T> Getter<T>(Type type,string name) {
         var obj=E.Parameter(typeof(object));
@@ -60,6 +62,26 @@ public static class GameplayFade {
         if(distanceSquared?.FieldType!=typeof(float) || startPitch?.FieldType!=typeof(float))return IntPtr.Zero;
         var actorType=camera.GetField("Character",Members).FieldType;
         actorValid=E.Lambda<Func<object,bool>>(E.Call(E.Convert(obj,actorType),Method(actorType,"IsValid")),obj).Compile();
+        try {
+            var owner=camera.GetField("CameraCollision",Members).FieldType;
+            var kind=model.Assembly.GetType("CSharpScript.Game.Camera.ENpcDitherLockType",true);
+            var handler=owner.GetField("NpcDitherLockingHandler",Members).FieldType;
+            // WuWa stores independent lock reasons in a set. Never take either
+            // of the game's sequence or level-event locks as our own.
+            if(owner.FullName=="CSharpScript.Game.Camera.CameraCollision" && Enum.GetUnderlyingType(kind)==typeof(int)
+                && !Enum.IsDefined(kind,-1) && handler.IsGenericType && handler.GetGenericArguments()[0]==kind
+                && handler.GetGenericTypeDefinition().FullName=="CSharpScript.Core.Utils.LockingHandler.UniqueLockingHandler`1"
+                && handler.GetField("LockSet",Members).FieldType==typeof(HashSet<>).MakeGenericType(kind)) {
+                Action<object> Bind(string name) {
+                    var method=Method(owner,name,kind);
+                    if(method.ReturnType!=typeof(void))throw new InvalidOperationException();
+                    return E.Lambda<Action<object>>(E.Call(E.Convert(obj,owner),method,E.Constant(Enum.ToObject(kind,-1))),obj).Compile();
+                }
+                lockNpc=Bind("LockCameraNpcDither");
+                unlockNpc=Bind("UnlockCameraNpcDither");
+                collision=Getter<object>(camera,"CameraCollision");
+            }
+        } catch {collision=null;}
         return Marshal.GetFunctionPointerForDelegate(callback);
     }
 
@@ -90,8 +112,18 @@ public static class GameplayFade {
             var actor=camera!=null?character(camera):null;
             var cfg=actor!=null && actorValid(actor)?config(camera):null;
             bool ordinary=cfg!=null && gameplay(model) && !playerHidden(model) && !headHidden(model) && adjustments(cfg).Count==0;
-            SetReason(ordinary?camera:null);
-            return ordinary?1:0;
+            bool npc=(request&2)!=0;
+            var wanted=npc && ordinary && collision!=null?collision(camera):null;
+            if(npcOwner!=null && !ReferenceEquals(wanted,npcOwner)) {
+                unlockNpc(npcOwner);
+                npcOwner=null;
+            }
+            if(wanted!=null && npcOwner==null) {
+                lockNpc(wanted);
+                npcOwner=wanted;
+            }
+            SetReason(ordinary && (request&1)!=0?camera:null);
+            return npc && collision==null?2:0;
         } catch {return -1;}
     }
 }
