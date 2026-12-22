@@ -6,7 +6,7 @@
 int wmain(int argc, wchar_t** argv) {
     using namespace wuwa::artwork;
     static_assert(ValidHeader(cast_header) && ValidHeader(split_header) && ValidHeader(rovers_header));
-    static_assert(!ValidHeader(11) && !ValidHeader(12) && !ValidHeader(30));
+    static_assert(ValidHeader(news_header) && atlas_height<=4096 && !ValidHeader(12) && !ValidHeader(30));
     static_assert(std::string_view(headers[3].id)=="rovers" && std::string_view(headers[rovers_header].id)=="cast_40_rovers");
     skin::Image image;
     image.width=1920;
@@ -14,9 +14,9 @@ int wmain(int argc, wchar_t** argv) {
     assert(!Identify("/Preview40A/T_MapBg_01",image));
     assert(!Identify("T_Bgloading04008",image));
     // A missing file and a same-size error response must both fall back safely.
-    assert(CastArtwork({}, {}, nullptr).empty());
-    assert(CastArtwork({}, {}, [](std::vector<uint8_t>& data) {
-        data.resize(cast_bytes);
+    assert(CachedArtwork(news_source,{}, {}, nullptr).empty());
+    assert(CachedArtwork(news_source,{}, {}, [](const BannerSource& source,std::vector<uint8_t>& data) {
+        data.resize(source.bytes);
         return true;
     }).empty());
     image.width=image.height=128;
@@ -61,6 +61,13 @@ int wmain(int argc, wchar_t** argv) {
         poster.Illustrate(theme,42,choice);
         assert(theme.panorama.begin.y==poster.Artwork(42,cast_header).begin.y);
     }
+    poster.present[news_header]=true;
+    poster.Illustrate(theme,42,default_header);
+    assert(theme.panorama.begin.y==poster.Artwork(42,news_header).begin.y);
+    assert(std::abs(theme.panorama.aspect-1920.f/622.f)<.01f);
+    poster.Illustrate(theme,42,split_header);
+    assert(theme.panorama.begin.y==poster.Artwork(42,cast_header).begin.y);
+    poster.present[news_header]=false;
     poster.present[cast_header]=false;
     poster.Illustrate(theme,42,1);
     assert(theme.panorama.texture==42 && !theme.sprites[skin::Wallpaper]);
@@ -79,7 +86,9 @@ int wmain(int argc, wchar_t** argv) {
     }
     // A verified, previously cached image must not require a launcher or a network request.
     if (argc==3 && std::wstring_view(argv[1])==L"--offline") {
-        assert(IsCastArtwork(CastArtwork(argv[2],{},nullptr)));
+        assert(ValidArtwork(cast_source,CachedArtwork(cast_source,argv[2],{},nullptr)));
+        const auto news=fs::path(argv[2]).parent_path()/L"homebound-4.0.jpg";
+        assert(ValidArtwork(news_source,CachedArtwork(news_source,news,{},nullptr)));
         factory.Reset();
         CoUninitialize();
         return 0;

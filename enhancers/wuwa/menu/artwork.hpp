@@ -15,12 +15,14 @@ inline constexpr Header headers[]{
     {"Cantarella", "tides"}, {"Cartethyia", "light"},
     {"Homebound, Into Twilight, Scars and All (Anna & Lucielle)", "cast_40"},
     {"Homebound, Into Twilight, Scars and All (Split)", "cast_40_split"},
-    {"Homebound, Into Twilight, Scars and All (Rovers)", "cast_40_rovers"}
+    {"Homebound, Into Twilight, Scars and All (Rovers)", "cast_40_rovers"},
+    {"Homebound, Into Twilight, Scars and All", "homebound_40"}
 };
-inline constexpr int default_header=0, cast_header=8, split_header=9, rovers_header=10, header_count=int(std::size(headers));
+inline constexpr int default_header=0, cast_header=8, split_header=9, rovers_header=10, news_header=11, header_count=int(std::size(headers));
 inline constexpr bool CastHeader(int i) { return i==cast_header || i==split_header || i==rovers_header; }
 inline constexpr bool ValidHeader(int i) { return i>=0 && i<header_count; }
-inline constexpr int width = 1024, height = 320, cast_top = (cast_header-1)*height, footer = cast_top+608;
+inline constexpr int width = 1024, height = 320, cast_top = (cast_header-1)*height, news_top = cast_top+608;
+inline constexpr int news_height=(width*622+960)/1920, footer=news_top+news_height;
 inline constexpr int title_top=footer+128, cell=skin::Lettering::cell, columns=width/cell;
 inline constexpr int title_rows=(95+columns-1)/columns;
 inline constexpr int backdrop_top=title_top+title_rows*cell, atlas_height=backdrop_top+height;
@@ -164,11 +166,13 @@ struct Atlas {
     skin::Sprite Artwork(ImTextureID texture, int index) const {
         if (CastHeader(index)) index=cast_header;
         if (index<=0 || !ValidHeader(index) || !present[index]) return {};
-        if (index==cast_header) return Region(texture,{0,cast_top,width,footer});
+        if (index==cast_header) return Region(texture,{0,cast_top,width,news_top});
+        if (index==news_header) return Region(texture,{0,news_top,width,footer});
         return Region(texture,{0,(index-1)*height,width,index*height});
     }
     void Illustrate(skin::Skin& theme, ImTextureID texture, int index) const {
         auto banner=Artwork(texture,index);
+        if (!banner) banner=Artwork(texture,news_header);
         if (!banner) banner=Artwork(texture,cast_header);
         theme.panorama=banner ? banner : Artwork(texture,1);
         theme.trim=Artwork(texture,1);

@@ -100,39 +100,51 @@ inline fs::path Library() {
 }
 
 // Validate the exact 4.0 still before passing any downloaded or cached bytes to WIC.
-inline constexpr size_t cast_bytes=279580;
-inline bool IsCastArtwork(std::span<const uint8_t> data) {
-    constexpr std::array<uint8_t,32> expected{
-        0xc5,0x54,0x62,0x02,0x62,0xec,0x2a,0xc9,0xfc,0xcb,0x04,0xc1,0x9c,0xe3,0xf9,0xf4,
-        0x63,0x6f,0x09,0x35,0xe4,0xa0,0xb4,0xee,0x8a,0x7b,0x93,0x3d,0xe1,0x57,0x3c,0x09};
+struct BannerSource {
+    const wchar_t* host;
+    const wchar_t* path;
+    size_t bytes;
+    std::array<uint8_t,32> digest;
+};
+inline constexpr BannerSource cast_source{
+    L"hw-pcdownload-qcloud.aki-game.net",
+    L"/launcher/game/50009/G153/google/assets/background/20261218/624ff87c4a9244b4a61c444a5d884fc7.webp",279580,
+    {0xc5,0x54,0x62,0x02,0x62,0xec,0x2a,0xc9,0xfc,0xcb,0x04,0xc1,0x9c,0xe3,0xf9,0xf4,
+        0x63,0x6f,0x09,0x35,0xe4,0xa0,0xb4,0xee,0x8a,0x7b,0x93,0x3d,0xe1,0x57,0x3c,0x09}};
+inline constexpr BannerSource news_source{
+    L"clan.akamai.steamstatic.com",
+    L"/images/45549498/e32fae660e394b9dece606b07decc585c2ca16da.jpg",1332403,
+    {0x0a,0x7f,0x76,0x45,0xa1,0xf3,0x5d,0x9d,0x91,0xd0,0xa2,0x5d,0x86,0x88,0x8d,0x47,
+     0xcc,0xcc,0xf3,0xc1,0x46,0x01,0x42,0xcb,0x66,0x4f,0x83,0xc0,0x0a,0xbc,0xd9,0x3d}};
+
+inline bool ValidArtwork(const BannerSource& source,std::span<const uint8_t> data) {
     std::array<uint8_t,32> hash{};
-    return data.size()==cast_bytes &&
+    return data.size()==source.bytes &&
         BCRYPT_SUCCESS(BCryptHash(BCRYPT_SHA256_ALG_HANDLE,nullptr,0,const_cast<PUCHAR>(data.data()),
-                                  ULONG(data.size()),hash.data(),ULONG(hash.size()))) && hash==expected;
+                                  ULONG(data.size()),hash.data(),ULONG(hash.size()))) && hash==source.digest;
 }
 
-inline bool DownloadCast(std::vector<uint8_t>& data) {
+inline bool DownloadArtwork(const BannerSource& source,std::vector<uint8_t>& data) {
     http::Handle session(WinHttpOpen(L"RatsEnhancer",WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
                                      nullptr,nullptr,0),WinHttpCloseHandle);
     std::string body;
     if (!session || !WinHttpSetTimeouts(session.get(),1500,1500,1500,2500) ||
-        !http::Get(session.get(),L"hw-pcdownload-qcloud.aki-game.net",
-            L"/launcher/game/50009/G153/google/assets/background/20261218/624ff87c4a9244b4a61c444a5d884fc7.webp",
-            body,cast_bytes,GetTickCount64()+6000) || body.size()!=cast_bytes) return false;
+        !http::Get(session.get(),source.host,source.path,
+            body,source.bytes,GetTickCount64()+6000) || body.size()!=source.bytes) return false;
     data.assign(body.begin(),body.end());
     return true;
 }
 
 // The launcher assigns its own cache filenames. Limit the search to WuWa profiles.
-inline std::vector<uint8_t> CastArtwork(const fs::path& cache,const fs::path& launcher,
-                                        bool (*download)(std::vector<uint8_t>&)=DownloadCast) {
+inline std::vector<uint8_t> CachedArtwork(const BannerSource& source,const fs::path& cache,const fs::path& launcher,
+                                        bool (*download)(const BannerSource&,std::vector<uint8_t>&)=DownloadArtwork) {
     std::vector<uint8_t> data;
     const auto read=[&](const fs::path& path) {
         std::error_code ec;
-        if (path.empty() || fs::file_size(path,ec)!=cast_bytes || ec) return false;
-        data.resize(cast_bytes);
-        return std::ifstream(path,std::ios::binary).read(reinterpret_cast<char*>(data.data()),cast_bytes)
-            && IsCastArtwork(data);
+        if (path.empty() || fs::file_size(path,ec)!=source.bytes || ec) return false;
+        data.resize(source.bytes);
+        return std::ifstream(path,std::ios::binary).read(reinterpret_cast<char*>(data.data()),source.bytes)
+            && ValidArtwork(source,data);
     };
     if (read(cache)) return data;
     std::error_code ec;
@@ -154,7 +166,7 @@ inline std::vector<uint8_t> CastArtwork(const fs::path& cache,const fs::path& la
             }
         }
     }
-    if (!found && (!download || !download(data) || !IsCastArtwork(data))) return {};
+    if (!found && (!download || !download(source,data) || !ValidArtwork(source,data))) return {};
     if (cache.empty()) return data;
     fs::create_directories(cache.parent_path(),ec);
     if (ec) return data;
@@ -206,9 +218,14 @@ struct Poster : Atlas {
         wchar_t local[2048]{}, roaming[2048]{};
         const auto n=GetEnvironmentVariableW(L"LOCALAPPDATA",local,DWORD(std::size(local)));
         const auto m=GetEnvironmentVariableW(L"APPDATA",roaming,DWORD(std::size(roaming)));
-        auto cast=CastArtwork(n && n<std::size(local) ? fs::path(local)/L"RatsEnhancer/WuWa/cast-4.0.webp" : fs::path{},
+        const auto cache=[&](const wchar_t* name) {
+            return n && n<std::size(local) ? fs::path(local)/L"RatsEnhancer/WuWa"/name : fs::path{};
+        };
+        auto news=CachedArtwork(news_source,cache(L"homebound-4.0.jpg"),{});
+        present[news_header]=!news.empty() && decode({},news,width,news_height,0,0,news_top,news_height);
+        auto cast=CachedArtwork(cast_source,cache(L"cast-4.0.webp"),
                               m && m<std::size(roaming) ? fs::path(roaming)/L"KRLauncher" : fs::path{});
-        present[cast_header]=!cast.empty() && decode({},cast,width,608,0,0,cast_top,footer-cast_top);
+        present[cast_header]=!cast.empty() && decode({},cast,width,608,0,0,cast_top,news_top-cast_top);
         if (!library.empty()) {
             fs::path hero,mark;
             std::error_code ec;
