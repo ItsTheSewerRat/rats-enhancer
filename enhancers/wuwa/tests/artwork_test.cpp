@@ -31,6 +31,18 @@ int wmain(int argc, wchar_t** argv) {
     poster.Illustrate(theme,42,0,live);
     assert(theme.wordmark && theme.panorama && theme.backdrop && !poster.logo);
     assert(theme.panorama.begin.y==poster.Artwork(42,1).begin.y);
+    assert(theme.backdrop.begin.y>theme.trim.end.y && theme.backdrop.aspect==theme.trim.aspect);
+    for(int x:{0,width/2,width-1}){
+        int previous=0;
+        for(int y=0;y<height/2;++y){
+            const int alpha=poster.Pixel(x,backdrop_top+y)[3];
+            assert(alpha==poster.Pixel(x,atlas_height-1-y)[3]);
+            assert(alpha>=previous && alpha-previous<=5);
+            assert(poster.Pixel(x,y)[3]==255);
+            previous=alpha;
+        }
+        assert(poster.Pixel(x,backdrop_top)[3]==0 && previous==255);
+    }
     assert(!poster.Artwork(42,-1) && !poster.Artwork(42,first_live));
     poster.present[3]=true;
     poster.Illustrate(theme,42,0,live);

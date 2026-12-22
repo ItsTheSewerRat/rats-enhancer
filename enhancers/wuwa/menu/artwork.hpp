@@ -2,6 +2,7 @@
 #pragma once
 #include <rats/skin_type.hpp>
 #include <cmath>
+#include <cstring>
 
 namespace wuwa::artwork {
 namespace skin = rats::ui::skin;
@@ -17,6 +18,7 @@ inline constexpr Header headers[]{
 };
 inline constexpr int default_header = 0, first_live = 8;
 inline constexpr int width = 1024, height = 224, footer = (first_live-1)*height;
+inline constexpr int backdrop_top = footer+128, atlas_height = backdrop_top+height;
 
 struct Icon { const char* name; skin::Slot slot; Glyph glyph; };
 inline constexpr Icon icons[]{
@@ -58,7 +60,7 @@ inline skin::Match Identify(std::string_view label, const skin::Image& image) {
 }
 
 inline skin::Sprite Region(ImTextureID texture, std::array<int,4> box) {
-    return skin::Binding{UINT64_MAX, width, footer+128, box}.Region(texture);
+    return skin::Binding{UINT64_MAX, width, atlas_height, box}.Region(texture);
 }
 
 struct Atlas {
@@ -73,7 +75,7 @@ struct Atlas {
     void Base() {
         image.id = UINT64_MAX;
         image.width = width;
-        image.height = footer+128;
+        image.height = atlas_height;
         image.pitch = width*4;
         image.format = reshade::api::format::b8g8r8a8_unorm;
         image.pixels.resize(image.height*image.pitch);
@@ -97,6 +99,15 @@ struct Atlas {
                 p[2]=uint8_t(12+28*light+177*stroke);
                 p[3]=255;
             }
+        }
+        // Keep the header opaque. Fade the panel copy to transparent at both
+        // edges before upload so the window tint continues through the strip.
+        for (int y=0; y<height; ++y) {
+            const float t=std::min(1.f,std::min(y,height-1-y)/(height*.36f));
+            const auto alpha=static_cast<uint8_t>(255.f*t*t*(3.f-2.f*t)+.5f);
+            auto* row=Pixel(0,backdrop_top+y);
+            std::memcpy(row,Pixel(0,y),image.pitch);
+            for (int x=0; x<width; ++x) row[x*4+3]=alpha;
         }
         present[1]=true;
         // Typeset the game title from the private display atlas. Leave ReShade's fonts alone.
@@ -135,7 +146,7 @@ struct Atlas {
         }
         theme.panorama=banner;
         theme.trim=Artwork(texture,1);
-        theme.backdrop=theme.trim;
+        theme.backdrop=Region(texture,{0,backdrop_top,width,atlas_height});
         theme.wordmark=logo ? Region(texture,{536,footer,766,footer+128}) :
                               Region(texture,{42,footer+38,470,footer+90});
         if (cursor) theme.tab_icons[size_t(Glyph::Input)]=Region(texture,{800,footer,896,footer+96});
