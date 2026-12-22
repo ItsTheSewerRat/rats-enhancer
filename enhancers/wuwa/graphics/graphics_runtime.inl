@@ -25,40 +25,62 @@ bool OutlineVisibilityFilter(uintptr_t proxy,uintptr_t primitive,uintptr_t view,
   return !reinterpret_cast<bool (*)(uintptr_t)>(*reinterpret_cast<const uintptr_t*>(table+outline_material_slot))(material);
 }
 
-bool GraphicsBusy() {return std::any_of(console_graphics_settings.begin(),console_graphics_settings.end(),[](const auto& v){return v.owned;});}
-bool RuntimeNeeded() {return std::any_of(console_graphics_settings.begin(),console_graphics_settings.end(),[](const auto& v){return !v.removed && (v.enabled || ((v.refresh || v.poll) && !v.failed));}) || disable_toon_outlines.load() || wuwa::outline_strength::requested.load()!=1.f || ui_enabled || CameraConfigNeeded() || CameraMotionNeeded() || FadeWorkNeeded() || GraphicsBusy();}
+namespace browser = wuwa::console::browser;
+browser::Catalog cvar_browser;
+bool RuntimeNeeded() {
+  if(ui_enabled || expand_windowed || presentation_request || presentation_failed ||
+     (cvar_browser.visible_until && GetTickCount64()<cvar_browser.visible_until) ||
+     disable_toon_outlines.load() || wuwa::outline_strength::requested.load()!=1.f ||
+     CameraConfigNeeded() || CameraMotionNeeded() || FadeWorkNeeded())return true;
+  return std::any_of(console_graphics_settings.begin(),console_graphics_settings.end(),[](const auto& v){
+    return v.owned || (!v.removed && (v.enabled || ((v.refresh || v.poll) && !v.failed)));
+  });
+}
 
 wuwa::console::Binding graphics_console;
 bool graphics_console_checked=false;
 std::vector<lgui::Range> graphics_executable,graphics_readable;
-std::vector<wuwa::console::Variable> graphics_interfaces;
+std::unordered_map<uintptr_t,wuwa::console::Variable> graphics_interfaces;
 
-uintptr_t FindGraphicsVariable(ConsoleGraphicsSetting* control) {
+uintptr_t LookupGraphicsVariable(const wchar_t* name) {
   uintptr_t table=0;
-  if(!graphics_console.manager || !Read(graphics_console.manager,&table,8) || table!=graphics_console.table)return 0;
-  const auto address=reinterpret_cast<uintptr_t(*)(uintptr_t,const wchar_t*,bool)>(graphics_console.find)(graphics_console.manager,control->native_name.c_str(),true);
+  if(!graphics_console.manager || !graphics_console.find || !Read(graphics_console.manager,&table,8) ||
+      table!=graphics_console.table)return 0;
+  return reinterpret_cast<uintptr_t(*)(uintptr_t,const wchar_t*,bool)>(graphics_console.find)(graphics_console.manager,name,true);
+}
+bool BindGraphicsVariable(uintptr_t address,wuwa::console::Variable* binding) {
+  for(const auto kind:{wuwa::console::Kind::Integer,wuwa::console::Kind::Float,wuwa::console::Kind::Boolean,wuwa::console::Kind::String})
+    if(wuwa::console::BindVariable(Read,graphics_executable,address,kind,binding))return true;
+  return false;
+}
+uintptr_t FindGraphicsVariable(ConsoleGraphicsSetting* control) {
+  const auto address=LookupGraphicsVariable(control->native_name.c_str());
   if(!address){control->status="Not registered";return 0;}
-  for(const auto& binding:graphics_interfaces)if(binding.address==address){control->kind=binding.kind;return address;}
+  if(const auto found=graphics_interfaces.find(address);found!=graphics_interfaces.end()){
+    control->kind=found->second.kind;
+    return address;
+  }
   wuwa::console::Variable binding;
-  for(const auto kind:{wuwa::console::Kind::Integer,wuwa::console::Kind::Float,wuwa::console::Kind::Boolean,wuwa::console::Kind::String}) {
-    if(wuwa::console::BindVariable(Read,graphics_executable,address,kind,&binding)) {
-      control->kind=kind;
-      graphics_interfaces.push_back(binding);
-      return address;
-    }
+  if(BindGraphicsVariable(address,&binding)) {
+    control->kind=binding.kind;
+    graphics_interfaces.emplace(address,binding);
+    return address;
   }
   control->status="Unsupported native interface or value type";
   return 0;
 }
 const wuwa::console::Variable* GraphicsInterface(uintptr_t address,wuwa::console::Kind kind,uint32_t* flags) {
-  for(size_t i=0;i<graphics_interfaces.size();++i)if(graphics_interfaces[i].address==address && graphics_interfaces[i].kind==kind)
-    return wuwa::console::Validate(Read,graphics_interfaces[i],flags)?&graphics_interfaces[i]:nullptr;
-  return nullptr;
+  const auto found=graphics_interfaces.find(address);
+  if(found==graphics_interfaces.end() || found->second.kind!=kind)return nullptr;
+  return wuwa::console::Validate(Read,found->second,flags)?&found->second:nullptr;
+}
+template<class T> T GetConsoleNumber(const console::Variable& binding) {
+  return reinterpret_cast<T(*)(uintptr_t)>(binding.getter)(binding.address);
 }
 template<class T> bool ReadGraphicsValue(uintptr_t address,T* value,uint32_t* flags,wuwa::console::Kind kind=std::is_same_v<T,int>?wuwa::console::Kind::Integer:wuwa::console::Kind::Float) {
   const auto* binding=GraphicsInterface(address,kind,flags);
   if(!binding || (*flags&0x1c))return false;
-  *value=reinterpret_cast<T(*)(uintptr_t)>(binding->getter)(address);return true;
+  *value=GetConsoleNumber<T>(*binding);return true;
 }
 
 // A new gameplay HUD is a lifecycle event, not a polling interval.
@@ -117,6 +139,12 @@ void UpdateConsoleOverride(ConsoleGraphicsSetting& control,Values& values,Reader
       && ((!control.enabled && !control.owned) || (control.owned && values.value==values.applied));
   control.poll=false;
   if(observation_only && control.original_valid)return;
+  // A priority-only change is not a request to take ownership again. On
+  // release the live value and priority still have to match our last write.
+  if(control.enabled && control.owned && current==values.applied && current==values.value) {
+    control.refresh=false;
+    return;
+  }
   if(!control.original_valid) {
     values.baseline=current;
     if(!control.value_valid){values.value=current;control.value_valid=true;}
@@ -151,14 +179,38 @@ void UpdateConsoleOverride(ConsoleGraphicsSetting& control,Values& values,Reader
   values.current=desired;values.applied=desired;control.priority=priority;control.owned=control.enabled;control.refresh=false;control.failed=false;
 }
 
+#include "../menu/alteria_presets.inl"
+#include "console_browser.inl"
+
 void ConsoleGraphicsTick() {
   wuwa::cpu_timing::Scope timing(wuwa::cpu_timing::Feature::CVars);
-  static uint64_t fps_check=0;
-  for(auto& control:console_graphics_settings) {
-    if(control.widget==GraphicsWidget::Unlock && control.enabled && GetTickCount64()>=fps_check) {
-      control.refresh=true;
-      fps_check=GetTickCount64()+1000;
+  const auto now=GetTickCount64();
+  if(cvar_browser.visible_until) {
+    if(now<cvar_browser.visible_until)cvar_browser.Tick(browser_source,graphics_console.manager,now);
+    else {
+      cvar_browser.visible_until=0;
+      cvar_browser.building.reset();
+      cvar_browser.hover.clear();
+      cvar_browser.detail={};
+      cvar_browser.SetVisible({});
     }
+  }
+  // The game can restore CVars after the HUD refresh, or reuse the same HUD.
+  // Spread verification across game ticks. Edits and restores never wait for it.
+  static uint64_t next_pass=0;
+  static size_t cursor=0;
+  if(cursor || now>=next_pass) {
+    if(!cursor)next_pass=now+1000;
+    unsigned budget=8;
+    while(cursor<console_graphics_settings.size() && budget) {
+      auto& control=console_graphics_settings[cursor++];
+      if(!control.enabled || !control.owned || control.removed || control.failed || control.refresh)continue;
+      control.refresh=true;
+      --budget;
+    }
+    if(cursor>=console_graphics_settings.size())cursor=0;
+  }
+  for(auto& control:console_graphics_settings) {
     if(control.removed && !control.owned)continue;
     if(control.failed || (!control.poll && !control.refresh && !control.enabled && !control.owned && control.original_valid)
         || (!control.poll && control.enabled && control.owned && !control.refresh && (control.text || control.value==control.applied)))continue;

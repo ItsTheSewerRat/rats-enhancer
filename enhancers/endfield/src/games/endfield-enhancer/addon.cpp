@@ -8,6 +8,7 @@
 #include <rats/addon.hpp>
 #include <rats/overlay.hpp>
 #include "core/enhancer.hpp"
+#include "graphics/fps_unlock.hpp"
 #include <rats/system_page.hpp>
 #include "core/renderer_addon.hpp"
 #include "graphics/ssr/ssr_resolve.hpp"
@@ -24,6 +25,54 @@ using renodx::utils::settings::SettingValueType;
 constexpr uint32_t kSettingTint = 0x5C8FEA;
 reshade::api::device* overlay_device = nullptr;
 renodx::utils::settings::Settings settings = {
+    new Setting{
+        .key = "FPSUnlock",
+        .binding = &endfield::fps::enabled,
+        .value_type = SettingValueType::INTEGER,
+        .default_value = 0.f,
+        .label = "FPS Unlock",
+        .section = "Frame Rate",
+        .tooltip = "Removes the game frame cap and disables Unity VSync. Turn off to restore game settings.",
+        .labels = {"Off", "On"},
+        .tint = kSettingTint,
+        .is_enabled = [] { return !endfield::fps::blocked.load(); },
+    },
+    new Setting{
+        .value_type = SettingValueType::TEXT,
+        .label = "RenoDX Endfield is active. Use its FPS controls.",
+        .section = "Frame Rate",
+        .is_visible = [] { return endfield::fps::blocked.load(); },
+    },
+    new Setting{
+        .key = "DisableMouseSmoothing",
+        .binding = &endfield::mouse_smoothing::disabled,
+        .value_type = SettingValueType::INTEGER,
+        .default_value = 0.f,
+        .label = "Disable Mouse Smoothing",
+        .section = "Camera",
+        .tooltip = "Removes rotation tweening for mouse look during normal gameplay. Preserves camera follow, controller input and scripted camera transitions. Takes effect once any existing rotation tween finishes.",
+        .labels = {"Off", "On"},
+        .tint = kSettingTint,
+        .is_enabled = [] { return !endfield::mouse_smoothing::unavailable.load() && !endfield::ui_visibility::unavailable.load(); },
+    },
+    new Setting{
+        .value_type = SettingValueType::TEXT,
+        .label = "Mouse smoothing override unavailable; see ReShade.log. Restart to retry.",
+        .section = "Camera",
+        .is_visible = [] { return endfield::mouse_smoothing::unavailable.load(); },
+    },
+    new Setting{
+        .value_type = SettingValueType::CUSTOM,
+        .label = "Mouse Smoothing Runtime",
+        .section = "Camera",
+        .on_draw = [] {
+          const std::lock_guard lock(endfield::mouse_smoothing::status_mutex);
+          ImGui::TextWrapped("%s", endfield::mouse_smoothing::status.c_str());
+          ImGui::SetItemTooltip("Changed counts actual axis updates, not just an enabled toggle. Pending means an existing rotation tween was preserved. H is degrees; V is the game's vertical-value units. Vanilla blend 1 means that axis already reaches its target in one frame without the override. Counters reset when disabled.");
+          return false;
+        },
+        .is_visible = [] { return endfield::mouse_smoothing::disabled >= .5f; },
+    },
     endfield::shortcuts::Create("ShortcutHideUI", 0, "Toggle Hide UI", "UI Keybinds"),
     endfield::shortcuts::Create("ShortcutHideUID", 0, "Toggle Hide UID", "UI Keybinds"),
     endfield::shortcuts::Create("ShortcutHideLatencyBar", 0, "Toggle Hide Latency Bar", "UI Keybinds"),
@@ -348,6 +397,7 @@ void OnPresent(reshade::api::command_queue* queue, reshade::api::swapchain*, con
     endfield::enhancer::ssr_resolution = 0;
   }
   endfield::enhancer::ssr_full_depth = endfield::enhancer::ssr_resolution;
+  endfield::fps::OnPresent();
   endfield::enhancer::OnPresent(queue->get_device());
   endfield::ssr_resolve::OnPresent(queue->get_device(), endfield::enhancer::ssr_resolution >= .5f, endfield::ssr_resolve::improved_override_setting >= .5f, queue, endfield::enhancer::detail::ssr_resolution_hook_installed);
   endfield::enhancer::ssr_resolution = ssr_requested ? 1.f : 0.f;
@@ -356,6 +406,7 @@ void OnPresent(reshade::api::command_queue* queue, reshade::api::swapchain*, con
     endfield::lod::detail::force_lod_dirty.store(true);
   }
   endfield::uncensor::OnPresent();
+  endfield::mouse_smoothing::requested.store(endfield::mouse_smoothing::disabled >= .5f && !endfield::mouse_smoothing::unavailable.load());
   endfield::ui_visibility::OnPresent();
 }
 
@@ -389,6 +440,7 @@ void detach(HMODULE) {
   reshade::unregister_event<reshade::addon_event::destroy_swapchain>(OnDestroySwapchain);
   endfield::ui_visibility::Shutdown();
   endfield::uncensor::Shutdown();
+  endfield::fps::Update(false);
   endfield::enhancer::Shutdown();
   endfield::ssr_resolve::Use(DLL_PROCESS_DETACH);
   renodx::utils::settings::Use(DLL_PROCESS_DETACH, &settings);

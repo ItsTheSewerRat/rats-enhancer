@@ -142,12 +142,14 @@ inline bool BuildCounterparts(uint16_t platform,int device) {
 
 inline bool Expand(const Descriptor& source,int device,std::vector<Descriptor>* variants) {
   variants->clear();uint32_t kind=0;memcpy(&kind,source.data(),4);if(kind>1)return true;
-  std::vector<Descriptor> working{source};bool matched=false;
+  std::vector<Descriptor> working;bool matched=false;
   for(auto offset:binding.stages){
     if((kind==0)!=(offset==binding.stages.front()))continue;
     Hash hash{};memcpy(hash.data(),source.data()+offset,hash.size());
     const auto found=counterparts.find(hash);if(found==counterparts.end())continue;
-    matched=true;const auto previous=std::move(working);working.clear();
+    // Most startup descriptors have no HDR counterpart. Copy only on a match.
+    if(!matched){working.push_back(source);matched=true;}
+    const auto previous=std::move(working);working.clear();
     for(const auto& target:found->second)for(const auto& row:previous){
       if(working.size()>=128)return false;
       auto copy=row;memcpy(copy.data()+offset,target.data(),target.size());working.push_back(std::move(copy));
@@ -241,7 +243,7 @@ inline void Init(reshade::api::device* device) {
   if(attempted.exchange(true))return;
   status="Unavailable: cache metadata";
   try {
-    if(!Resolve(&binding))return;
+    if(!Resolve(&binding)){status=binding.failure;return;}
     enabled=true;
     if(!(installed=inline_hook::Change(binding.precompile,&original,&Compile,true))){
       enabled=false;status="Unavailable: cache hook";return;

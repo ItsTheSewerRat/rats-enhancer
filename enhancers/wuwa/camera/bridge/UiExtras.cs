@@ -10,7 +10,7 @@ namespace WuWaEnhancer {
   internal static class UiExtras {
     private static Func<object, object> panelRoot, centerPanel, trackedView;
     private static Func<object, IDictionary> tracked;
-    private static Func<object> navigation;
+    private static Func<object> navigation,playtimeReminder;
     private static Func<object, IDictionary>[] keyMaps;
     private static Func<object, IntPtr> pointer;
     private static Type[] promptTypes;
@@ -35,6 +35,16 @@ namespace WuWaEnhancer {
       var value=E.Parameter(typeof(object));
       return E.Lambda<Func<object,IEnumerable>>(E.Convert(E.Property(E.Field(E.Convert(value,type),field),"Values"),typeof(IEnumerable)),value).Compile();
     }
+    internal static Func<object> ViewReader(Type manager,Type type,string name) {
+      var getView=manager.GetMethod("GetViewByName",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic);
+      var viewName=getView.GetParameters()[0].ParameterType;
+      var instance=manager.GetField("_instance",BindingFlags.Static|BindingFlags.NonPublic);
+      var named=viewName.GetField(name,BindingFlags.Static|BindingFlags.Public);
+      var owner=E.Variable(manager);
+      return E.Lambda<Func<object>>(E.Block(new[]{owner},E.Assign(owner,E.Field(null,instance)),
+          E.Condition(E.Equal(owner,E.Constant(null,manager)),E.Constant(null,typeof(object)),
+              E.Convert(E.TypeAs(E.Call(owner,getView,E.Constant(named.GetValue(null),viewName)),type),typeof(object))))).Compile();
+    }
     public static void Build(Type manager) {
       var assembly = manager.Assembly;
       var panel = assembly.GetType("CSharpScript.Game.Ui.UiPanelBase", true);
@@ -42,6 +52,29 @@ namespace WuWaEnhancer {
       pointer = UiRoots.NativePointerReader(panel.GetMethod("GetRootItem").ReturnType);
       const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
       try {StoryUi.Build(manager);} catch {}
+      // The marquee view is shared with announcements. Match both the current
+      // model and the displayed message before exposing its visual root.
+      try {
+        var model=assembly.GetType("MarqueeModel",true);
+        var data=assembly.GetType("MarqueeData",true);
+        var view=assembly.GetType("MarqueeView",true);
+        var instance=E.Lambda<Func<object>>(E.Field(null,model.GetField("_Instance",BindingFlags.NonPublic|BindingFlags.Static))).Compile();
+        var current=Field<object>(model,"CurMarqueeInternal");
+        var client=Field<bool>(data,"IsClientMarquee");
+        var local=Field<bool>(data,"UseLocalTextKey");
+        var id=Field<string>(data,"Id");
+        var key=Field<string>(data,"LocalTextKey");
+        var displayed=Field<object>(view,"CurrentMarqueeData");
+        var getView=ViewReader(manager,view,"MarqueeView");
+        playtimeReminder=()=>{
+          var owner=instance();
+          var message=owner==null?null:current(owner);
+          if(message==null || !client(message) || !local(message) ||
+              id(message)!="HealthTip" || key(message)!="HealthyTips_text")return null;
+          var banner=getView();
+          return banner!=null && ReferenceEquals(displayed(banner),message)?panelRoot(banner):null;
+        };
+      } catch {playtimeReminder=null;}
       // Named component slots identify the controller icons, not their position.
       try {
         var pad=assembly.GetType("CSharpScript.Game.Module.BattleUi.Views.GamepadTopPanel",true);
@@ -131,6 +164,9 @@ namespace WuWaEnhancer {
       int count=StoryUi.Read(output,capacity);
       if(count<0)return -1;
       bool complete=true;
+      if(playtimeReminder!=null)try {
+        Add(output,capacity,ref count,playtimeReminder(),23);
+      } catch { } // A retired banner must not retain ownership of the next message.
       try {if(pad!=null)Add(output,capacity,ref count,panelRoot(pad),7);} catch {complete=false;}
       if(pad!=null && shortcuts!=null)for(int i=0;i<shortcuts.Length;++i)
         try {Add(output,capacity,ref count,shortcuts[i](pad),12+i);} catch {complete=false;}

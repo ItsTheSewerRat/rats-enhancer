@@ -42,6 +42,7 @@ struct HudControl {
   unsigned hover_skipped_inactive=0;
   uint32_t hotkey=0;
   int hotkey_override=-1;
+  int category=-1;
 };
 constexpr const char* kDefaultControls[]={"Minimap","Quest tracker","Minimap / top-left buttons","Top-right buttons","Skills","Party portraits","Chat","Connection / Account defaults","Story buttons","Story dialogue"};
 std::vector<HudControl> hud_controls{
@@ -59,6 +60,7 @@ std::vector<HudControl> hud_controls{
     {"Echo Skill", {"@skill-action:Q"}},
     {"Resonance Liberation", {"@skill-action:R"}},
     {"Damage numbers", {"ScreenSpaceUIRoot/HudLayer/BattleViewUnitNode/UiItem_DamageView_Prefab"}},
+    {"Playtime reminder", {"@ui-action:23"}},
     {"User ID", {"ScreenSpaceUIRoot/LayerItem/BattleViewUnitNode/UiView_UID_Prefab"}},
     {"Ping / latency bars", {"ScreenSpaceUIRoot/LayerItem/BattleViewUnitNode/PC_UiView_Ping"}},
     {"Coordinates / date / quality", {"PnlPosition/PnlPos"}},
@@ -147,8 +149,15 @@ bool BindHud(HudControl* group, int32_t selected_index = -1, bool projection_onl
         for(const auto& item:ui_snapshot.items) {
           if(item.class_name!="UIText" && item.class_name!="UISprite" && item.class_name!="UITexture"
               && !(item.class_name=="UIItem" && item.display_name=="PnlHotkey"))continue;
-          const auto path=ui_snapshot.ItemPath(item);
-          if(!path.starts_with(prefix))continue;
+          std::string path;
+          if(ui_snapshot.paths_indexed) {
+            const auto cached=ui_snapshot.item_paths.find(item.index);
+            if(cached==ui_snapshot.item_paths.end() || !cached->second.starts_with(prefix))continue;
+            path=cached->second;
+          } else {
+            path=ui_snapshot.ItemPath(item);
+            if(!path.starts_with(prefix))continue;
+          }
           HudControl visual{group->label,{path}};
           if(!BindHud(&visual,item.index,true) || visual.targets.size()!=1)continue;
           auto& target=visual.targets.front();
@@ -164,7 +173,7 @@ bool BindHud(HudControl* group, int32_t selected_index = -1, bool projection_onl
       BindActionHud(group,11);BindActionHud(group,19);
       return !group->targets.empty();
     }
-    if(id=="7" || id=="8" || id=="9" || id=="10" || id=="11" || id=="16")return BindActionHud(group,std::stoi(id));
+    if(id=="7" || id=="8" || id=="9" || id=="10" || id=="16" || id=="22" || id=="23")return BindActionHud(group,std::stoi(id));
     return false;
   }
   if (!group->paths.empty() && group->paths.front().starts_with("@party:")) return BindPartyHud(group);
@@ -223,7 +232,9 @@ bool BindHud(HudControl* group, int32_t selected_index = -1, bool projection_onl
 bool BindNamedHud(HudControl* group) {
   for (const auto& selector : group->paths) {
   const NamedHudRule* rule = nullptr;
-  for (const auto& candidate : kNamedHudRules) if (selector == std::string("@icon:") + candidate.asset) rule = &candidate;
+  if(!selector.starts_with("@icon:"))continue;
+  const auto asset_name=std::string_view(selector).substr(6);
+  for (const auto& candidate : kNamedHudRules) if (asset_name == candidate.asset) rule = &candidate;
   if (!rule) continue;
   for (const auto* candidate : ui_snapshot.FindSprite(rule->asset)) {
     const auto& icon=*candidate;
@@ -324,7 +335,8 @@ void PublishHiddenTargets() {
   const auto current=wuwa::visibility_hook::targets.load();
   if(!current || *current!=next)wuwa::visibility_hook::targets.store(std::make_shared<const std::vector<uintptr_t>>(std::move(next)));
 }
-void RequestHud(HudControl* group, bool hide, bool publish=true) {
+// Publish the completed set once per batch, before the next layout or setter.
+void RequestHud(HudControl* group, bool hide) {
   if (hide && group->targets.empty() && !group->individual) BindHud(group);
   if (hide) {
     for (const auto& other : hud_controls) {
@@ -334,7 +346,6 @@ void RequestHud(HudControl* group, bool hide, bool publish=true) {
         for (const auto& candidate : group->targets) {
           if (HudTargetsOverlap(candidate, existing)) {
             group->requested = false;
-            if(publish)PublishHiddenTargets();
             return;
           }
         }
@@ -346,7 +357,6 @@ void RequestHud(HudControl* group, bool hide, bool publish=true) {
     visibility::Request(&target.control, hide);
     if(!hide && target.control.owned)restoration_pending=true;
   }
-  if(publish)PublishHiddenTargets();
 }
 
 // Clamp known hide targets before the native setter publishes a visible state.
@@ -434,12 +444,11 @@ void HudTick(bool selected, DWORD thread, uint32_t scheduler, bool context, uint
     if(subtree && (subset_position==subset->second.size() || subset->second[subset_position].first!=group_index))continue;
     // A newly visible alternative is evidence that the game selected that layout.
     // Release the previous inactive variant without reactivating it on Restore.
-    bool owned_before = false;
-    for (const auto& target : group.targets) owned_before |= target.control.owned || target.opacity.captured;
-    if (!group.requested && !owned_before && !group.automatic.transparency) continue;
     if (group.exclusive && !selected) continue;
-    const bool activation_owned=std::any_of(group.targets.begin(),group.targets.end(),[](const auto& target){return target.control.owned && !target.layout_alpha;});
-    if (group.exclusive && activation_owned && (poll || !group.requested)) {
+    if (!group.requested && !group.automatic.transparency &&
+        std::none_of(group.targets.begin(),group.targets.end(),[](const auto& t){return t.control.owned || t.opacity.captured;}))continue;
+    if (group.exclusive && (poll || !group.requested) &&
+        std::any_of(group.targets.begin(),group.targets.end(),[](const auto& t){return t.control.owned && !t.layout_alpha;})) {
       for (auto& incoming : group.targets) {
         uint8_t active = 0;
         if (!ValidateIdentity(Read, incoming.identity) || !Read(incoming.identity.address + ui_layout.active, &active, 1) || active != 1) continue;
@@ -539,6 +548,7 @@ void AutoVisibilityTick(bool selected,DWORD thread,uint32_t scheduler,bool conte
   if(!selected || !context || thread!=probe::ack_thread || scheduler!=3)return;
   HoverTick(selected,thread,scheduler,context);
   const auto now=GetTickCount64();
+  bool changed=false;
   std::array<bool,std::size(kDefaultControls)> group_hover{};
   for(const auto& group:hud_controls)if(group.automatic.mode==2 && group.automatic.reveal_group_hover && group.hover_valid && group.hovered)
     group_hover[HudMenuGroup(group)]=true;
@@ -549,7 +559,9 @@ void AutoVisibilityTick(bool selected,DWORD thread,uint32_t scheduler,bool conte
         || NotificationReveal(group,now) || SignalReveal(group,now));
     if(hidden!=group.requested) {
       RequestHud(&group,hidden);
+      changed=true;
       if(hidden && !group.requested)group.automatic.mode=0; // Conflict: do not fight another owner every tick.
     }
   }
+  if(changed)PublishHiddenTargets();
 }

@@ -35,7 +35,7 @@ hotkeys::Bindings GameHotkeys() {
   if(whole_ui_hotkey)bindings.push_back({-1,whole_ui_hotkey,i18n::Tr("Hide UI")});
   for(size_t i=0;i<hud_controls.size();++i)if(hud_controls[i].hotkey)
     bindings.push_back({static_cast<int>(i),hud_controls[i].hotkey,i18n::Tr(hud_controls[i].label.c_str())});
-  constexpr const char* names[]={"Disable camera fade","Disable toon outlines","Outline strength"};
+  constexpr const char* names[]={"Disable camera fade (Uncensor)","Disable toon outlines","Outline strength"};
   static_assert(std::size(names)==kConsoleGraphicsControlBase);
   for(size_t i=0;i<graphics_controls.size();++i) {
     if(!graphics_controls[i].hotkey)continue;

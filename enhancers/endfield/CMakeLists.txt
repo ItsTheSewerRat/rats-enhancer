@@ -40,7 +40,7 @@ target_link_libraries(endfield PRIVATE rats_minhook user32 shell32 advapi32 cryp
 
 if(BUILD_TESTING)
   enable_testing()
-  foreach(test IN ITEMS render_quality keybind_input ssr_depth)
+  foreach(test IN ITEMS render_quality keybind_input ssr_depth fps_unlock)
     add_executable(endfield-test-${test} "${endfield_source}/tests/${test}_test.cpp")
     target_compile_features(endfield-test-${test} PRIVATE cxx_std_20)
     target_compile_options(endfield-test-${test} PRIVATE /UNDEBUG /EHsc)

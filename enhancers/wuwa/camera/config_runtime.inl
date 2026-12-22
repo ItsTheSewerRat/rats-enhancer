@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Cached reflected asset parameters, applied only on changes on the game thread.
+bool camera_enabled=true;
 bool camera_config_enabled=false,camera_config_dirty=false,camera_config_owned=false,camera_config_failed=false;
 bool camera_native_in_combat=false,camera_combat_suspended=false;
 bool camera_yield_scripted=false,camera_asset_suspended=false;
@@ -11,7 +12,7 @@ uintptr_t camera_config_event=0,camera_config_thread=0;
 size_t camera_config_event_slot=0;
 uintptr_t camera_config_pawn=0;
 std::array<float,6> camera_config_original{},camera_config_written{};
-bool CameraConfigNeeded(){return camera_config_enabled || camera_config_owned;}
+bool CameraConfigNeeded(){return (camera_enabled && camera_config_enabled) || camera_config_owned;}
 
 void BindCameraConfig(const std::vector<lgui::Range>& executable,const std::vector<lgui::Range>& data) {
   if(camera_config_owned) {
@@ -19,7 +20,7 @@ void BindCameraConfig(const std::vector<lgui::Range>& executable,const std::vect
     const auto& fresh=ui_snapshot.camera_config;
     if(fresh.asset.address==camera_config.asset.address && fresh.map_field==camera_config.map_field
         && fresh.entries.data==camera_config.entries.data && fresh.values==camera_config.values && fresh.pawn_field) {
-      if(fresh.pawn_field!=camera_config.pawn_field){camera_config.pawn_field=fresh.pawn_field;camera_config_pawn=0;camera_config_dirty=camera_config_enabled;}
+      if(fresh.pawn_field!=camera_config.pawn_field){camera_config.pawn_field=fresh.pawn_field;camera_config_pawn=0;camera_config_dirty=CameraConfigNeeded();}
     }
     return;
   }
@@ -49,12 +50,12 @@ void BindCameraConfig(const std::vector<lgui::Range>& executable,const std::vect
   if(!event)return;
   for(size_t i=0;i<6;++i)if(!Read(camera_config.values[i],&camera_config_original[i],4) || !std::isfinite(camera_config_original[i]))return;
   camera_reload=*method;camera_config_event=event;camera_config_event_slot=slot;
-  camera_config_dirty=camera_config_enabled;
+  camera_config_dirty=CameraConfigNeeded();
 }
 
 void CameraConfigTick() {
   wuwa::cpu_timing::Scope timing(wuwa::cpu_timing::Feature::Camera);
-  const bool apply=camera_config_enabled && !camera_asset_suspended;
+  const bool apply=camera_enabled && camera_config_enabled && !camera_asset_suspended;
   if(!apply && !camera_config_owned){camera_config_dirty=false;return;}
   if(camera_config_failed || !camera_config_event)return;
   DWORD thread=0;

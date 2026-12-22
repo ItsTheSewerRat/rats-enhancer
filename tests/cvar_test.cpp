@@ -132,6 +132,26 @@ int main() {
     dialog.Refresh();
     assert(!dialog.allow_sharing && !dialog.review.CanApply(false));
     const int target=kGraphicsHotkeyBase+static_cast<int>(third);
+    // A warning-only binding can share a key across features without replacing any owner.
+    hotkey_capture.warn_only=true;
+    hotkey_capture.Begin(target,1);
+    OfferHotkey(0x141);
+    assert(!hotkey_capture.Active() && !hotkey_capture.pending && hotkey_capture.warning_id==target);
+    assert(graphics_controls[third].hotkey==0x141 && hotkey_capture.owners.size()==2);
+    assert(!dialog.allow_sharing && dialog.CanApply());
+    dialog.review.error="Invalid setup";
+    assert(!dialog.CanApply());
+    dialog.review.error.clear();
+    hotkey_capture.Begin(target,2);
+    OfferHotkey(0x142);
+    assert(hotkey_capture.owners.size()==1 && hotkey_capture.warning_id==target);
+    assert(graphics_controls[first].hotkey==0x142 && graphics_controls[third].hotkey==0x142);
+    hotkey_capture.Begin(target,3);
+    OfferHotkey(0);
+    assert(!graphics_controls[third].hotkey && graphics_controls[first].hotkey==0x142);
+    assert(hotkey_capture.owners.empty() && hotkey_capture.warning_id!=target && hotkey_capture.warn_only);
+    hotkey_capture.warn_only=false;
+    assert(!dialog.CanApply());
     hotkey_capture.Begin(target,1);
     OfferHotkey(0x43);
     assert(!hotkey_capture.Active() && graphics_controls[third].hotkey==0x43);

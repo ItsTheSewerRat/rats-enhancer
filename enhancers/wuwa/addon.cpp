@@ -6,6 +6,7 @@
 #include <deps/imgui/imgui.h>
 #include <Windows.h>
 #include <rats/ui_visibility.hpp>
+#include <rats/windowed.hpp>
 #include <rats/widget_menu.hpp>
 #include "core/cpu_timing.hpp"
 
@@ -35,6 +36,7 @@
 #include <optional>
 #include <string>
 #include <tuple>
+#include <unordered_map>
 #include <type_traits>
 #include <future>
 
@@ -50,6 +52,9 @@
 #include "hud/hover_geometry.hpp"
 #include <rats/overlay.hpp>
 #include <rats/system_page.hpp>
+#include <rats/overlay_exports.inl>
+#include "menu/launcher.hpp"
+#include "cvars/alteria.hpp"
 #include "menu/localization.hpp"
 #include "core/checked_memory.hpp"
 #include "hud/canvas_bindings.hpp"
@@ -60,6 +65,7 @@
 #include "camera/character_bindings.hpp"
 #include "camera/motion_binding.hpp"
 #include "graphics/console_bindings.hpp"
+#include "cvars/browser.hpp"
 #include "graphics/outline_binding.hpp"
 #include "graphics/outline_strength.hpp"
 #include "compatibility/hzb_target.hpp"
@@ -77,6 +83,8 @@ uint64_t mapping_generation = 0;
 bool ui_enabled=true,settings_initialized=false;
 bool hud_runtime_valid=false;
 std::atomic<bool> disable_camera_fade{false};
+bool disable_npc_fade=false,expand_windowed=false,hide_movement_prompt=false;
+int presentation_request=0,presentation_failed=0;
 bool CameraConfigNeeded();
 bool CameraMotionNeeded();
 uint64_t last_selected_tick_ms=0;
@@ -183,7 +191,22 @@ void AlphaTickAction(bool selected, DWORD thread, uint32_t scheduler) {
     }
     if(thread==probe::ack_thread && scheduler==3) {
       WholeUiTick();
-      if(context && selected){GraphicsTick();CameraConfigTick();ApplyCameraFade(camera_motion_binding);}
+      if(context && selected){
+        GraphicsTick();CameraConfigTick();ApplyCameraFade(camera_motion_binding);
+        const int flags=(expand_windowed?1:0) | (ui_enabled && hide_movement_prompt?2:0);
+        static uint64_t next_update=0;
+        if(camera_motion_binding.presentation && (flags!=presentation_request ||
+            ((flags || presentation_failed) && now>=next_update))) {
+          const auto window=wuwa::fps::game_window.load();
+          presentation_failed=camera_motion_binding.presentation(flags,nullptr,window);
+          if(presentation_failed&4) {
+            static rats::windowed::Display display;
+            presentation_failed=camera_motion_binding.presentation(flags,display.List(window),window);
+          }
+          presentation_request=flags;
+          next_update=now+(presentation_failed?1000:200);
+        }
+      }
     }
 
   }
@@ -319,9 +342,8 @@ bool StartProbe() {
   probe::validate_live_objects = +[]{return ValidateProbeObjects();};
   probe::noop_state.store(1);
   last_selected_tick_ms=GetTickCount64();
-  probe::install_result = probe::Start(reinterpret_cast<void**>(prepared_tick.slot), reinterpret_cast<probe::Tick>(prepared_tick.execute), reinterpret_cast<void*>(tick.tick_address));
-
-  return probe::installed_slot && probe::selected_tick==reinterpret_cast<void*>(tick.tick_address) && probe::recording.load();
+  return probe::Start(reinterpret_cast<void**>(prepared_tick.slot), reinterpret_cast<probe::Tick>(prepared_tick.execute),
+                      reinterpret_cast<void*>(tick.tick_address));
 }
 
 #include "hud/whole_ui_runtime.inl"
@@ -362,6 +384,13 @@ void attach(HMODULE) {
     reshade::register_event<reshade::addon_event::init_device>(wuwa::inspector::StartCameraMotion);
     reshade::register_event<reshade::addon_event::init_device>(wuwa::inspector::shutdown_compat::Init);
     reshade::register_event<reshade::addon_event::destroy_device>(wuwa::inspector::shutdown_compat::Destroy);
+    namespace appearance = wuwa::inspector::appearance;
+    reshade::register_event<reshade::addon_event::init_device>(appearance::Load);
+    reshade::register_event<reshade::addon_event::init_effect_runtime>(appearance::Init);
+    reshade::register_event<reshade::addon_event::init_effect_runtime>(wuwa::inspector::InitPresetLibrary);
+    reshade::register_event<reshade::addon_event::destroy_effect_runtime>(appearance::Destroy);
+    reshade::register_event<reshade::addon_event::copy_buffer_to_texture>(appearance::Copy);
+    reshade::register_event<reshade::addon_event::reshade_overlay>(appearance::Overlay);
     reshade::register_overlay(rats::addon::name, wuwa::inspector::Draw);
     reshade::register_event<reshade::addon_event::reshade_overlay>(wuwa::inspector::PollUiHotkeys);
     reshade::register_event<reshade::addon_event::reshade_open_overlay>(wuwa::inspector::OnHoverOverlay);
@@ -370,6 +399,14 @@ void attach(HMODULE) {
 }
 
 void detach(HMODULE) {
+    namespace appearance = wuwa::inspector::appearance;
+    appearance::Disconnect();
+    reshade::unregister_event<reshade::addon_event::init_device>(appearance::Load);
+    reshade::unregister_event<reshade::addon_event::init_effect_runtime>(appearance::Init);
+    reshade::unregister_event<reshade::addon_event::init_effect_runtime>(wuwa::inspector::InitPresetLibrary);
+    reshade::unregister_event<reshade::addon_event::destroy_effect_runtime>(appearance::Destroy);
+    reshade::unregister_event<reshade::addon_event::copy_buffer_to_texture>(appearance::Copy);
+    reshade::unregister_event<reshade::addon_event::reshade_overlay>(appearance::Overlay);
     wuwa::fps::Use(false);
     wuwa::hzb_compat::Use(false);
     wuwa::pipeline_cache::Shutdown();

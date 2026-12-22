@@ -32,10 +32,10 @@ inline constexpr char risk_text[] =
 class Frame {
     const int panel_colors = skin::BeginPanel();
 public:
-    explicit Frame(const char* update = updates::Available(addon::slug, addon::version)) {
+    explicit Frame(const char* update = updates::Available(addon::slug, addon::version), bool startup = false) {
         ImGui::PushID("RatsEnhancer");
         ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 2.0f);
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6.0f, skin::current ? ImGui::GetFontSize()*.27f : 2.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6.0f, skin::current ? ImGui::GetFontSize()*(skin::current->decoration ? .41f : .27f) : 2.0f));
         char version[48];
         std::snprintf(version, sizeof(version), "v%s", addon::version);
         if (!skin::IllustratedHeader(version)) {
@@ -47,7 +47,16 @@ public:
             ImGui::TextDisabled("%s", version);
         }
         if (update) {
-            const float width = ImGui::GetContentRegionAvail().x;
+            // The startup window already has its own full border.
+            const bool framed = !startup && skin::current && skin::current->decoration;
+            const auto corner = ImGui::GetCursorScreenPos();
+            const auto inset = framed ? ImGui::GetFontSize()*.53f : 0.f;
+            const auto right = corner.x + ImGui::GetContentRegionAvail().x;
+            if (framed) {
+                ImGui::Indent(inset);
+                ImGui::SetCursorPosY(ImGui::GetCursorPosY()+inset*.55f);
+            }
+            const float width = std::max(1.f, ImGui::GetContentRegionAvail().x-inset);
             if (const auto* theme = skin::current) {
                 char notice[96];
                 std::snprintf(notice, sizeof(notice), "Update available (v%s)", update);
@@ -76,13 +85,20 @@ public:
             } else ImGui::TextWrapped("Update available (v%s)", update);
             const float gap = ImGui::GetStyle().ItemSpacing.x;
             const bool stack = width < 2 * (ImGui::CalcTextSize("Release notes").x + 2 * ImGui::GetStyle().FramePadding.x) + gap;
-            const ImVec2 size{stack ? -FLT_MIN : (width - gap) * .5f, 0};
+            const ImVec2 size{stack ? width : (width - gap) * .5f, 0};
             for (bool download : {true, false}) {
                 if (!download && !stack) ImGui::SameLine();
                 if (skin::Button(download ? "Download" : "Release notes", size)) {
                     const auto url = updates::ReleaseUrl(addon::slug, update, download);
                     ShellExecuteA(nullptr, "open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
                 }
+            }
+            if (framed) {
+                ImGui::Unindent(inset);
+                const auto bottom = ImGui::GetItemRectMax().y + inset;
+                ImGui::GetWindowDrawList()->AddRect(corner, {right,bottom},
+                    ImGui::GetColorU32(skin::current->accent), 3.f, 0, std::max(1.f,inset*.16f));
+                ImGui::Dummy({0,inset});
             }
         }
         ImGui::Separator();
@@ -122,7 +138,7 @@ public:
         if (skin::current) ImGui::PopStyleColor();
         bool hovered = false;
         if (visible) {
-            Frame frame(update);
+            Frame frame(update, true);
             hovered = ImGui::IsWindowHovered();
             if (skin::Button("Dismiss", {-FLT_MIN,0})) remaining = 0;
             if (!hovered) remaining -= std::clamp(io.DeltaTime, 0.f, .25f);

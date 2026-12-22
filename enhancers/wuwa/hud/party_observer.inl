@@ -8,8 +8,7 @@ struct PartySample {
 struct PartyMarker {
   LiveIdentity identity{};
   HudTarget portrait{};
-  std::string layout, name;
-  unsigned slot=0;
+  std::string path, name;
   PartySample sample{};
   unsigned ready_samples=0;
 };
@@ -24,14 +23,13 @@ bool BindSlotHud(HudControl* group,const std::vector<PartySlotMap>& slots,const 
     HudControl exact{group->label,{slot.head_path}};
     if (!BindHud(&exact,slot.head_index) || exact.targets.size()!=1) return false;
     auto& target=exact.targets.front();
-    for (const auto& item : ui_snapshot.items) {
-      if (item.index==slot.layout_index) {
-        target.party_layout.address=item.live_address; target.party_layout.slot_address=item.slot_address;
-        if (!Read(item.live_address,&target.party_layout.object,sizeof(lgui::Object)) || !Read(item.slot_address,&target.party_layout.slot,sizeof(lgui::Slot))
-            || target.party_layout.object.index!=item.index || target.party_layout.slot.serial!=item.serial) return false;
-      }
-      if (item.index==slot.wrapper_index) target.party_member=item.live_address;
-    }
+    const auto* layout=ui_snapshot.FindItem(slot.layout_index);
+    const auto* wrapper=ui_snapshot.FindItem(slot.wrapper_index);
+    if(!layout || !wrapper)return false;
+    target.party_layout.address=layout->live_address; target.party_layout.slot_address=layout->slot_address;
+    if (!Read(layout->live_address,&target.party_layout.object,sizeof(lgui::Object)) || !Read(layout->slot_address,&target.party_layout.slot,sizeof(lgui::Slot))
+        || target.party_layout.object.index!=layout->index || target.party_layout.slot.serial!=layout->serial) return false;
+    target.party_member=wrapper->live_address;
     target.party_child_position=slot.child_position;
     if (!target.party_member || !NamedEvidenceMatches(target)) return false;
     group->targets.push_back(std::move(target));
@@ -68,7 +66,7 @@ void SkillBindingsTick() {
   static std::vector<wuwa::camera_motion::CombatUiEntry> next;
   next.clear();next.reserve(entries.size());
   {
-    for(int i=0;i<count;++i)if(entries[i].root && entries[i].action>=1 && entries[i].action<=21)next.push_back(entries[i]);
+    for(int i=0;i<count;++i)if(entries[i].root && entries[i].action>=1 && entries[i].action<=23)next.push_back(entries[i]);
     std::sort(next.begin(),next.end(),[](const auto& a,const auto& b){return a.root<b.root || (a.root==b.root && a.action<b.action);});
     next.erase(std::unique(next.begin(),next.end()),next.end());
     // Reject only the ambiguous root. One transitioning button must not drop
@@ -98,13 +96,13 @@ void SkillBindingsTick() {
     else if(path.starts_with(kStoryHudRoot))affected=(changed_actions&(15u<<18))!=0;
     else if(path.starts_with("@ui-action:")) {
       const auto action=std::strtoul(path.c_str()+11,nullptr,10);
-      if(action<=21)affected=(changed_actions&(1u<<action))!=0;
+      if(action<=23)affected=(changed_actions&(1u<<action))!=0;
       if(action==7)affected|=(changed_actions&((3u<<5)|(63u<<12)))!=0;
       if(action==11)affected|=(changed_actions&(1u<<19))!=0;
     }
     if(affected)group.binding_cache.clear();
   }
-  if((changed_actions&~((3u<<8)|(1u<<11)|(15u<<18)))==0)QueueStoryInheritance();
+  if((changed_actions&~((3u<<8)|(1u<<11)|(31u<<18)))==0)QueueStoryInheritance();
   else QueueInheritance();
 }
 bool SplitInheritedTarget(const HudTarget& root,const std::vector<HudTarget>& children,std::vector<HudTarget>* result,unsigned depth);
@@ -161,15 +159,17 @@ void ConfigurePartyCapture() {
   party_markers.clear(); party_last_sample=0;
   // Slot bindings are required by normal controls even when recording is off.
   party_capture_enabled=false;
+  if(party_slot_map.empty())return;
+  std::vector<const lgui::Item*> candidates;
+  for(const auto& item:ui_snapshot.items)
+    if(item.display_name=="NiaQTE" || item.display_name=="NiaQTE01" ||
+       item.display_name=="PnlChoose" || item.display_name=="PnlCd")candidates.push_back(&item);
+  if(candidates.empty())return;
   for (const auto& slot : party_slot_map) {
     HudControl group{"Observation",{"@party:"+slot.layout+":"+std::to_string(slot.slot)}};
     if (!BindPartyHud(&group)) continue;
-    for (const auto& item : ui_snapshot.items) {
-      if(item.display_name!="NiaQTE" && item.display_name!="NiaQTE01"
-          && item.display_name!="PnlChoose" && item.display_name!="PnlCd")continue;
-      if (item.display_name!="FightRoleHead" && item.display_name!="NiaQTE" && item.display_name!="NiaQTE01"
-          && item.display_name!="PnlResonance" && item.display_name!="PnlLink" && item.display_name!="PnlCd"
-          && item.display_name!="PnlChoose" && item.display_name!="SprSkill" && item.display_name!="SprStateBar") continue;
+    for (const auto* candidate : candidates) {
+      const auto& item=*candidate;
       const lgui::Item* ancestor=&item;
       bool belongs=false;
       for(unsigned depth=0;ancestor && depth<12;++depth) {
@@ -183,7 +183,7 @@ void ConfigurePartyCapture() {
       marker.identity.address=item.live_address; marker.identity.slot_address=item.slot_address;
       if(!Read(item.live_address,&marker.identity.object,sizeof(lgui::Object)) || !Read(item.slot_address,&marker.identity.slot,sizeof(lgui::Slot))
           || marker.identity.object.index!=item.index || marker.identity.slot.serial!=item.serial || !ValidateIdentity(Read,marker.identity))continue;
-      marker.portrait=group.targets.front(); marker.layout=slot.layout; marker.slot=slot.slot; marker.name=item.display_name;
+      marker.portrait=group.targets.front(); marker.path=group.paths.front(); marker.name=item.display_name;
       party_markers.push_back(std::move(marker));
     }
   }
@@ -212,7 +212,7 @@ bool PartyIntroReady(const HudControl& group,uint64_t now) {
   if(group.paths.empty() || !group.paths.front().starts_with("@party:") || now-party_last_sample>500)return false;
   bool qte=false,selection_known=false,cooldown_known=false;
   for(const auto& marker:party_markers) {
-    if(group.paths.front()!="@party:"+marker.layout+":"+std::to_string(marker.slot))continue;
+    if(group.paths.front()!=marker.path)continue;
     const auto& state=marker.sample;
     if(!state.valid)return false;
     const bool visible=state.active==1 && state.parent_active==1 && state.alpha>0;

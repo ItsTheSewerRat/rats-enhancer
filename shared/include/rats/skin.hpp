@@ -24,6 +24,18 @@ struct Lettering {
     static constexpr int cell = 48, columns = 32, rows = 3;
     std::array<unsigned char, 95> advance{};
 };
+enum class Glyph { None, Compass, Eye, Camera, Dialogue, Sound, Sliders, Reset, Configure, Delete, Display, Input, Count };
+// Optional per-game drawing. The shared controls still own IDs, focus and input.
+struct Decoration {
+    bool (*header)(const char*,const char*);
+    bool (*surface)(Slot,ImVec2,ImVec2);
+    bool (*section)(const char*,float,bool);
+    bool (*filter)(const char*,const char*,char*,size_t);
+    bool (*choice)(const char*,bool,const char*);
+    void (*toggle)(ImVec2,float,float,float,bool);
+    bool (*slider)(const char*,ImGuiDataType,void*,const void*,const void*,const char*,ImGuiSliderFlags);
+    void (*combo)(ImVec2,float,float,bool);
+};
 struct Skin {
     std::array<Sprite, Count> sprites{};
     ImVec4 rim, accent, panel;
@@ -37,6 +49,11 @@ struct Skin {
     // x is the caption width, y is the highest safe bottom UV fraction.
     ImVec2 caption_crop{};
     Sprite (*atlas_region)(ImTextureID, std::string_view) = nullptr;
+    // Optional game artwork. Keep the drawn glyph when an icon is absent.
+    std::array<Sprite, static_cast<size_t>(Glyph::Count)> tab_icons{};
+    const Decoration* decoration = nullptr;
+    Sprite signature{};
+    Lettering signature_face{};
 };
 inline thread_local const Skin* current = nullptr;
 
@@ -198,6 +215,7 @@ inline void DrawPanel() {
         p = ImGui::GetWindowPos();
         const auto size = ImGui::GetWindowSize();
         q = {p.x+size.x,p.y+size.y};
+        if (current->decoration && current->decoration->surface(Wallpaper,p,q)) return;
         auto* list = ImGui::GetWindowDrawList();
         const bool translucent = current->panel_opacity < 1.f;
         const auto glow = ImGui::GetColorU32(Blend(ink, sky, .59f, translucent ? .30f : 1.f));
@@ -217,11 +235,11 @@ template<class Set>
 inline void PanelColors(const Skin& theme, Set set) {
     const auto ink = theme.panel, gold = theme.rim;
     constexpr ImVec4 pearl{.95f,.93f,.87f,1.f};
-    constexpr ImVec4 sky{.40f,.40f,.52f,1.f};
+    const ImVec4 sky=theme.decoration ? ImVec4(.35f,.34f,.31f,1.f) : ImVec4(.40f,.40f,.52f,1.f);
     set(ImGuiCol_Text, pearl);
     set(ImGuiCol_TextDisabled, Blend(ink, pearl, .68f));
     set(ImGuiCol_ChildBg, {0,0,0,0});
-    set(ImGuiCol_PopupBg, Blend(ink, pearl, .15f));
+    set(ImGuiCol_PopupBg, Blend(ink, pearl, theme.decoration ? .045f : .15f));
     set(ImGuiCol_Border, Blend(ink, gold, .85f, .48f));
     set(ImGuiCol_BorderShadow, {0,0,0,0});
     set(ImGuiCol_FrameBg, Blend(ink, sky, .28f, .88f));
@@ -263,6 +281,7 @@ inline float BannerWidth() {
 }
 
 inline bool IllustratedHeader(const char* version, const char* page = nullptr) {
+    if (current && current->decoration) return current->decoration->header(version,page);
     if (!current || !current->panorama || !current->wordmark || current->wordmark.aspect <= 0) return false;
     const float w = BannerWidth(), em = ImGui::GetFontSize();
     const float visible = std::min(w,ImGui::GetContentRegionAvail().x);
@@ -355,8 +374,11 @@ inline bool IllustratedHeader(const char* version, const char* page = nullptr) {
     }
     const auto& logo = current->wordmark;
     const float width = (framed ? std::min(plate,w*.36f) : plate) * .90f, height = width / logo.aspect;
-    const float y = p.y + h * .40f;
-    list->AddImage(ImTextureRef(logo.texture), {x-width*.5f, y-height*.5f}, {x+width*.5f, y+height*.5f},
+    // A tall wordmark must fit above the page caption, even on a wide dock.
+    const float mark_h = logo.aspect < 3.f ? std::min(height,h*.52f) : height;
+    const float mark_w = mark_h < height ? mark_h*logo.aspect : width;
+    const float y = p.y + h * (height > mark_h ? .31f : .40f);
+    list->AddImage(ImTextureRef(logo.texture), {x-mark_w*.5f, y-mark_h*.5f}, {x+mark_w*.5f, y+mark_h*.5f},
                    logo.begin, logo.end);
     if (page || current->caption) {
         const char* label = page ? page : current->caption;
@@ -402,6 +424,7 @@ inline bool IllustratedHeader(const char* version, const char* page = nullptr) {
 inline void BackgroundAt(Slot slot, ImVec2 p, ImVec2 size) {
     const ImVec2 q{p.x + size.x, p.y + size.y};
     if (size.x <= 0 || size.y <= 0 || !ImGui::IsRectVisible(p,q)) return;
+    if (current->decoration && current->decoration->surface(slot,p,q)) return;
     const auto& sprite = current->sprites[slot];
     auto* list = ImGui::GetWindowDrawList();
     const auto base = ImGui::GetColorU32(current->panel);
@@ -496,20 +519,31 @@ inline void SettingRow(float height = 0.f, float width = 0.f) {
     Background(hover && (!current->sprites[Row] || current->sprites[HoverRow]) ? HoverRow : Row, size);
 }
 
+// Match the inset of the full-row switches, including when a label uses
+// the normal ReShade font instead of the theme's display lettering.
+inline float RowInset() {
+    return current ? ImGui::GetFontSize() * .60f : 0.f;
+}
+
 // Keep short setting names aligned. Give the input its own line in a narrow dock.
 inline void SettingLabel(const char* label, float min_input_em = 12.f) {
     const float em = ImGui::GetFontSize(), width = ImGui::GetContentRegionAvail().x;
     const Label text(label, false, em);
     const float name = text.width > 0 ? text.width : ImGui::CalcTextSize(label).x;
-    const float offset = std::max(width * .32f, name + ImGui::GetStyle().ItemSpacing.x);
+    const float inset = RowInset();
+    const float offset = std::max(width * (current && current->decoration ? .52f : .32f), inset + name + ImGui::GetStyle().ItemSpacing.x);
     const float x = ImGui::GetCursorPosX();
     const bool stacked = width < offset + min_input_em * em;
     if (!stacked) {
         SettingRow();
+        ImGui::SetCursorPosX(x + inset);
         ImGui::AlignTextToFramePadding();
     }
     RowLabel(label, text, stacked);
-    if (!stacked) ImGui::SameLine(x + offset);
+    if (!stacked) {
+        ImGui::SameLine();
+        ImGui::SetCursorPosX(x + offset);
+    }
     ImGui::SetNextItemWidth(-1.f);
 }
 
@@ -539,7 +573,6 @@ inline void Underlay(Slot slot, ImVec2 size, ImGuiCol fill) {
                                       (slot == SelectedTab ? .58f : .24f);
     ImGui::PushStyleColor(fill, color);
 }
-enum class Glyph { None, Compass, Eye, Camera, Dialogue, Sound, Sliders, Reset, Configure, Delete };
 
 inline void ActionIcon(Glyph glyph, ImVec2 origin, float size, ImU32 color) {
     auto* draw = ImGui::GetWindowDrawList();
@@ -570,14 +603,30 @@ inline bool ActionButton(Glyph glyph, const char* id) {
     return clicked;
 }
 
-inline void TabIcon(Glyph glyph, float x, float y, float r, float opacity = 1.f) {
+inline void TabIcon(Glyph glyph, float x, float y, float r, float opacity = 1.f, const ImVec4* tint = nullptr) {
     auto* list = ImGui::GetWindowDrawList();
-    auto color = current->accent;
+    auto color = tint ? *tint : current->accent;
     color.w *= opacity;
     const auto ink = ImGui::GetColorU32(color);
     const float stroke = std::max(1.f, r * .16f);
     const auto point = [=](float u, float v) { return ImVec2(x + u*r, y + v*r); };
+    const auto index = static_cast<size_t>(glyph);
+    if (index < current->tab_icons.size() && current->tab_icons[index]) {
+        Cover(current->tab_icons[index], point(-1.3f,-1.3f), point(1.3f,1.3f),
+              tint ? ink : ImGui::GetColorU32(ImVec4(1,1,1,opacity)));
+        return;
+    }
     switch (glyph) {
+    case Glyph::Display:
+        list->AddRect(point(-1,-.8f),point(1,.5f),ink,2.f,0,stroke);
+        list->AddLine(point(0,.5f),point(0,.95f),ink,stroke);
+        list->AddLine(point(-.55f,.95f),point(.55f,.95f),ink,stroke);
+        break;
+    case Glyph::Input:
+        list->AddRect(point(-.76f,-1.04f),point(.76f,1.04f),ink,.72f*r,0,stroke);
+        list->AddBezierQuadratic(point(-.70f,-.05f),point(0,.18f),point(.70f,-.05f),ink,stroke);
+        list->AddRectFilled(point(-.13f,-.66f),point(.13f,-.19f),ink,.13f*r);
+        break;
     case Glyph::Compass:
         list->AddCircle({x,y}, r*.83f, ink, 24, stroke);
         Diamond(list,x,y,r*1.12f,ink);
@@ -653,7 +702,7 @@ inline bool Button(const char* label, ImVec2 size = {}, Slot slot = Action, Glyp
         const auto gold = ImGui::GetColorU32(current->accent);
         title.Draw(pos.x+(bounds.x-title.width+(show_icon ? gap : 0.f))*.5f, y,
                    slot == Tab ? IM_COL32(235,232,224,255) : gold);
-        if (slot == Action && !native_hover && !current->sprites[Action] && bounds.x - title.width > bounds.y*1.35f) {
+        if (!current->decoration && slot == Action && !native_hover && !current->sprites[Action] && bounds.x - title.width > bounds.y*1.35f) {
             auto* list = ImGui::GetWindowDrawList();
             for (float x : {pos.x+bounds.y*.32f,pos.x+bounds.x-bounds.y*.32f})
                 Diamond(list,x,y,bounds.y*.095f,ImGui::GetColorU32(current->rim));
@@ -669,17 +718,22 @@ inline bool Button(const char* label, ImVec2 size = {}, Slot slot = Action, Glyp
     return clicked;
 }
 inline void SeparatorText(const char* label, float width = 0.f) {
+    if (current && current->decoration) {
+        current->decoration->section(label,width,false);
+        return;
+    }
     if (current) {
         const float em = ImGui::GetFontSize();
-        ImGui::PushStyleVar(ImGuiStyleVar_SeparatorTextPadding, ImVec2(2.f,em*.40f));
+        const float inset = RowInset();
+        ImGui::PushStyleVar(ImGuiStyleVar_SeparatorTextPadding, ImVec2(inset,em*.40f));
         const float h = ImGui::GetTextLineHeight() + 2 * ImGui::GetStyle().SeparatorTextPadding.y;
         const float w = width > 0 ? width : ImGui::GetContentRegionAvail().x;
         Background(Section, {w,h});
         const Label title(label, true, em*1.08f);
-        if (title.Fits(w-4)) {
+        if (title.Fits(w-2*inset)) {
             const auto p = ImGui::GetCursorScreenPos();
             ImGui::Dummy({w,h});
-            if (ImGui::IsItemVisible()) title.Draw(p.x+2,p.y+h*.48f,ImGui::GetColorU32(current->accent));
+            if (ImGui::IsItemVisible()) title.Draw(p.x+inset,p.y+h*.48f,ImGui::GetColorU32(current->accent));
             ImGui::PopStyleVar();
             return;
         }
@@ -707,6 +761,8 @@ inline bool SettingCheckbox(const char* label, bool* value, float reserve = 0.f)
     const auto text = ImGui::CalcTextSize(label, nullptr, true);
     if (width < text.x + em*3.4f || current->sprites[Check] || current->sprites[Checked]) {
         SettingRow(h, width);
+        const float room = width - h - ImGui::GetStyle().ItemInnerSpacing.x - text.x;
+        if (room > 0) ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::min(room, RowInset()));
         return Checkbox(label, value);
     }
     const auto p = ImGui::GetCursorScreenPos();
@@ -721,8 +777,12 @@ inline bool SettingCheckbox(const char* label, bool* value, float reserve = 0.f)
         const auto color = ImGui::GetColorU32(*value ? current->accent : current->rim);
         const float x = p.x + width - em*1.25f, y = p.y + h*.5f;
         const Label name(label, false, em);
-        if (name.Fits(width-em*3.4f)) name.Draw(p.x+em*.60f,y,ImGui::GetColorU32(ImGuiCol_Text));
-        else list->AddText({p.x+em*.60f,y-text.y*.5f},ImGui::GetColorU32(ImGuiCol_Text),label,std::strstr(label,"##"));
+        if (name.Fits(width-em*3.4f)) name.Draw(p.x+RowInset(),y,ImGui::GetColorU32(ImGuiCol_Text));
+        else list->AddText({p.x+RowInset(),y-text.y*.5f},ImGui::GetColorU32(ImGuiCol_Text),label,std::strstr(label,"##"));
+        if (current->decoration) {
+            current->decoration->toggle(p,width,h,name.Fits(width-em*3.4f) ? name.width : text.x,*value);
+            return clicked;
+        }
         list->AddLine({x-em,y-em*.35f},{x-em,y+em*.35f},ImGui::GetColorU32(current->rim));
         list->AddCircle({x,y},em*.34f,color,24,*value ? 2.f : 1.f);
         if (*value) list->AddCircleFilled({x,y},em*.15f,color);
@@ -743,6 +803,11 @@ inline void DropdownArrow(float x, float y, float r) {
     }
 }
 
+inline bool SearchField(const char* id, const char* hint, char* buffer, size_t capacity) {
+    if (current && current->decoration) return current->decoration->filter(id,hint,buffer,capacity);
+    return ImGui::InputTextWithHint(id,hint,buffer,capacity);
+}
+
 inline bool BeginCombo(const char* id, const char* label) {
     if (!current) return ImGui::BeginCombo(id,label);
     const float h = ImGui::GetFrameHeight(), w = ImGui::CalcItemWidth();
@@ -753,20 +818,26 @@ inline bool BeginCombo(const char* id, const char* label) {
     const auto p = ImGui::GetCursorScreenPos();
     const bool hover = ImGui::IsMouseHoveringRect(p,{p.x+w,p.y+h});
     auto* list = ImGui::GetWindowDrawList();
-    list->AddRectFilled(p,{p.x+w,p.y+h},ImGui::GetColorU32(hover ? ImGuiCol_FrameBgHovered : ImGuiCol_FrameBg),2.f);
     const float y = p.y+h*.50f;
-    DropdownArrow(p.x+w-h*.58f,y,h*.22f);
+    if (current->decoration) current->decoration->combo(p,w,h,hover);
+    else {
+        list->AddRectFilled(p,{p.x+w,p.y+h},ImGui::GetColorU32(hover ? ImGuiCol_FrameBgHovered : ImGuiCol_FrameBg),2.f);
+        DropdownArrow(p.x+w-h*.58f,y,h*.22f);
+    }
     if (lettering)
         value.Draw(p.x+std::min((w-value.width)*.5f,w-value.width-h),y,ImGui::GetColorU32(ImGuiCol_Text));
     ImGui::PushStyleColor(ImGuiCol_FrameBg, 0u);
     ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, 0u);
+    if (current->decoration) ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize,0.f);
     const bool open = ImGui::BeginCombo(id,lettering ? nullptr : label,ImGuiComboFlags_NoArrowButton);
+    if (current->decoration) ImGui::PopStyleVar();
     ImGui::PopStyleColor(2);
     return open;
 }
 
 inline bool ComboOption(const char* label, bool selected) {
     if (!current) return ImGui::Selectable(label, selected);
+    if (current->decoration) return current->decoration->choice(label,selected,nullptr);
     const float w = ImGui::GetContentRegionAvail().x, h = ImGui::GetFrameHeight();
     const Label name(label, false, ImGui::GetFontSize());
     if (!name.Fits(w-h*1.5f)) return ImGui::Selectable(label, selected);
@@ -804,6 +875,7 @@ inline bool Combo(const char* id, int* selected, const char* const* items, int c
 
 inline bool CollapsingHeader(const char* label) {
     if (!current) return ImGui::CollapsingHeader(label);
+    if (current->decoration) return current->decoration->section(label,0,true);
     Underlay(Action, {ImGui::GetContentRegionAvail().x,ImGui::GetFrameHeight()}, ImGuiCol_Header);
     ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(250,245,230,255));
     const bool open = ImGui::CollapsingHeader(label);
@@ -812,6 +884,8 @@ inline bool CollapsingHeader(const char* label) {
 }
 inline bool SliderScalar(const char* label, ImGuiDataType type, void* value, const void* low, const void* high,
                          const char* format, ImGuiSliderFlags flags) {
+    if (current && current->decoration)
+        return current->decoration->slider(label,type,value,low,high,format,flags);
     if (current) {
         const ImVec2 size{ImGui::CalcItemWidth(), ImGui::GetFrameHeight()};
         Underlay(Track, size, ImGuiCol_FrameBg);

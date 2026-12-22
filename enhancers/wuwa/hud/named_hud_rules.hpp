@@ -27,7 +27,8 @@ inline constexpr std::array<NamedHudRule, 18> kNamedHudRules{{
 inline bool MatchesNamedAsset(const std::string& path, std::string_view asset) {
   const auto slash = path.find_last_of('/');
   if (slash == std::string::npos || !path.starts_with("/Game/Aki/UI/UIResources/")) return false;
-  return path.substr(slash + 1) == std::string(asset) + "." + std::string(asset);
+  const auto leaf=std::string_view(path).substr(slash+1);
+  return leaf.size()==asset.size()*2+1 && leaf[asset.size()]=='.' && leaf.starts_with(asset) && leaf.ends_with(asset);
 }
 
 // Observed story hierarchy. Exact leaves exclude dialogue choices and other text.

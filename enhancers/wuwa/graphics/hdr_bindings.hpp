@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <string>
+#include <string_view>
 #include <vector>
 namespace wuwa::hdr {
 
@@ -37,17 +38,26 @@ struct Body {
 inline bool Unique(uintptr_t value,uintptr_t* output){if(!value || (*output && *output!=value))return false;*output=value;return true;}
 inline uintptr_t TypedStore(const Body& body){uintptr_t result=0;bool getter=false;for(const auto& i:body.code)getter|=i.d.opcode==0xff && i.d.modrm==0x52 && i.d.disp.disp8==0x58;for(const auto& i:body.code){if(i.d.opcode==0xff && i.d.modrm==0x52 && i.d.disp.disp8==0x58)getter=true;if(getter && i.d.opcode==0x89 && i.d.rex_w && i.d.modrm==5)result=i.Relative();}return result;}
 
-// Snapshot the readable image sections once per binding attempt. Runtime hooks
+// Snapshot immutable code and metadata once per binding attempt. Runtime hooks
 // keep only the validated addresses and field offsets, not this scan storage.
 struct Metadata {
  struct Section {uintptr_t address=0;bool executable=false;std::vector<unsigned char> bytes;};
- uintptr_t base=0;std::vector<Section> sections;
+ uintptr_t base=0;
+ uint32_t image_size=0;
+ std::vector<Section> sections;
+ bool Executable(uintptr_t target,size_t length)const{
+  return length && std::any_of(sections.begin(),sections.end(),[&](const auto& code){
+   return code.executable && target>=code.address && code.bytes.size()>=length &&
+          target-code.address<=code.bytes.size()-length;
+  });
+ }
  bool Load(){
   base=reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));IMAGE_DOS_HEADER dos{};IMAGE_NT_HEADERS64 nt{};
   if(!memory::Read(base,&dos,sizeof(dos)) || dos.e_magic!=IMAGE_DOS_SIGNATURE || dos.e_lfanew<=0 || dos.e_lfanew>1048576 || !memory::Read(base+dos.e_lfanew,&nt,sizeof(nt)) || nt.Signature!=IMAGE_NT_SIGNATURE || nt.FileHeader.Machine!=IMAGE_FILE_MACHINE_AMD64 || nt.FileHeader.NumberOfSections>96)return false;
+  image_size=nt.OptionalHeader.SizeOfImage;
   size_t total=0;
   for(unsigned i=0;i<nt.FileHeader.NumberOfSections;++i){IMAGE_SECTION_HEADER h{};if(!memory::Read(base+dos.e_lfanew+24+nt.FileHeader.SizeOfOptionalHeader+i*sizeof(h),&h,sizeof(h)))return false;
-   if(!(h.Characteristics&IMAGE_SCN_MEM_READ))continue;
+   if(!(h.Characteristics&IMAGE_SCN_MEM_READ) || (h.Characteristics&(IMAGE_SCN_MEM_DISCARDABLE|IMAGE_SCN_MEM_WRITE)) || !h.Misc.VirtualSize)continue;
    if(h.VirtualAddress>nt.OptionalHeader.SizeOfImage || h.Misc.VirtualSize>nt.OptionalHeader.SizeOfImage-h.VirtualAddress || h.Misc.VirtualSize>128*1024*1024 || total+h.Misc.VirtualSize>512*1024*1024)return false;
    Section section;section.address=base+h.VirtualAddress;section.executable=(h.Characteristics&IMAGE_SCN_MEM_EXECUTE)!=0;section.bytes.resize(h.Misc.VirtualSize);
    if(!memory::Read(section.address,section.bytes.data(),section.bytes.size()))return false;total+=section.bytes.size();sections.push_back(std::move(section));
@@ -81,32 +91,105 @@ inline uint32_t Field(const Metadata& metadata,const wchar_t* name,unsigned type
  for(const auto& i:b.code){if(i.d.opcode==0xc7 && i.d.modrm==0x44 && i.d.sib==0x24 && i.d.disp.disp8==0x30){if(result)return 0;result=i.d.imm.imm32;}if(i.d.opcode==0xc6 && i.d.modrm==0x44 && i.d.sib==0x24 && i.d.disp.disp8==0x34 && i.d.imm.imm8==type)scalar=true;}
  return scalar && result<0x10000?result:0;
 }
-struct Bindings {uintptr_t late=0,early=0,early_pass=0,after=0,after_pass=0,slate=0,batches=0,pass=0,external=0,uniform=0,hdr_value=0,composite_value=0;uint32_t hdr=0,viewport_ui=0,uniform_data=0,params_color=0,params_load=0,stencil=0,rect=0,rdg_extent=0,after_viewport=0,after_extent=0,after_rect=0,width=0,height=0,format=0,pool_texture=0;};
+struct Bindings {
+ const char* failure="Unavailable: native bindings";
+ uintptr_t late=0,early=0,early_pass=0,after=0,after_pass=0,slate=0,batches=0,pass=0,external=0,uniform=0,hdr_value=0,composite_value=0;
+ uint32_t hdr=0,viewport_ui=0,uniform_data=0,params_color=0,params_load=0,stencil=0,rect=0,rdg_extent=0,after_viewport=0,after_extent=0,after_rect=0,width=0,height=0,format=0,pool_texture=0;
+};
+// The pass owns a copy of the fifth argument. Its destination follows
+// the render graph's base pass, whose size changes between engine builds.
+// Confirm both the constructor ABI and the actual copy from the stack.
+inline uint32_t PassCapture(const Body& body, bool overlay) {
+ bool flags=false,params=false,owner=false,stack=false,copy=false;
+ uint32_t destination=0;
+ for(const auto& i:body.code) {
+  const auto& d=i.d;
+  flags|=d.opcode==0x0f && d.opcode2==0xb7 && d.modrm==0xd9 && d.rex_b;
+  params|=d.opcode==0x89 && d.rex_w && d.rex_r && d.modrm==0x44 && d.sib==0x24 && d.disp.disp8==0x20;
+  owner|=d.opcode==0x8b && d.rex_w && !d.rex_r && !d.rex_b && d.modrm==0xf1;
+  stack|=d.opcode==0x8b && d.rex_w && d.modrm==0x44 && d.sib==0x24 && d.disp.disp8>=0x28;
+  if(stack && d.opcode==0x0f && d.opcode2==0x10 && !d.p_rep && d.modrm==0)copy=true;
+  const bool store=overlay ? d.opcode==0x8d && d.rex_w && d.modrm==0x96
+                           : copy && d.opcode==0x0f && d.opcode2==0x11 && !d.p_rep && d.modrm==0x86;
+  if(owner && store && !d.rex_b && !d.rex_r && !destination)destination=d.disp.disp32;
+ }
+ if(!flags || !params || !owner || !stack || !copy || destination<128 || destination>512 || (destination&7))return 0;
+ return destination;
+}
 inline bool Resolve(Bindings* result){
- *result={};Metadata metadata;if(!metadata.Load())return false;Bindings b;b.hdr=Field(metadata,L"bEnableHDRMode",3);if(!b.hdr || Field(metadata,L"LGUIHDRNits",4)!=b.hdr+4)return false;
- const auto consumers=metadata.LguiConsumers();Body late;
- for(auto target:consumers){Body c;if(c.Load(target) && c.Text(L"r.NGX.DLSS.Enable") && c.Text(L"r.FidelityFX.FSR3.Enabled")){if(!Unique(target,&b.late))return false;late=std::move(c);}}
+ *result={};
+ Metadata metadata;if(!metadata.Load())return false;
+ result->failure="Unavailable: HDR view fields";
+ Bindings b;
+ b.hdr=Field(metadata,L"bEnableHDRMode",3);
+ if(!b.hdr || Field(metadata,L"LGUIHDRNits",4)!=b.hdr+4)return false;
+ result->failure="Unavailable: LGUI pass setup";
+ const auto consumers=metadata.LguiConsumers();
+ Body late;
+ for(auto target:consumers){
+  Body c;if(!c.Load(target) || !c.Text(L"r.NGX.DLSS.Enable") || !c.Text(L"r.FidelityFX.FSR3.Enabled"))continue;
+  if(!Unique(target,&b.late))return false;
+  late=std::move(c);
+ }
  if(!b.late)return false;
  uintptr_t builder=0,fill=0;Body uniform;
+ uint32_t overlay_capture=0;
  for(auto target:late.Calls()){
   Body c;if(!c.Load(target))continue;bool allocation=false,tail=false;
   for(const auto& i:c.code){allocation|=i.d.opcode==0xb9 && i.d.imm.imm32>b.hdr+4 && i.d.imm.imm32<b.hdr+0x100;tail|=i.d.opcode==0xe9 && (i.Target()<c.begin || i.Target()>=c.end);}
   if(allocation && tail){if(!Unique(target,&builder))return false;uniform=std::move(c);}
-  bool flags=false,params=false,capture=false;
-  for(const auto& i:c.code){flags|=i.d.opcode==0x0f && i.d.opcode2==0xb7 && i.d.modrm==0xd9;params|=i.d.opcode==0x89 && i.d.rex_r && i.d.modrm==0x44 && i.d.sib==0x24 && i.d.disp.disp8==0x20;capture|=i.d.opcode==0x8d && i.d.modrm==0x96 && i.d.disp.disp32==0xf0;}
-  if(flags && params && capture && !Unique(target,&b.pass))return false;
+  if(const auto offset=PassCapture(c,true)){
+   if(!Unique(target,&b.pass))return false;
+   overlay_capture=offset;
+  }
  }
  if(!builder || !b.pass)return false;
  for(const auto& i:uniform.code)if(i.d.opcode==0xe9 && (i.Target()<uniform.begin || i.Target()>=uniform.end))if(!Unique(i.Target(),&b.uniform))return false;
  for(auto target:uniform.Calls()){Body c;if(c.Load(target) && c.Text(L"r.HDR.EnableHDROutput"))if(!Unique(target,&fill))return false;}
  Body f,u;if(!fill || !b.uniform || !f.Load(fill) || !u.Load(b.uniform))return false;
  b.hdr_value=TypedStore(f);if(!b.hdr_value)return false;
- for(auto target:f.Calls()){
-  Body c;if(!c.Load(target))continue;bool descriptor=false,select=false,fallback=false;
-  for(const auto& i:c.code){descriptor|=i.d.opcode==0xff && i.d.modrm==0x50 && i.d.disp.disp8==0x10;select|=i.d.opcode==0xb1 && i.d.rex_b && i.d.imm.imm8==1;fallback|=i.d.opcode==0x8d && i.d.modrm==0x81 && i.d.disp.disp32==0xa8;}
-  if(descriptor && select && fallback && !Unique(target,&b.external))return false;
+ result->failure="Unavailable: texture registration";
+ // In the HDR view builder, the same render graph method registers
+ // fallback textures and local pooled references. Its internal implementation
+ // varies. Verify the three arguments at their call sites and the returned
+ // texture stores, independently of the shape of the method body.
+ unsigned fallback_refs=0,local_refs=0,flagged_refs=0,texture_stores=0;
+ uintptr_t candidate=0;
+ for(size_t n=3;n<f.code.size();++n){
+  const auto& call=f.code[n];if(call.d.opcode!=0xe8)continue;
+  uint8_t local_offset=0;
+  bool graph=false,defaults=false,local=false,zero=false,flag=false;
+  for(size_t j=n;j>0 && n-j<4;--j){
+   const auto& a=f.code[j-1].d;
+   if(a.opcode==0xe8)break;
+   graph|=a.opcode==0x8b && a.rex_w && !a.rex_r && a.rex_b && a.modrm==0xcf;
+   defaults|=a.opcode==0x8d && a.rex_w && !a.rex_r && !a.rex_b && a.modrm==0x15;
+   if(a.opcode==0x8d && a.rex_w && !a.rex_r && !a.rex_b && a.modrm==0x55){
+    local=true;
+    local_offset=a.disp.disp8;
+   }
+   zero|=a.opcode==0x33 && a.rex_r && a.rex_b && a.modrm==0xc0;
+   flag|=a.opcode==0xb0 && a.rex_b && a.imm.imm8==1;
+  }
+  if(!graph || (!defaults && !local) || (!zero && !flag))continue;
+  if(!Unique(call.Target(),&candidate))return false;
+  fallback_refs+=defaults && zero;
+  local_refs+=local && zero;
+  flagged_refs+=local && flag;
+  if(local && n+2<f.code.size()){
+   const auto& reload=f.code[n+1].d;
+   const auto& store=f.code[n+2].d;
+   if(reload.opcode==0x8b && reload.rex_w && !reload.rex_b && reload.modrm==0x4d && reload.disp.disp8==local_offset &&
+      store.opcode==0x89 && store.rex_w && !store.rex_r && store.modrm==0x86 &&
+      store.disp.disp32 && store.disp.disp32<b.hdr && !(store.disp.disp32&7))++texture_stores;
+  }
  }
- if(!b.external)return false;
+ // Forward to the same entry as the native calls. This is a callee, not
+ // a detour site. Leaf functions and jump stubs can lack unwind records.
+ if(fallback_refs<2 || local_refs<2 || !flagged_refs || texture_stores<2 || !metadata.Executable(candidate,1))return false;
+
+ b.external=candidate;
+ result->failure="Unavailable: LGUI pass layout";
  uint32_t data=0,base=0;
  for(const auto& i:u.code){if(i.d.opcode==0x89 && i.d.modrm==0x6b && i.d.rex_w)data=i.d.disp.disp8;if(i.d.opcode==0x83 && i.d.modrm==0xc3 && i.d.rex_w)base=i.d.imm.imm8;}
  if(!base || data<=base || data-base>64)return false;b.uniform_data=data-base;
@@ -142,9 +225,7 @@ inline bool Resolve(Bindings* result){
   if(!uniform_offset || param_offset!=uniform_offset || color_offset-param_offset!=b.params_color || load_offset-param_offset!=b.params_load || !view_rect || !view_stencil)return false;
   uintptr_t constructor=0;
   for(auto call:calls){Body p;if(!p.Load(call) || p.Calls()!=base_calls)continue;
-   bool flags=false,parameters=false,capture=false;
-   for(const auto& i:p.code){flags|=i.d.opcode==0x0f && i.d.opcode2==0xb7 && i.d.modrm==0xd9;parameters|=i.d.opcode==0x89 && i.d.rex_r && i.d.modrm==0x44 && i.d.sib==0x24 && i.d.disp.disp8==0x20;capture|=i.d.opcode==0x8d && i.d.modrm==0x96 && i.d.disp.disp32==0xf0;}
-   if(flags && parameters && capture && !Unique(call,&constructor))return false;
+   if(PassCapture(p,true)==overlay_capture && !Unique(call,&constructor))return false;
   }
   if(!constructor || !Unique(target,&b.early) || !Unique(constructor,&b.early_pass))return false;
  }
@@ -173,9 +254,8 @@ inline bool Resolve(Bindings* result){
      !uniform_offset || uniform_offset!=param_offset || color_offset-param_offset!=b.params_color || load_offset-param_offset!=b.params_load)continue;
   uintptr_t constructor=0;
   for(auto call:calls){Body p;if(!p.Load(call) || p.Calls()!=base_calls)continue;
-   bool flags=false,parameters=false,capture=false;
-   for(const auto& i:p.code){flags|=i.d.opcode==0x0f && i.d.opcode2==0xb7 && i.d.modrm==0xd9;parameters|=i.d.opcode==0x89 && i.d.rex_r && i.d.modrm==0x44 && i.d.sib==0x24 && i.d.disp.disp8==0x20;capture|=i.d.opcode==0x0f && i.d.opcode2==0x11 && !i.d.p_rep && i.d.modrm==0x86 && i.d.disp.disp32==0xe8;}
-   if(flags && parameters && capture && !Unique(call,&constructor))return false;
+   const auto capture=PassCapture(p,false);
+   if(capture && capture<=overlay_capture && overlay_capture-capture<16 && !Unique(call,&constructor))return false;
   }
   if(!constructor || !Unique(target,&b.after) || !Unique(constructor,&b.after_pass))return false;
   // The draw callback receives viewport, color/depth extents and color/depth
@@ -197,6 +277,7 @@ inline bool Resolve(Bindings* result){
   b.rdg_extent=extent_color;
  }
  if(!b.after || !b.after_pass || !b.rdg_extent)return false;
+ result->failure="Unavailable: Slate UI target";
  b.slate=metadata.Named(L"SlateComposite");Body slate;if(!slate.Load(b.slate) || !slate.Text(L"UITargetRT") || !slate.Text(L"HDRSourceRT"))return false;
  for(size_t n=0;n<slate.code.size();++n){Body single;single.code={slate.code[n]};if(!single.Text(L"UITargetRT"))continue;for(size_t j=n;j>0 && n-j<45;--j){const auto& i=slate.code[j-1];if(i.d.opcode==0x8d && i.d.rex_r && i.d.rex_b && i.d.modrm==0x4d){if(b.viewport_ui)return false;b.viewport_ui=i.d.disp.disp8;break;}}}
  std::vector<uintptr_t> composite_roots;metadata.Named(L"r.HDR.UI.CompositeMode",&composite_roots);for(auto target:composite_roots){Body c;if(c.Load(target) && c.end-c.begin<=160){const auto value=TypedStore(c);if(value && !Unique(value,&b.composite_value))return false;}}

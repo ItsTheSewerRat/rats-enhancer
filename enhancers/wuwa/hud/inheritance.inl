@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Configuration and planning run under snapshot_mutex and callback_mutex.
 int HudMenuGroup(const HudControl& item) {
-  if(item.label=="Story buttons")return 8;
+  if(item.category>=0)return item.category;
+  if(item.label=="Story buttons" || item.label=="Video skip button")return 8;
   if(item.label=="Story dialogue")return 9;
   if(item.label=="Controller camera prompts" || item.label=="Other controller prompts")return 8;
   if(item.paths.front().starts_with(kStoryHudRoot))return std::string_view(item.paths.front()).substr(kStoryHudRoot.size()).starts_with("PnlInfo/")?8:9;
@@ -18,10 +19,9 @@ int HudMenuGroup(const HudControl& item) {
 
 bool inheritance_pending=false;
 bool inheritance_story_only=false;
-int DefaultControl(int category) {
-  for(int i=0;i<static_cast<int>(hud_controls.size());++i)if(hud_controls[i].label==kDefaultControls[category])return i;
-  return -1;
-}
+// The control list is fixed after InitializeSettings. Profiles change only the rules.
+std::array<int,std::size(kDefaultControls)> default_controls;
+int DefaultControl(int category) {return default_controls[category];}
 wuwa::automation::Rule EffectiveRule(const HudControl& item) {
   const int parent=DefaultControl(HudMenuGroup(item));
   auto rule=parent<0 || &hud_controls[parent]==&item || item.override_group?item.configured:hud_controls[parent].configured;
@@ -63,6 +63,8 @@ void ApplyInheritancePlan() {
   inheritance_pending=false;
   std::vector<std::vector<HudTarget>> previous;
   std::vector<uint64_t> deadlines;
+  previous.reserve(hud_controls.size());
+  deadlines.reserve(hud_controls.size());
   for(auto& item:hud_controls) {
     deadlines.push_back(item.automatic.reveal_until);
     if(story_only && HudMenuGroup(item)<8){previous.emplace_back();continue;}
@@ -128,7 +130,7 @@ void ApplyInheritancePlan() {
     for(const auto& item:hud_controls)if(&item!=&group) {
       const bool same_category=HudMenuGroup(item)==category;
       bool descendant=false;
-      for(const auto& child:item.targets)for(const auto& root:group.targets)
+      if(!same_category)for(const auto& child:item.targets)for(const auto& root:group.targets)
         for(const auto& ancestor:child.ancestry)descendant|=ancestor.address==root.identity.address;
       if(!same_category && !descendant)continue;
       children.insert(children.end(),item.targets.begin(),item.targets.end());
@@ -137,8 +139,11 @@ void ApplyInheritancePlan() {
       // let a physical Menu Buttons container swallow a Map Buttons rule.
       // Inheritance shares settings, not hover state or reveal timers. A hovered
       // child must never restore a parent that also makes its siblings visible.
-      has_override|=item.override_group || item.hotkey_override>=0 || !same_category
-          || (EffectiveRule(item).mode==2 && (EffectiveRule(item).reveal_hover || EffectiveRule(item).reveal_notification || EffectiveRule(item).reveal_group_hover || EffectiveRule(item).reveal_concerto));
+      if(!has_override) {
+        const auto rule=EffectiveRule(item);
+        has_override=item.override_group || item.hotkey_override>=0 || !same_category
+            || (rule.mode==2 && (rule.reveal_hover || rule.reveal_notification || rule.reveal_group_hover || rule.reveal_concerto));
+      }
     }
     if(has_override && children.empty()) {
       group.targets.clear();group.hover_planned_targets=true;
@@ -181,7 +186,7 @@ void ApplyInheritancePlan() {
         }
       }
     }
-    RequestHud(&item,item.automatic.mode==1 || (item.automatic.mode==2 && GetTickCount64()>=item.automatic.reveal_until),false);
+    RequestHud(&item,item.automatic.mode==1 || (item.automatic.mode==2 && GetTickCount64()>=item.automatic.reveal_until));
   }
   PublishHiddenTargets();
   // Restore only objects absent from the new cover, in the same native callback
