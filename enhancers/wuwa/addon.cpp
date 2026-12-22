@@ -50,6 +50,8 @@
 #include "hud/hover_geometry.hpp"
 #include <rats/overlay.hpp>
 #include <rats/system_page.hpp>
+#include <rats/overlay_exports.inl>
+#include "menu/launcher.hpp"
 #include "menu/localization.hpp"
 #include "core/checked_memory.hpp"
 #include "hud/canvas_bindings.hpp"
@@ -361,6 +363,12 @@ void attach(HMODULE) {
     reshade::register_event<reshade::addon_event::init_device>(wuwa::inspector::StartCameraMotion);
     reshade::register_event<reshade::addon_event::init_device>(wuwa::inspector::shutdown_compat::Init);
     reshade::register_event<reshade::addon_event::destroy_device>(wuwa::inspector::shutdown_compat::Destroy);
+    namespace appearance = wuwa::inspector::appearance;
+    reshade::register_event<reshade::addon_event::init_device>(appearance::Load);
+    reshade::register_event<reshade::addon_event::init_effect_runtime>(appearance::Init);
+    reshade::register_event<reshade::addon_event::destroy_effect_runtime>(appearance::Destroy);
+    reshade::register_event<reshade::addon_event::copy_buffer_to_texture>(appearance::Copy);
+    reshade::register_event<reshade::addon_event::reshade_overlay>(appearance::Overlay);
     reshade::register_overlay(rats::addon::name, wuwa::inspector::Draw);
     reshade::register_event<reshade::addon_event::reshade_overlay>(wuwa::inspector::PollUiHotkeys);
     reshade::register_event<reshade::addon_event::reshade_open_overlay>(wuwa::inspector::OnHoverOverlay);
@@ -369,6 +377,13 @@ void attach(HMODULE) {
 }
 
 void detach(HMODULE) {
+    namespace appearance = wuwa::inspector::appearance;
+    appearance::Disconnect();
+    reshade::unregister_event<reshade::addon_event::init_device>(appearance::Load);
+    reshade::unregister_event<reshade::addon_event::init_effect_runtime>(appearance::Init);
+    reshade::unregister_event<reshade::addon_event::destroy_effect_runtime>(appearance::Destroy);
+    reshade::unregister_event<reshade::addon_event::copy_buffer_to_texture>(appearance::Copy);
+    reshade::unregister_event<reshade::addon_event::reshade_overlay>(appearance::Overlay);
     wuwa::fps::Use(false);
     wuwa::hzb_compat::Use(false);
     wuwa::pipeline_cache::Shutdown();

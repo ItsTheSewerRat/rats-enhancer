@@ -11,6 +11,11 @@ Customize the HUD and camera, tune graphics and set frame rate limits in Wutheri
 - Assign keyboard or mouse shortcuts to individual actions or share one shortcut across several actions.
 - Keep the mouse cursor free when the game loses focus.
 
+**Overlay appearance**
+
+- Open **UI → Overlay appearance** to change the header for all ReShade tabs or for one tab. Open a tab once to add it to the list.
+- Automatic prefers 4.0 artwork as the game loads it. The theme works with any launcher and can also use local launcher or Steam artwork.
+
 **Camera**
 
 - Adjust field of view and zoom range. Set separate camera heights, angles and tilt for near and far zoom.
@@ -44,4 +49,4 @@ Run `./scripts/build.ps1 -Game wuwa -Test` from the repository root. The release
 
 **Credits**
 
-Chinese translation by **Alfred (pennyone4444)**. Graphics presets are based on [AlteriaX/WuWa-Configs](https://github.com/AlteriaX/WuWa-Configs). Menu icons use ReShade’s Fork Awesome font.
+Chinese translation by **Alfred (pennyone4444)**. Graphics presets are based on [AlteriaX/WuWa-Configs](https://github.com/AlteriaX/WuWa-Configs). CVar action icons use ReShade’s Fork Awesome font.

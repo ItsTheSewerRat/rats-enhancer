@@ -4,13 +4,13 @@ void DrawCpuTimings() {
   cpu::Poll();
   const bool running=cpu::enabled.load();
   ImGui::BeginDisabled(running);
-  if(ImGui::Button(i18n::Label("Measure CPU (10 s)")))cpu::Start();
+  if(skin::Button(i18n::Label("Measure CPU (10 s)")))cpu::Start();
   ImGui::EndDisabled();
   ImGui::SetItemTooltip("%s",i18n::Tr("Waits 3 seconds, then measures for 10 seconds."));
   const auto session=cpu::capture.load();
   if(!session)return;
   if(ImGui::GetContentRegionAvail().x>ImGui::GetItemRectSize().x+ImGui::CalcTextSize(i18n::Tr("Copy results")).x+ImGui::GetStyle().FramePadding.x*2+ImGui::GetStyle().ItemSpacing.x)ImGui::SameLine();
-  const bool copy=ImGui::Button(i18n::Label("Copy results"));
+  const bool copy=skin::Button(i18n::Label("Copy results"));
   ImGui::SetItemTooltip("%s",i18n::Tr("Copy the timing report to the clipboard."));
   const auto now=cpu::Now();
   if(now<session->begin)ImGui::Text(i18n::Tr("Starting in %.1f s. Close the overlay."),double(session->begin-now)/cpu::frequency);
