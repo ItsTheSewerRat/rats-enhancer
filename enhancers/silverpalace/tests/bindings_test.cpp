@@ -152,6 +152,8 @@ void CheckBundledRouting() {
     Catalog bank;
     const auto names=Bundle::Labels();
     assert(names->size()==14178);
+    assert(!Bundle::Filters().empty());
+    assert(Bundle::Routing().data()==Bundle::Routing().data());
     assert(bank.Seed(Bundle::Routing()));
     MixerIndex tree;
     tree.Rebuild(bank,*names);

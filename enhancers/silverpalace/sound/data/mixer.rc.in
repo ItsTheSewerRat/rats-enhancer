@@ -1,4 +1,4 @@
 // Wwise routing metadata and verified names only. No media or user settings.
-301 RCDATA "@CMAKE_CURRENT_SOURCE_DIR@/sound/data/routing.bin"
-302 RCDATA "@CMAKE_CURRENT_SOURCE_DIR@/sound/data/names.txt"
-303 RCDATA "@CMAKE_CURRENT_SOURCE_DIR@/sound/data/filters.txt"
+301 RCDATA "@CMAKE_CURRENT_BINARY_DIR@/routing.bin.z"
+302 RCDATA "@CMAKE_CURRENT_BINARY_DIR@/names.txt.z"
+303 RCDATA "@CMAKE_CURRENT_BINARY_DIR@/filters.txt.z"
