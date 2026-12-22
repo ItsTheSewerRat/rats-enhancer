@@ -115,7 +115,7 @@ int cvar_control_sort=0,cvar_category_sort=0;
 bool cvar_control_reverse=false,cvar_category_reverse=false;
 std::vector<std::string> cvar_control_order,cvar_category_order;
 // Value edits preserve storage order. Only rewrite the edited control and its links.
-void SaveCVars(size_t edited=SIZE_MAX) {
+void SaveCVars(size_t edited) {
   ++cvar_setup_revision;
   if(edited==SIZE_MAX) {
     rats::config::Set(kConfigSection,"CVar.SortSchema",2);
@@ -165,6 +165,7 @@ void SaveCVars(size_t edited=SIZE_MAX) {
   rats::config::Set(kConfigSection,"CVar.Count",count);
   rats::config::Set(kConfigSection,"CVar.Schema",1);
 }
+void SaveCVars() { SaveCVars(SIZE_MAX); }
 void LoadCVars(bool switching_profile=false) {
   ++cvar_setup_revision;
   cvar_control_sort=0;cvar_category_sort=0;
