@@ -3,6 +3,8 @@
 #include <Windows.h>
 #include <algorithm>
 #include <array>
+#include <bit>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <span>
@@ -69,6 +71,56 @@ struct Bindings {
     DialogueFunctions dialogue;
     uintptr_t tls_index = 0, sinks = 0, predicate = 0, release_string = 0;
     uintptr_t get_opacity = 0, set_opacity = 0, visibility = 0;
+    struct TextLayout {
+        uintptr_t height = 0, bottom = 0;
+        int32_t offset = 0;
+        uintptr_t snap = 0;
+        int32_t snap_offset = 0;
+        uintptr_t wrap = 0;
+        int32_t wrap_offset = 0;
+
+        // The generated UMG setters may skip an unchanged value even if
+        // SetFont rebuilt the Slate layout. Refresh in one game-thread
+        // call so validation can't fail halfway through a pair of writes.
+        bool Apply(void* widget, int64_t field, uint32_t bits) const {
+            if (!widget || !height || !bottom || field < 0 || field > 7) return false;
+            using Setter = void (*)(void*, const void*);
+            if (field == 4 || field == 5) {
+                if (!snap || !snap_offset || bits > 2) return false;
+                const auto set = reinterpret_cast<Setter>(snap);
+                // Inherit is distinct from explicitly disabling snapping.
+                const auto value = static_cast<uint8_t>(bits);
+                if (field == 5) {
+                    const uint8_t alternate = value == 2 ? 0 : 2;
+                    set(widget, &alternate);
+                }
+                set(widget, &value);
+            } else if (field == 0 || field == 2 || field >= 6) {
+                const bool width = field >= 6;
+                if (width && (!wrap || !wrap_offset)) return false;
+                const auto value = std::bit_cast<float>(bits);
+                // Zero restores the native, unconstrained WrapTextAt.
+                if (!std::isfinite(value) || (width ? value < 0.f || value > 32768.f : value <= 0.f || value > 16.f)) return false;
+                const auto set = reinterpret_cast<Setter>(width ? wrap : height);
+                if (field == 2 || field == 7) {
+                    const float step = width ? .01f : .001f;
+                    const float adjacent = value > 1.f ? value - step : value + step;
+                    set(widget, &adjacent);
+                }
+                set(widget, &value);
+            } else {
+                if (bits > 1) return false;
+                const bool value = bits != 0;
+                const auto set = reinterpret_cast<Setter>(bottom);
+                if (field == 3) {
+                    const bool opposite = !value;
+                    set(widget, &opposite);
+                }
+                set(widget, &value);
+            }
+            return true;
+        }
+    } text_layout;
     uintptr_t hover = 0, focus = 0, descendants = 0;
     uintptr_t paint_geometry = 0;
     std::vector<uintptr_t> navigation, in_fight, ignore_dither, mesh_dither, material_dither, indoor_camera;
@@ -114,7 +166,10 @@ struct Bindings {
                 && std::memcmp(reinterpret_cast<const char*>(words.data()) + (words[i]-data.begin),
                                name.data(), name.size()+1) == 0;
         };
-        unsigned widgets = 0, lua = 0, tables = 0;
+        unsigned widgets = 0, lua = 0, tables = 0, layouts = 0, snapping = 0;
+        size_t snap_index = 0;
+        bool snap_values = false;
+        text_layout = {};
         resolutions = {};
         dialogue = {};
         bool duplicate_dialogue_function = false;
@@ -143,6 +198,40 @@ struct Bindings {
                 && check(words[i+10]))
                 callback = ++tables == 1 ? words[i+10] : 0;
             if (!data.Contains(words[i])) continue;
+            // UWidget's enum has both a generated setter and a getter.
+            // Validate it independently so a missing snap binding leaves
+            // line spacing available, regardless of descriptor order.
+            if (i >= 26 && i+17 < words.size() && words[i+3] == 0x450000001eULL
+                && named(i, "PixelSnapping") && named(i-26, "RenderOpacity") && named(i+16, "AccessibleWidgetData")
+                && words[i-23] == 0x450000000aULL && code.Contains(words[i+4]) && code.Contains(words[i+5])
+                && words[i+4] != words[i+5] && (words[i+6] & 0xffff) == 1
+                && (words[i+6] >> 16) < 4096 && words[i+6] == words[i-20] + (4ull << 16)) {
+                snap_index = i;
+                ++snapping;
+            }
+            if (i+5 < words.size() && words[i+1] == 0 && named(i, "EWidgetPixelSnapping::Inherit")
+                && named(i+2, "EWidgetPixelSnapping::Disabled") && words[i+3] == 1
+                && named(i+4, "EWidgetPixelSnapping::SnapToPixel") && words[i+5] == 2)
+                snap_values = true;
+            // UTextLayoutWidget's generated property descriptors have setters
+            // but no callable UFunctions. Require the complete adjacent pair,
+            // their types and the preceding layout properties.
+            if (i >= 16 && i+17 < words.size() && words[i+3] == 0x450000000aULL
+                && named(i, "LineHeightPercentage") && named(i-8, "Margin") && named(i-16, "WrapTextAt")
+                && named(i+10, "ApplyLineHeightToBottomLine") && words[i+13] == 0x450000004cULL
+                && !words[i+5] && !words[i+15] && code.Contains(words[i+4]) && code.Contains(words[i+14])
+                && words[i+4] != words[i+14] && (words[i+6] & 0xffff) == 1
+                && (words[i+6] >> 16) < 4096 && words[i+6] == words[i-2] + (16ull << 16)) {
+                text_layout = ++layouts == 1 ? TextLayout{words[i+4], words[i+14], int32_t(words[i+6] >> 16)} : TextLayout{};
+                // The optional WrapTextAt setter precedes the 16-byte margin.
+                // A stale descriptor must leave the line setters usable.
+                if (layouts == 1 && words[i-13] == 0x450000000aULL && !words[i-11]
+                    && code.Contains(words[i-12]) && words[i-12] != words[i+4] && words[i-12] != words[i+14]
+                    && (words[i-10] >> 16) < 4096 && words[i+6] == words[i-10] + (20ull << 16)) {
+                    text_layout.wrap = words[i-12];
+                    text_layout.wrap_offset = int32_t(words[i-10] >> 16);
+                }
+            }
             if (i + 5 < words.size() && named(i, "EDitherByCameraOption::FollowMesh") && words[i+1] == 0
                 && named(i+2, "EDitherByCameraOption::ForceOn") && words[i+3] == 1
                 && named(i+4, "EDitherByCameraOption::ForceOff") && words[i+5] == 2)
@@ -290,6 +379,10 @@ struct Bindings {
             } else {
                 lua_hover = method("IsHovered"); lua_keyboard = method("HasKeyboardFocus"); lua_capture = method("HasMouseCapture");
             }
+        }
+        if (snapping == 1 && snap_values) {
+            text_layout.snap = words[snap_index+4];
+            text_layout.snap_offset = int32_t(words[snap_index+6] >> 16);
         }
         if (duplicate_resolution_function) resolutions = {};
         if (duplicate_dialogue_function) dialogue = {};

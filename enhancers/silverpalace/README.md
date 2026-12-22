@@ -13,6 +13,18 @@ Customize the HUD, switch to first person and adjust audio and graphics from the
 **HUD and menus**
 
 - Hide the entire UI or adjust individual elements like the UID, minimap and quest log.
+- Under **UI → Game fonts (Beta)**, turn off **Enabled** to use the game's original fonts and styles while keeping your choices. Turn it back on to reapply them. **Reset** clears all five overrides. Search the dropdowns by typeface or asset name, or hover a label for examples.
+  - **Default** uses Inter 18pt in English for HUD prompts, menu buttons and quest descriptions.
+  - **Serif** uses EB Garamond in English for headings, notifications and some inventory counts.
+  - **Art** uses Mirra Auriolic for decorative lettering.
+  - **Numeric** uses Trajan Pro 3 Bold for the menu clock and some prices.
+  - **SPUISerif Regular** is the Martian typeface. You can select it in any of the four dropdowns.
+- You can also choose an installed Windows font or put .ttf or .otf files in the Fonts folder beside the add-on and click **Refresh**. **Enhancer** lists Segoe UI and Georgia when installed. **Refresh** rebuilds the active replacement fonts so the game can cache their glyphs as it draws text. Other game fonts keep their existing cache entries.
+- Use **Aa** beside a font to adjust the text in the open menu. Each label keeps its own starting values. **Letter spacing** adds to the original spacing in thousandths of an em. **Reset style** restores the original styling and keeps the selected font.
+- **Match original size** is on by default in each **Aa** popup. The add-on compares the original and selected fonts once per pair. For Latin text in Default and Serif, it uses both capital and lowercase heights. Changing fonts or clicking **Refresh** recalculates visible labels from their original sizes. Where supported, the add-on estimates line breaks from the original font and controls wrapping separately to avoid shrinking the replacement twice. UID, ping and version numbers keep their native sizing. The **Size** slider still applies to all of them.
+- **Size** scales each label after matching. If a widget hides its fitted size, the game keeps fitting the text. Wider letters or larger text can still wrap or overflow fixed boxes. Right-click **Size** to restore **100%** and keep other style settings.
+- **Line spacing** adjusts the distance between lines within a text block. At 100%, the add-on uses the original font's line spacing when it can measure both fonts. Otherwise it keeps the game's line height setting. Wider letters can still change where a line wraps. The gap between separate HUD rows stays under game control.
+- **Thickness** ranges from **−100%** to **+100%**. Positive values add a stroke. Negative values reduce outlines and thin letters in a temporary copy of a supported font. The original stays untouched. Game fonts can use data already loaded by the game, a matching local font or a lighter family weight. If no lighter face is available, add a matching .ttf or .otf to **Fonts** and click **Refresh**. Right-click to restore **0%**.
 - Set transparency and auto-hide delays per group or element.
 - Reveal elements on hover, focus, quest updates, notifications or combat.
 

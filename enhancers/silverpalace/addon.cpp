@@ -27,6 +27,7 @@
 #include <mutex>
 #include <optional>
 #include <sstream>
+#include <map>
 #include <set>
 #include <string>
 #include <unordered_map>
@@ -41,6 +42,9 @@
 #include "hdr/photo_watch.hpp"
 #include "menu/controller.hpp"
 #include "ui/capture.hpp"
+#include "ui/local_typeface.hpp"
+#include "ui/thin_font.hpp"
+#include "ui/font_names.hpp"
 #include "camera/fade.hpp"
 #include "camera/third_person.hpp"
 #include "sound/preset.hpp"
@@ -194,6 +198,7 @@ void Present(reshade::api::effect_runtime* runtime) {
     {
         const std::unique_lock lock(probe::callback_mutex, std::try_to_lock);
         if (!lock.owns_lock()) return;
+        game_fonts::Poll();
         InitializeRuntime();
         windowed::Install();
         static const char* last_dialogue_status = nullptr;

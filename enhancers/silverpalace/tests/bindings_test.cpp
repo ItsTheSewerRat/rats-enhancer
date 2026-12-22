@@ -823,6 +823,136 @@ int wmain(int argc, wchar_t** argv) {
             std::memcpy(reinterpret_cast<char*>(words.data()) + 512 + 32*i, text, std::strlen(text)+1);
             words[i+1] = base + 16*i;
         };
+        // Match only the paired UTextLayoutWidget generated setters.
+        name(0,"WrapTextAt"); name(8,"Margin"); name(1,"LineHeightPercentage"); name(3,"ApplyLineHeightToBottomLine");
+        words[16]=words[1]; words[26]=words[3];
+        words[14]=0x1940001; words[22]=0x1a40001;
+        words[19]=0x450000000aULL; words[29]=0x450000004cULL;
+        words[20]=base+128; words[30]=base+256;
+        result.Registrations(words, [](uintptr_t) { return false; });
+        assert(result.text_layout.height==base+128 && result.text_layout.bottom==base+256 && result.text_layout.offset==0x1a4);
+        assert(!result.text_layout.wrap && !result.text_layout.wrap_offset);
+        words[3]=0x450000000aULL; words[4]=base+384; words[6]=0x1900001;
+        result.Registrations(words, [](uintptr_t) { return false; });
+        assert(result.text_layout.wrap==base+384 && result.text_layout.wrap_offset==0x190);
+        for (const auto& [i,invalid] : std::array<std::pair<size_t,uintptr_t>,7>{{
+                {3,0x450000004cULL}, {4,0}, {4,base+128}, {4,base+256}, {5,base+448},
+                {6,0x18c0001}, {6,0x1900002}}}) {
+            const auto saved = words[i];
+            words[i] = invalid;
+            result.Registrations(words, [](uintptr_t) { return false; });
+            assert(!result.text_layout.wrap && !result.text_layout.wrap_offset);
+            assert(result.text_layout.height==base+128 && result.text_layout.bottom==base+256);
+            words[i] = saved;
+        }
+        {
+            std::array<uintptr_t,192> twice{};
+            std::copy(words.begin(),words.end(),twice.begin());
+            std::copy_n(words.begin(),34,twice.begin()+128);
+            result.Registrations(twice, [](uintptr_t) { return false; });
+            assert(!result.text_layout.height && !result.text_layout.bottom && !result.text_layout.wrap);
+        }
+        {
+            // A live label can have the correct UMG properties and a
+            // newly rebuilt Slate layout with different line settings.
+            struct Label {
+                float height = .875f, rendered = 1.f;
+                bool bottom = false, rendered_bottom = true;
+                uint8_t snap = 0, rendered_snap = 0;
+                float wrap = 0.f, rendered_wrap = 150.f;
+                int writes = 0;
+            } label;
+            Bindings::TextLayout layout{
+                reinterpret_cast<uintptr_t>(+[](void* widget, const void* src) {
+                    auto* w = static_cast<Label*>(widget);
+                    ++w->writes;
+                    const float value = *static_cast<const float*>(src);
+                    assert(value > 0.f && value <= 16.f);
+                    if (value != w->height) w->rendered = w->height = value;
+                }),
+                reinterpret_cast<uintptr_t>(+[](void* widget, const void* src) {
+                    auto* w = static_cast<Label*>(widget);
+                    ++w->writes;
+                    const bool value = *static_cast<const bool*>(src);
+                    if (value != w->bottom) w->rendered_bottom = w->bottom = value;
+                })};
+            const auto bits = std::bit_cast<uint32_t>(label.height);
+            assert(layout.Apply(&label, 0, bits) && layout.Apply(&label, 1, 0));
+            assert(label.rendered == 1.f && label.rendered_bottom && label.writes == 2);
+            assert(layout.Apply(&label, 2, bits) && layout.Apply(&label, 3, 0));
+            assert(label.rendered == .875f && label.height == .875f && !label.rendered_bottom && !label.bottom);
+            assert(!layout.Apply(nullptr, 2, bits) && !layout.Apply(&label, 4, bits));
+            assert(!layout.Apply(&label, 2, 0) && !layout.Apply(&label, 2, UINT32_MAX));
+            assert(!layout.Apply(&label, 2, std::bit_cast<uint32_t>(17.f)) && !layout.Apply(&label, 3, 2));
+            assert(label.writes == 6);
+            assert(!layout.Apply(&label,4,2));
+            layout.snap_offset = 0xf4;
+            layout.snap = reinterpret_cast<uintptr_t>(+[](void* widget, const void* src) {
+                auto* w = static_cast<Label*>(widget);
+                const auto value = *static_cast<const uint8_t*>(src);
+                assert(value <= 2);
+                ++w->writes;
+                if (value != w->snap) w->rendered_snap = w->snap = value;
+            });
+            for (const uint32_t policy : {2u,1u,0u}) {
+                assert(layout.Apply(&label,4,policy) && label.snap == policy && label.rendered_snap == policy);
+                label.rendered_snap = policy == 2 ? 0 : 2;
+                assert(layout.Apply(&label,5,policy) && label.snap == policy && label.rendered_snap == policy);
+            }
+            assert(!layout.Apply(&label,4,3) && !layout.Apply(&label,5,UINT32_MAX) && !layout.Apply(&label,6,0));
+            assert(label.writes == 15 && !label.snap && !label.rendered_snap);
+            layout.wrap = reinterpret_cast<uintptr_t>(+[](void* widget, const void* src) {
+                auto* w = static_cast<Label*>(widget);
+                const float value = *static_cast<const float*>(src);
+                assert(value >= 0.f && value <= 32768.f);
+                ++w->writes;
+                if (value != w->wrap) w->rendered_wrap = w->wrap = value;
+            });
+            assert(!layout.Apply(&label,7,0));
+            layout.wrap_offset = 0x190;
+            assert(layout.Apply(&label,6,0) && label.rendered_wrap==150.f);
+            assert(layout.Apply(&label,7,0) && label.rendered_wrap==0.f);
+            for (float width : {105.25f,32768.f,0.f}) {
+                const auto raw = std::bit_cast<uint32_t>(width);
+                assert(layout.Apply(&label,6,raw) && label.wrap==width && label.rendered_wrap==width);
+                label.rendered_wrap = -1.f;
+                assert(layout.Apply(&label,7,raw) && label.wrap==width && label.rendered_wrap==width);
+            }
+            for (auto raw : {std::bit_cast<uint32_t>(-1.f),std::bit_cast<uint32_t>(32769.f),0x7f800000u,0xffffffffu})
+                assert(!layout.Apply(&label,6,raw) && !layout.Apply(&label,7,raw));
+            assert(!layout.Apply(&label,8,0) && !layout.Apply(&label,-1,0) && label.writes==27);
+        }
+        words[29]=0x450000000aULL;
+        result.Registrations(words, [](uintptr_t) { return false; });
+        assert(!result.text_layout.height && !result.text_layout.bottom && !result.text_layout.wrap);
+        {
+            // Validate UWidget's enum and its own setter independently of
+            // the line height pair. Reject stale or ambiguous registrations.
+            words = {};
+            name(0,"RenderOpacity"); name(2,"PixelSnapping"); name(4,"AccessibleWidgetData");
+            name(8,"EWidgetPixelSnapping::Inherit"); name(10,"EWidgetPixelSnapping::Disabled");
+            name(12,"EWidgetPixelSnapping::SnapToPixel");
+            words[9]=0; words[11]=1; words[13]=2;
+            words[3]=0x450000000aULL; words[6]=0xf00001;
+            words[26]=words[2]; words[29]=0x450000001eULL;
+            words[30]=base+128; words[31]=base+192; words[32]=0xf40001;
+            words[42]=words[4];
+            result.Registrations(words, [](uintptr_t) { return false; });
+            assert(result.text_layout.snap == base+128 && result.text_layout.snap_offset == 0xf4);
+            for (size_t i : {6,13,29,30,31,42}) {
+                const auto saved = words[i];
+                words[i] = 0;
+                result.Registrations(words, [](uintptr_t) { return false; });
+                assert(!result.text_layout.snap && !result.text_layout.snap_offset);
+                words[i] = saved;
+            }
+            std::array<uintptr_t,192> twice{};
+            std::copy(words.begin(),words.end(),twice.begin());
+            std::copy_n(words.begin(),44,twice.begin()+128);
+            result.Registrations(twice, [](uintptr_t) { return false; });
+            assert(!result.text_layout.snap && !result.text_layout.snap_offset);
+        }
+        words={};
         name(0, "IsInViewport"); name(2, "IsRendered"); name(4, "IsVisible");
         name(6, "K2_AddFieldValueChangedDelegate"); name(8, "SetVisibility");
         name(10, "GetRenderOpacity"); name(12, "RemoveFromParent"); name(14, "SetRenderOpacity");

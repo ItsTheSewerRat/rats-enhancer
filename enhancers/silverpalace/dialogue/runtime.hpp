@@ -2,7 +2,9 @@
 #pragma once
 #include "../ui/resolutions.hpp"
 #include "../camera/outlines.hpp"
+#include <array>
 #include <atomic>
+#include <mutex>
 #include <string>
 
 extern "C" IMAGE_DOS_HEADER __ImageBase;
@@ -10,6 +12,19 @@ extern "C" IMAGE_DOS_HEADER __ImageBase;
 namespace silverpalace::dialogue {
 inline constexpr char key[] = "Dialogue.AutoplayDelayMs";
 inline std::atomic<int> milliseconds{};
+namespace fonts {
+inline std::atomic<int> selection{}, result{-1}, native_roles{};
+inline std::atomic<int> sampled_sizes{}, matching_sizes{};
+inline std::atomic<unsigned> lighter{};
+inline std::mutex mutex;
+inline std::array<std::string, 5> paths;
+inline std::array<uint64_t, 5> styles;
+inline std::array<uint64_t, 5> file_heights;
+inline uint32_t cache_generation{};
+inline constexpr int styled = 1 << 20; // Above the five four-bit font choices.
+inline std::string error;
+inline std::atomic<int> revision{};
+}
 inline std::atomic<bool> active{};
 inline constexpr char connected[] = "Connected to the dialogue player";
 inline constexpr char waiting[] = "Autoplay delay active";
@@ -29,8 +44,9 @@ struct Player {
     int (*pcall)(void*, int, int, int, intptr_t, Continuation) = nullptr;
     resolutions::Lua::PushString push_string = nullptr;
     resolutions::Lua::ToInteger to_integer = nullptr;
-    std::string source, gameplay_source, outline_source;
+    std::string source, gameplay_source, outline_source, font_source;
     Callback gameplay = nullptr;
+    int (*text_layout)(void*, bool) = nullptr;
 
     const char* Bind(const engine::Bindings& bindings, const resolutions::Lua& lua, Callback on_gameplay) {
         using resolutions::Calls;
@@ -83,6 +99,7 @@ struct Player {
         source = script(401);
         gameplay_source = script(402);
         outline_source = script(403);
+        font_source = script(404);
         gameplay = on_gameplay;
         if (source.empty()) return "Embedded dialogue script unavailable";
         top = reinterpret_cast<decltype(top)>(count);
@@ -97,6 +114,7 @@ struct Player {
     }
 
     static int Delay(void* state);
+    static int Fonts(void* state);
     static int Outlines(void* state);
     static int Attach(void* state);
     void Connect(void* state) const {
@@ -112,6 +130,71 @@ struct Player {
     }
 };
 inline Player player;
+
+inline int Player::Fonts(void* state) {
+    const int selection = active.load() ? fonts::selection.load() : 0;
+    if (player.top(state)) {
+        int valid = 0;
+        const auto count = player.to_integer(state, 1, &valid);
+        if (valid && (count == -6 || count == -7))
+            return player.text_layout ? player.text_layout(state,count == -7) : 0;
+        if (valid && count == -5) {
+            // The Lua bridge only reads integers. Limit diagnostics to one short line.
+            std::string message;
+            const int end = std::min(player.top(state), 161);
+            for (int i = 2; i <= end; ++i) {
+                const auto c = player.to_integer(state, i, &valid);
+                if (valid && c >= 32 && c < 127) message += static_cast<char>(c);
+            }
+            {
+                const std::lock_guard lock(fonts::mutex);
+                if (fonts::error == message) return 0;
+                fonts::error = message;
+            }
+            reshade::log::message(reshade::log::level::warning, ("Game fonts: " + message).c_str());
+            return 0;
+        }
+        if (valid && count == -4) {
+            // Fast tick checks for live edits without copying font paths.
+            player.push_integer(state, selection);
+            player.push_integer(state, selection ? fonts::revision.load() : 0);
+            return 2;
+        }
+        if (valid) {
+            const auto native = player.to_integer(state, 2, &valid);
+            fonts::native_roles = valid ? static_cast<int>(native) : 0;
+            const auto sampled = player.to_integer(state, 3, &valid);
+            fonts::sampled_sizes = valid ? static_cast<int>(sampled) : 0;
+            const auto matched = player.to_integer(state, 4, &valid);
+            fonts::matching_sizes = valid ? static_cast<int>(matched) : 0;
+            const auto lighter = player.to_integer(state, 5, &valid);
+            fonts::lighter = valid ? static_cast<unsigned>(lighter) : 0;
+            fonts::result = static_cast<int>(count);
+        }
+        return 0;
+    }
+    decltype(fonts::paths) paths;
+    decltype(fonts::styles) styles, heights;
+    int revision, mode;
+    {
+        const std::lock_guard lock(fonts::mutex);
+        mode = active.load() ? fonts::selection.load() : 0;
+        if (mode) {
+            paths = fonts::paths;
+            styles = fonts::styles;
+            heights = fonts::file_heights;
+            revision = fonts::revision;
+        }
+    }
+    player.push_integer(state, mode);
+    if (!mode) return 1;
+    for (const auto& path : paths) player.push_string(state, path.c_str());
+    player.push_integer(state, revision);
+    for (uint64_t style : styles) player.push_integer(state, static_cast<int64_t>(style));
+    for (uint64_t height : heights) player.push_integer(state, static_cast<int64_t>(height));
+    static_assert(2 + paths.size() + styles.size() + heights.size() <= 20);
+    return 2 + static_cast<int>(paths.size() + styles.size() + heights.size());
+}
 
 inline int Player::Outlines(void* state) {
     const auto request = active.load() ? outlines::Requested() : 100;
@@ -167,6 +250,8 @@ inline int Player::Attach(void* state) {
         run(player.gameplay_source, "=Silver Palace gameplay", player.gameplay);
     if (!player.outline_source.empty())
         run(player.outline_source, "=Silver Palace outlines", Outlines);
+    if (!player.font_source.empty())
+        run(player.font_source, "=Silver Palace fonts", Fonts);
     if (!milliseconds.load()) return 0;
     const auto result = run(player.source, "=Silver Palace dialogue", Delay);
     if (result == 1) {
