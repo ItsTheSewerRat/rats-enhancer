@@ -81,7 +81,9 @@ void PollUiHotkeys(reshade::api::effect_runtime* runtime) {
       shortcuts.Add(whole_ui_hotkey);
       for (const auto& item : hud_controls) shortcuts.Add(item.hotkey);
     }
-    for (const auto& control : graphics_controls) shortcuts.Add(control.hotkey);
+    // The first graphics binding is character fade, owned by the Camera page.
+    for (size_t i = camera_enabled ? 0 : 1; i < graphics_controls.size(); ++i)
+      shortcuts.Add(graphics_controls[i].hotkey);
     for (const auto chord : fps_hotkeys) shortcuts.Add(chord);
     revision = shortcut_revision.load();
   }
@@ -96,7 +98,8 @@ void PollUiHotkeys(reshade::api::effect_runtime* runtime) {
     wuwa::fps::retry.store(true);
     SaveFpsControl(i);
   }
-  ToggleGraphicsHotkeys(pressed);
+  // A shared chord may still be pressed for another control while the camera is off.
+  ToggleGraphicsHotkeys(pressed, camera_enabled ? 0 : 1);
   if (!ui_enabled) return;
   if (pressed[whole_ui_hotkey]) {
     whole_ui_hidden = !whole_ui_hidden;

@@ -15,9 +15,9 @@ std::string HotkeyLabel(uint32_t chord) {
   return label;
 }
 hotkeys::Capture hotkey_capture;
-bool ApplyGraphicsHotkeys(const hotkeys::Presses& pressed) {
+bool ApplyGraphicsHotkeys(const hotkeys::Presses& pressed, size_t first = 0) {
   bool save = false;
-  for (size_t i = 0; i < graphics_controls.size(); ++i) {
+  for (size_t i = first; i < graphics_controls.size(); ++i) {
     auto& control = graphics_controls[i];
     if (!pressed[control.hotkey]) continue;
     if (i >= kConsoleGraphicsControlBase) {
@@ -30,9 +30,9 @@ bool ApplyGraphicsHotkeys(const hotkeys::Presses& pressed) {
   }
   return save;
 }
-inline void ToggleGraphicsHotkeys(const hotkeys::Presses& pressed) {
+inline void ToggleGraphicsHotkeys(const hotkeys::Presses& pressed, size_t first = 0) {
   // Persist the whole setup once, regardless of how many actions matched.
-  if (ApplyGraphicsHotkeys(pressed)) SaveCVars();
+  if (ApplyGraphicsHotkeys(pressed, first)) SaveCVars();
 }
 
 void OfferHotkey(uint32_t chord) {

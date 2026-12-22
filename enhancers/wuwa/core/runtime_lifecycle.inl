@@ -60,7 +60,7 @@ void PumpRuntime() {
         ui_snapshot.camera_config.pawn_field=result.snapshot.camera_config.pawn_field;
         if(camera_config.asset.address && camera_config.asset.address==ui_snapshot.camera_config.asset.address
             && camera_config.pawn_field!=result.snapshot.camera_config.pawn_field) {
-          camera_config.pawn_field=result.snapshot.camera_config.pawn_field;camera_config_pawn=0;camera_config_dirty=camera_config_enabled;
+          camera_config.pawn_field=result.snapshot.camera_config.pawn_field;camera_config_pawn=0;camera_config_dirty=CameraConfigNeeded();
         }
         combat_binding_refresh_needed=false;combat_valid=false;combat_sample_ms=signal_sample_ms=0;
         gameplay_retry_ms=250;
