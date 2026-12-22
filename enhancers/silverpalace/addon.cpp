@@ -33,6 +33,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+#include "cvars/alteria.hpp"
 #include "cvars/console.hpp"
 #include "cvars/browser.hpp"
 #include "cvars/ownership.hpp"
@@ -140,7 +141,10 @@ void Init(reshade::api::effect_runtime* runtime) {
         rats::config::Get(kConfigSection, "CVar.EditorEnabled", enabled);
         editor_enabled.store(enabled);
         LoadCVars();
+        for (auto& row : console_graphics_settings) alteria_controls::Upgrade(&row);
         LoadDialogueSettings();
+        rats::config::Get(kConfigSection, auto_key, auto_presets);
+        alteria::Refresh(auto_presets);
         LoadUISettings();
         for (auto& feature : features) {
             rats::config::Get(kConfigSection, feature.shortcut_key.c_str(), feature.chord);

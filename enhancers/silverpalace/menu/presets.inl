@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "../cvars/nub.hpp"
+#include "alteria.inl"
 
 struct PersonalCVarPreset {std::string name,setup;};
 void StorePersonalPreset(size_t index,const PersonalCVarPreset* preset){
@@ -28,12 +29,15 @@ void DrawCVarPresets(std::string* message){
     }
     loaded=true;
   }
-  if(checked!=cvar_setup_revision){
+  const auto snapshot = alteria::Read();
+  static std::shared_ptr<const alteria::Library> classified;
+  if(checked!=cvar_setup_revision || classified != snapshot.library){
+    classified = snapshot.library;
     checked=cvar_setup_revision;active="Custom";
     // Match by membership first so edits to values, switches and links retain the source name.
     std::vector<SharedCVar> rows;
-    auto classify=[&](const std::string& name,bool selected_source){
-      const auto review=ReviewCVarImport(&rows,false,false);
+    auto classify=[&](const std::string& name,bool selected_source,const std::set<std::string>& keep={}){
+      const auto review=ReviewCVarImport(&rows,false,false,keep);
       const auto match=ClassifyPreset(review,rows.size(),selected_source);
       if(match!=PresetMatch::Custom)active=name+(match==PresetMatch::Modified?" (modified)":"");
     };
@@ -50,6 +54,13 @@ void DrawCVarPresets(std::string* message){
     if(active=="Custom" && (current_preset_key.empty() || current_preset_key=="builtin.nub")
         && ParseCVarSetup(kNubPreset,&rows,&error))
       classify("Nub",current_preset_key=="builtin.nub");
+    AlteriaSource source;
+    if(source.Load(current_preset_key)){
+      if(classified && source.revision==classified->revision){
+        rows=AlteriaRows(*classified,source.tier,source.memory);
+        classify(source.Name(),true,AlteriaKeep(*classified,source.memory));
+      }else active=source.Name()+" / "+source.revision.substr(0,8);
+    }
   }
   std::string display=active;
   const bool modified=display.ends_with(" (modified)");
@@ -124,6 +135,7 @@ void DrawCVarPresets(std::string* message){
   if(rats::ui::skin::Button("Nub preset") && ParseCVarSetup(kNubPreset,&cvar_dialog.pending,message,&cvar_dialog.layout))
     cvar_dialog.Open("Preset by Nub",true,-1,"builtin.nub");
   ImGui::SetItemTooltip("Review Nub's graphics and mouse settings, including depth of field.");
+  DrawAlteria(snapshot);
   if(ImGui::BeginPopupModal(i18n::Label("Name preset"),nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
     ImGui::InputText(i18n::Label("Name"),name,sizeof(name));
     std::string label=name;

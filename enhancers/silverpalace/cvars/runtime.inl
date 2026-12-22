@@ -2,6 +2,7 @@
 namespace probe { std::recursive_mutex callback_mutex; }
 constexpr char kCVarWaitingStatus[] = "Waiting for engine callback";
 #include <rats/cvars/settings.inl>
+#include "alteria_controls.inl"
 #include "menu_framegen.inl"
 
 std::atomic<bool> editor_enabled{true}, runtime_active{false};
@@ -52,7 +53,12 @@ void ConsoleTick() {
             entry.status = error;
             continue;
         }
-        if (!entry.variable) { entry.variable = address; entry.kind = binding.kind; entry.description = console::Help(binding); }
+        if (!entry.variable) {
+            entry.variable = address;
+            entry.kind = binding.kind;
+            entry.description = console::Help(binding);
+            if (alteria_controls::Preset(entry)) alteria_controls::ApplyNativeType(&entry, binding.kind);
+        }
         const auto previous = entry.status;
         if (binding.kind == console::Kind::String) {
             if (entry.combined || entry.linked_to != SIZE_MAX || entry.widget != GraphicsWidget::Input) {

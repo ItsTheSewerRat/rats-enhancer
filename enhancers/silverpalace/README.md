@@ -73,6 +73,10 @@ If the camera or dialogue panel asks for a connection, open the game's Graphics 
 - Link multiple CVars to a single slider, toggle or dropdown.
 - Save presets and share setups through the clipboard.
 - Load Nub's graphics preset.
+- AlteriaX controls use short names. Hover a label to see the full CVar name. The left checkbox enables the override. For on/off settings the second checkbox sets the value. The editor uses dropdowns for discrete choices, sliders for ranges and numeric fields for exact values such as memory budgets. When the panel is narrow, labels move above the controls together.
+- Open **AlteriaX presets** and choose **Download presets** to fetch all five [SP-Configs tiers by AlteriaX](https://github.com/AlteriaX/SP-Configs). Pick a tier and optionally a texture-streaming profile for your GPU's VRAM. Choose **Review AlteriaX preset** to inspect changes before applying. Append updates matching values by default and keeps your switches, hotkeys and unrelated controls. Replace removes controls outside the new tier. **Keep current streaming settings** protects existing streaming controls and their linked groups during Replace.
+- **Update presets automatically at startup** checks GitHub once per launch when enabled. **Check and update** refreshes on demand and retries failed cache writes. The library and applied preset show separate commit IDs. If the cached and applied revisions differ, a successful check is required before switching tiers. Updates never change active settings automatically.
+- The last complete library is cached under `%LOCALAPPDATA%/RatsEnhancer/SilverPalace`. The add-on imports numeric SystemSettings and the selected DeviceProfile into the live editor. It leaves the game's INI files and the three installation-specific frame generation load switches untouched. Read-only and startup-only settings may have no live effect.
 
 ## Installation
 
