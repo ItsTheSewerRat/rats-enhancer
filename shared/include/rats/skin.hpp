@@ -502,20 +502,31 @@ inline void SettingRow(float height = 0.f, float width = 0.f) {
     Background(hover && (!current->sprites[Row] || current->sprites[HoverRow]) ? HoverRow : Row, size);
 }
 
+// Match the inset of the full-row switches, including when a label uses
+// the normal ReShade font instead of the theme's display lettering.
+inline float RowInset() {
+    return current ? ImGui::GetFontSize() * .60f : 0.f;
+}
+
 // Keep short setting names aligned. Give the input its own line in a narrow dock.
 inline void SettingLabel(const char* label, float min_input_em = 12.f) {
     const float em = ImGui::GetFontSize(), width = ImGui::GetContentRegionAvail().x;
     const Label text(label, false, em);
     const float name = text.width > 0 ? text.width : ImGui::CalcTextSize(label).x;
-    const float offset = std::max(width * .32f, name + ImGui::GetStyle().ItemSpacing.x);
+    const float inset = RowInset();
+    const float offset = std::max(width * .32f, inset + name + ImGui::GetStyle().ItemSpacing.x);
     const float x = ImGui::GetCursorPosX();
     const bool stacked = width < offset + min_input_em * em;
     if (!stacked) {
         SettingRow();
+        ImGui::SetCursorPosX(x + inset);
         ImGui::AlignTextToFramePadding();
     }
     RowLabel(label, text, stacked);
-    if (!stacked) ImGui::SameLine(x + offset);
+    if (!stacked) {
+        ImGui::SameLine();
+        ImGui::SetCursorPosX(x + offset);
+    }
     ImGui::SetNextItemWidth(-1.f);
 }
 
@@ -692,15 +703,16 @@ inline bool Button(const char* label, ImVec2 size = {}, Slot slot = Action, Glyp
 inline void SeparatorText(const char* label, float width = 0.f) {
     if (current) {
         const float em = ImGui::GetFontSize();
-        ImGui::PushStyleVar(ImGuiStyleVar_SeparatorTextPadding, ImVec2(2.f,em*.40f));
+        const float inset = RowInset();
+        ImGui::PushStyleVar(ImGuiStyleVar_SeparatorTextPadding, ImVec2(inset,em*.40f));
         const float h = ImGui::GetTextLineHeight() + 2 * ImGui::GetStyle().SeparatorTextPadding.y;
         const float w = width > 0 ? width : ImGui::GetContentRegionAvail().x;
         Background(Section, {w,h});
         const Label title(label, true, em*1.08f);
-        if (title.Fits(w-4)) {
+        if (title.Fits(w-2*inset)) {
             const auto p = ImGui::GetCursorScreenPos();
             ImGui::Dummy({w,h});
-            if (ImGui::IsItemVisible()) title.Draw(p.x+2,p.y+h*.48f,ImGui::GetColorU32(current->accent));
+            if (ImGui::IsItemVisible()) title.Draw(p.x+inset,p.y+h*.48f,ImGui::GetColorU32(current->accent));
             ImGui::PopStyleVar();
             return;
         }
@@ -728,6 +740,8 @@ inline bool SettingCheckbox(const char* label, bool* value, float reserve = 0.f)
     const auto text = ImGui::CalcTextSize(label, nullptr, true);
     if (width < text.x + em*3.4f || current->sprites[Check] || current->sprites[Checked]) {
         SettingRow(h, width);
+        const float room = width - h - ImGui::GetStyle().ItemInnerSpacing.x - text.x;
+        if (room > 0) ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::min(room, RowInset()));
         return Checkbox(label, value);
     }
     const auto p = ImGui::GetCursorScreenPos();
@@ -742,8 +756,8 @@ inline bool SettingCheckbox(const char* label, bool* value, float reserve = 0.f)
         const auto color = ImGui::GetColorU32(*value ? current->accent : current->rim);
         const float x = p.x + width - em*1.25f, y = p.y + h*.5f;
         const Label name(label, false, em);
-        if (name.Fits(width-em*3.4f)) name.Draw(p.x+em*.60f,y,ImGui::GetColorU32(ImGuiCol_Text));
-        else list->AddText({p.x+em*.60f,y-text.y*.5f},ImGui::GetColorU32(ImGuiCol_Text),label,std::strstr(label,"##"));
+        if (name.Fits(width-em*3.4f)) name.Draw(p.x+RowInset(),y,ImGui::GetColorU32(ImGuiCol_Text));
+        else list->AddText({p.x+RowInset(),y-text.y*.5f},ImGui::GetColorU32(ImGuiCol_Text),label,std::strstr(label,"##"));
         list->AddLine({x-em,y-em*.35f},{x-em,y+em*.35f},ImGui::GetColorU32(current->rim));
         list->AddCircle({x,y},em*.34f,color,24,*value ? 2.f : 1.f);
         if (*value) list->AddCircleFilled({x,y},em*.15f,color);

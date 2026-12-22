@@ -141,11 +141,24 @@ int main() {
             int choice = 1;
             const auto start = ImGui::GetCursorScreenPos();
             const float available = ImGui::GetContentRegionAvail().x;
-            skin::SettingLabel("Activity");
+            skin::SettingLabel("HUD group");
+            const auto label_end = ImGui::GetItemRectMax();
+            if (width != 140) assert(ImGui::GetItemRectMin().x >= start.x + .5f * ImGui::GetFontSize());
             assert(!skin::Combo("##example", &choice, choices, IM_ARRAYSIZE(choices)) && choice == 1);
             assert(ImGui::GetItemRectMax().x <= start.x + available);
             if (width == 140) assert(ImGui::GetItemRectMin().y > start.y);
-            else assert(ImGui::GetItemRectMin().x > start.x && ImGui::GetItemRectMin().y == start.y);
+            else assert(ImGui::GetItemRectMin().x >= label_end.x + ImGui::GetStyle().ItemSpacing.x - 1.f
+                && ImGui::GetItemRectMin().y == start.y);
+            // The custom lettering path uses a dummy for layout. Its origin
+            // needs the same inset as the native-font HUD group above.
+            theme.letters = 208;
+            theme.faces[0].advance.fill(20);
+            const auto left = ImGui::GetCursorScreenPos().x;
+            skin::SettingLabel("Preset");
+            if (width != 140) assert(ImGui::GetItemRectMin().x >= left + .5f * ImGui::GetFontSize());
+            assert(!skin::SliderInt("##preset", &choice, 0, 3));
+            assert(ImGui::GetItemRectMax().x <= left + available);
+            theme.letters = 0;
             assert(!skin::CollapsingHeader("Artwork settings"));
             float value = .5f;
             assert(!skin::SliderFloat("##level",&value,0,1));
