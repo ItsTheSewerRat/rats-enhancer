@@ -763,5 +763,17 @@
   "Hover": "悬停查看",
   "Click to copy the name": "点击复制名称",
   "Already saved or still restoring.": "已保存或仍在恢复中。",
-  "Control limit reached. Remove a saved control first.": "已达到控件数量上限，请先删除一个已保存的控件。"
+  "Control limit reached. Remove a saved control first.": "已达到控件数量上限，请先删除一个已保存的控件。",
+  "Native HDR": "原生 HDR",
+  "HDR output": "HDR 输出",
+  "HDR UI compositing": "HDR 界面合成",
+  "Enable Windows HDR first. Only these two controls will change.": "请先启用 Windows HDR。仅修改以下两个控件。",
+  "Apply HDR preset": "应用 HDR 预设",
+  "Restore game values": "恢复游戏数值",
+  "Unlink HDR controls before using this preset.": "请先取消 HDR 控件的关联，再使用此预设。",
+  "HDR requires numeric controls.": "HDR 需要数值类型的控件。",
+  "HDR controls queued. Check the output color space under System & About.": "HDR 设置已提交。请在“系统与关于”中查看输出色彩空间。",
+  "HDR preset could not be applied. Check the control limit and pending restores.": "无法应用 HDR 预设，请检查控件数量上限及待恢复的设置。",
+  "HDR overrides disabled.": "已禁用 HDR 覆盖。",
+  "Keep other controls and restore the original HDR values.": "保留其他控件并恢复原始 HDR 设置。"
 }

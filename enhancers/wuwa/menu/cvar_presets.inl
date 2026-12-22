@@ -25,6 +25,7 @@ void DrawPresetDescription(size_t tier){
 }
 
 #include "alteria.inl"
+#include "hdr_preset.inl"
 
 struct PersonalCVarPreset {std::string name,setup;};
 void StorePersonalPreset(size_t index,const PersonalCVarPreset* preset){
@@ -105,6 +106,7 @@ void DrawCVarPresets(std::string* message,bool library=false){
   ImGui::Text(i18n::Tr("Current preset  %s"),display.c_str());
   ImGui::SetItemTooltip(i18n::Tr("Value edits mark a preset modified. Adding or removing more than %d%% of its CVars (at least two allowed) makes it custom."),25);
   if(!library){DrawCVarReview(message);return;}
+  DrawHdrPreset(message);
   DrawAlteria(snapshot);
   skin::SeparatorText(i18n::Tr("Personal presets"));
   static char name[96]{};
