@@ -301,18 +301,28 @@ int main() {
         assert(rats::overlay::detail::Combo("##example",100,&selected,choices,2) == 0 && selected == 1);
         ImGui::PopStyleColor(colors);
         float level = .65f;
+        bool input_drawn = false;
         for (const auto& entry : rats::overlay::detail::drawings) {
             ImGui::PushID(entry.name);
             const auto p = ImGui::GetCursorScreenPos();
             const auto last = ImGui::GetItemID();
+            const auto first = ImGui::GetWindowDrawList()->VtxBuffer.Size;
             entry.Paint(p,{150,24});
+            if (std::strcmp(entry.name,"input") == 0) {
+                const auto& vertices = ImGui::GetWindowDrawList()->VtxBuffer;
+                input_drawn = vertices.Size > first;
+                for (int i = first; i < vertices.Size; ++i) {
+                    const auto pos = vertices[i].pos;
+                    assert(pos.x >= p.x+63 && pos.x <= p.x+87 && pos.y >= p.y && pos.y <= p.y+24);
+                }
+            }
             assert(ImGui::GetCursorScreenPos().x == p.x && ImGui::GetCursorScreenPos().y == p.y);
             assert(ImGui::GetItemID() == last);
             assert(entry.Draw(entry.example,150,&level,0,1) == 0);
             ImGui::PopID();
             assert(std::memcmp(style.Colors,ImGui::GetStyle().Colors,sizeof(style.Colors)) == 0);
         }
-        assert(level == .65f);
+        assert(input_drawn && level == .65f);
     }
     ImGui::End();
     ImGui::Render();

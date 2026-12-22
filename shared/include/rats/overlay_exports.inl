@@ -131,7 +131,8 @@ inline constexpr Drawing drawings[] = {
     {"banner","",skin::Banner}, {"halo","",skin::Halo}, {"arrow","",skin::Arrow},
     {"compass","",skin::Count,skin::Glyph::Compass}, {"eye","",skin::Count,skin::Glyph::Eye},
     {"camera","",skin::Count,skin::Glyph::Camera}, {"dialogue","",skin::Count,skin::Glyph::Dialogue},
-    {"sound","",skin::Count,skin::Glyph::Sound}, {"sliders","",skin::Count,skin::Glyph::Sliders}
+    {"sound","",skin::Count,skin::Glyph::Sound}, {"sliders","",skin::Count,skin::Glyph::Sliders},
+    {"input","",skin::Count,skin::Glyph::Input}
 };
 
 inline int Combo(const char* id, float width, int* selected, const char* const* items, int count) {

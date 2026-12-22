@@ -595,8 +595,9 @@ inline void TabIcon(Glyph glyph, float x, float y, float r, float opacity = 1.f)
         list->AddLine(point(-.55f,.95f),point(.55f,.95f),ink,stroke);
         break;
     case Glyph::Input:
-        list->AddRect(point(-.66f,-1),point(.66f,1),ink,.65f*r,0,stroke);
-        list->AddLine(point(0,-.55f),point(0,-.14f),ink,stroke);
+        list->AddRect(point(-.76f,-1.04f),point(.76f,1.04f),ink,.72f*r,0,stroke);
+        list->AddBezierQuadratic(point(-.70f,-.05f),point(0,.18f),point(.70f,-.05f),ink,stroke);
+        list->AddRectFilled(point(-.13f,-.66f),point(.13f,-.19f),ink,.13f*r);
         break;
     case Glyph::Compass:
         list->AddCircle({x,y}, r*.83f, ink, 24, stroke);

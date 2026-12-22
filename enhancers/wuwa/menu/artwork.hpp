@@ -67,7 +67,6 @@ struct Atlas {
     skin::Image image;
     skin::DisplayType type;
     std::array<bool,first_live> present{};
-    bool cursor = false;
     bool logo = false;
     bool anna = false;
     uint8_t* Pixel(int x, int y) { return image.pixels.data() + image.pitch*y + x*4; }
@@ -149,7 +148,6 @@ struct Atlas {
         theme.backdrop=Region(texture,{0,backdrop_top,width,atlas_height});
         theme.wordmark=logo ? Region(texture,{536,footer,766,footer+128}) :
                               Region(texture,{42,footer+38,470,footer+90});
-        if (cursor) theme.tab_icons[size_t(Glyph::Input)]=Region(texture,{800,footer,896,footer+96});
         theme.framed=true;
         theme.caption="E N H A N C E R";
     }

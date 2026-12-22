@@ -131,7 +131,6 @@ struct Poster : Atlas {
             WICRect rect{0,top,w,rows};
             return SUCCEEDED(convert->CopyPixels(&rect,image.pitch,image.pitch*(rows-1)+w*4,Pixel(x,y)));
         };
-        cursor=decode(client/L"Content/Aki/Cursor/CursorNor@2x.png",{},96,96,0,800,footer,96);
         if (!library.empty()) {
             fs::path hero,mark;
             std::error_code ec;

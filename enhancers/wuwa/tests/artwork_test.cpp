@@ -56,8 +56,9 @@ int wmain(int argc, wchar_t** argv) {
     // Optional real-client integration check. Read only the pinned artwork paths.
     if(argc>1) {
         poster.Read(factory.Get(),argv[1],argc>2?Library():fs::path{});
-        assert(poster.cursor);
-        std::printf("Cursor %d, wordmark %d, Anna %d, headers",poster.cursor,poster.logo,poster.anna);
+        poster.Illustrate(theme,42,0,live);
+        assert(!theme.tab_icons[size_t(Glyph::Input)]);
+        std::printf("Wordmark %d, Anna %d, headers",poster.logo,poster.anna);
         for(int i=1;i<first_live;++i)if(poster.Artwork(42,i))std::printf(" %s",headers[i].id);
         std::puts("");
         if(argc>2)assert(poster.logo && poster.present[2]);
