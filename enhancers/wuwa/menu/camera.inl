@@ -9,9 +9,27 @@ bool DrawCameraControls(const char* search) {
   const bool fov=framing || matches("Field of view FOV");
   const bool behavior=all || matches("Camera behavior");
   const bool automatic=behavior || matches("Prevent automatic zoom running sprint");
-  const bool fade=behavior || matches("Disable camera fade character transparency");
+  const bool fade=matches("Disable camera fade (Uncensor) character transparency");
   const bool combat=all || matches("Combat and skills use game camera in combat scripted shots keep my framing let scripted cameras take over skip skill camera animations disable skill camera animations boss fights ultimates");
-  if(!zoom && !angle && !tilt && !fov && !automatic && !fade && !combat)return false;
+  if(fade) {
+    bool enabled,failed;
+    {
+      const std::lock_guard lock(probe::callback_mutex);
+      enabled=graphics_controls[0].enabled;
+      failed=camera_motion_binding.fade_checked && (!camera_motion_binding.fade_control || fade_result<0);
+    }
+    BeginGraphicsRow(0);
+    if(skin::SettingCheckbox(i18n::Label("Disable camera fade (Uncensor)"),&enabled)) {
+      const std::lock_guard lock(probe::callback_mutex);
+      graphics_controls[0].enabled=enabled;
+      ApplyGraphicsControl(0);
+    }
+    ImGui::SetItemTooltip("%s",i18n::Tr("Keep characters visible when the camera gets close."));
+    DrawGraphicsHotkey(0);
+    if(enabled && failed)ImGui::TextDisabled("%s",i18n::Tr("Unavailable for this session."));
+    ImGui::Spacing();
+  }
+  if(!zoom && !angle && !tilt && !fov && !automatic && !combat)return fade;
 
   bool master;
   {const std::lock_guard lock(probe::callback_mutex);master=camera_enabled;}
@@ -19,15 +37,13 @@ bool DrawCameraControls(const char* search) {
     {
       const std::lock_guard lock(probe::callback_mutex);
       camera_enabled=master;
-      ++shortcut_revision;
-      disable_camera_fade.store(master && graphics_controls[0].enabled);
       camera_motion_dirty=camera_config_dirty=true;
       camera_config_failed=false;
       if(master && camera_config_enabled && !camera_config_event)render_refresh_needed=true;
     }
     rats::config::Set(kConfigSection,"Camera.Enabled",master);
   }
-  ImGui::SetItemTooltip("%s",i18n::Tr("Turn off all camera changes without losing your settings."));
+  ImGui::SetItemTooltip("%s",i18n::Tr("Toggle the settings below without affecting camera fade."));
   if(!master)return true;
 
   // Copy under the callback lock, then draw and persist edits outside it.
@@ -137,22 +153,13 @@ bool DrawCameraControls(const char* search) {
       rats::config::Set(kConfigSection,"Camera.NormalFov",edit.normal_fov);
     }
   }
-  if(automatic || fade)skin::SeparatorText(i18n::Tr("Camera behavior"));
   if(automatic) {
+    skin::SeparatorText(i18n::Tr("Camera behavior"));
     if(skin::SettingCheckbox(i18n::Label("Prevent automatic zoom"),&edit.prevent_automatic)) {
       motion_dirty=true;
       rats::config::Set(kConfigSection,"Camera.PreventAutomaticZoom",edit.prevent_automatic);
     }
     ImGui::SetItemTooltip("%s",i18n::Tr("Keep your selected zoom."));
-  }
-  if(fade) {
-    bool enabled=false,failed=false;
-    {const std::lock_guard lock(probe::callback_mutex);enabled=graphics_controls[0].enabled;failed=camera_motion_binding.fade_checked && (!camera_motion_binding.fade_control || fade_result<0);}
-    BeginGraphicsRow(0);
-    if(skin::SettingCheckbox(i18n::Label("Disable camera fade"),&enabled)){const std::lock_guard lock(probe::callback_mutex);graphics_controls[0].enabled=enabled;ApplyGraphicsControl(0);}
-    ImGui::SetItemTooltip("%s",i18n::Tr("Keep characters visible when the camera gets close."));
-    DrawGraphicsHotkey(0);
-    if(enabled && failed)ImGui::TextDisabled("%s",i18n::Tr("Unavailable for this session."));
   }
   if(combat) {
     skin::SeparatorText(i18n::Tr("Combat and skills"));

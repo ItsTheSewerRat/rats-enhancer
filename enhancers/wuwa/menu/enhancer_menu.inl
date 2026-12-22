@@ -120,7 +120,7 @@ void DrawGameCredits() {
 void ApplyGraphicsControl(size_t index, bool save_cvars) {
   auto& control=graphics_controls[index];
   if(index==0) {
-    disable_camera_fade.store(camera_enabled && control.enabled);
+    disable_camera_fade.store(control.enabled);
   } else if(index==1) {
     if(control.enabled && !disable_toon_outlines.load() && !outline_hook_installed && !outline_discovery.valid()) {
       outline_hook_attempted=false;outline_hook_failed=false;
@@ -250,6 +250,10 @@ void LoadEnhancerProfile(int profile){
     rats::config::Get(kConfigSection,"Camera.FovOverrides",camera_fov_enabled);
     rats::config::Get(kConfigSection,"Camera.NormalFov",camera_normal_fov);
     camera_normal_fov=std::isfinite(camera_normal_fov)?std::clamp(camera_normal_fov,0.f,120.f):0;
+    // Older profiles lack a master switch. Preserve their active camera overrides.
+    camera_enabled=camera_native_in_combat || camera_yield_scripted || camera_config_enabled ||
+        camera_motion_enabled || camera_orbit_enabled || camera_prevent_automatic || camera_disable_skill || camera_fov_enabled;
+    rats::config::Get(kConfigSection,"Camera.Enabled",camera_enabled);
     rats::config::Set(kConfigSection,"UI.Enabled",ui_enabled);
     for(size_t i=0;i<kConsoleGraphicsControlBase;++i) {
       auto& control=graphics_controls[i];
@@ -259,13 +263,6 @@ void LoadEnhancerProfile(int profile){
       rats::config::Get(kConfigSection,(control.key+".Enabled").c_str(),control.enabled);
       rats::config::Get(kConfigSection,(control.key+".Hotkey").c_str(),control.hotkey);
       if(!wuwa::hotkeys::Valid(control.hotkey))control.hotkey=0;
-      if(i==0) {
-        // Existing profiles predate the master. Keep their active settings and fade binding.
-        camera_enabled=control.enabled || control.hotkey || camera_native_in_combat || camera_yield_scripted ||
-            camera_config_enabled || camera_motion_enabled || camera_orbit_enabled || camera_prevent_automatic ||
-            camera_disable_skill || camera_fov_enabled;
-        rats::config::Get(kConfigSection,"Camera.Enabled",camera_enabled);
-      }
       ApplyGraphicsControl(i);
     }
     const auto unlock=AddCVar("t.MaxFPS");

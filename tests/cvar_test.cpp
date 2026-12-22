@@ -203,10 +203,6 @@ int main() {
     ToggleGraphicsHotkeys(shortcuts.Pressed(&input));
     assert(cvar_setup_revision==revision+2);
     assert(!graphics_controls[first].enabled && !graphics_controls[second].enabled && !graphics_controls[third].enabled);
-    // A disabled feature can share a chord with a control that is still active.
-    ToggleGraphicsHotkeys(shortcuts.Pressed(&input),first+1);
-    assert(!graphics_controls[first].enabled && graphics_controls[third].enabled);
-    ToggleGraphicsHotkeys(shortcuts.Pressed(&input),first+1);
     const auto shared=ExportCVarSetup();
     assert(ParseCVarSetup(shared.c_str(),&rows,&error));
     assert(rows[0].hotkey==0x142 && rows[2].hotkey==0x142);

@@ -35,7 +35,7 @@ hotkeys::Bindings GameHotkeys() {
   if(whole_ui_hotkey)bindings.push_back({-1,whole_ui_hotkey,i18n::Tr("Hide UI")});
   for(size_t i=0;i<hud_controls.size();++i)if(hud_controls[i].hotkey)
     bindings.push_back({static_cast<int>(i),hud_controls[i].hotkey,i18n::Tr(hud_controls[i].label.c_str())});
-  constexpr const char* names[]={"Disable camera fade","Disable toon outlines","Outline strength"};
+  constexpr const char* names[]={"Disable camera fade (Uncensor)","Disable toon outlines","Outline strength"};
   static_assert(std::size(names)==kConsoleGraphicsControlBase);
   for(size_t i=0;i<graphics_controls.size();++i) {
     if(!graphics_controls[i].hotkey)continue;
@@ -81,9 +81,7 @@ void PollUiHotkeys(reshade::api::effect_runtime* runtime) {
       shortcuts.Add(whole_ui_hotkey);
       for (const auto& item : hud_controls) shortcuts.Add(item.hotkey);
     }
-    // The first graphics binding is character fade, owned by the Camera page.
-    for (size_t i = camera_enabled ? 0 : 1; i < graphics_controls.size(); ++i)
-      shortcuts.Add(graphics_controls[i].hotkey);
+    for (const auto& control : graphics_controls) shortcuts.Add(control.hotkey);
     for (const auto chord : fps_hotkeys) shortcuts.Add(chord);
     revision = shortcut_revision.load();
   }
@@ -98,8 +96,7 @@ void PollUiHotkeys(reshade::api::effect_runtime* runtime) {
     wuwa::fps::retry.store(true);
     SaveFpsControl(i);
   }
-  // A shared chord may still be pressed for another control while the camera is off.
-  ToggleGraphicsHotkeys(pressed, camera_enabled ? 0 : 1);
+  ToggleGraphicsHotkeys(pressed);
   if (!ui_enabled) return;
   if (pressed[whole_ui_hotkey]) {
     whole_ui_hidden = !whole_ui_hidden;
