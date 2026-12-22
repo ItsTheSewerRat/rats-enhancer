@@ -40,7 +40,7 @@ target_compile_options(silverpalace PRIVATE /W4 /WX /utf-8)
 if(BUILD_TESTING)
   find_program(SILVERPALACE_LUA54 NAMES lua54 lua5.4 HINTS "${CMAKE_BINARY_DIR}/lua-test-tools")
   if(SILVERPALACE_LUA54)
-    foreach(script dynamic gameplay outlines fonts dpad)
+    foreach(script choices dynamic gameplay outlines fonts dpad)
       add_test(NAME silverpalace-${script} COMMAND "${SILVERPALACE_LUA54}" "tests/${script}_test.lua"
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
     endforeach()

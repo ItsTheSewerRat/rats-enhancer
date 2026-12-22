@@ -13,6 +13,11 @@ extern "C" IMAGE_DOS_HEADER __ImageBase;
 namespace silverpalace::dialogue {
 inline constexpr char key[] = "Dialogue.AutoplayDelayMs";
 inline std::atomic<int> milliseconds{};
+inline constexpr char choice_key[] = "Dialogue.WaitForChoice";
+inline std::atomic<bool> manual_choice{};
+inline constexpr char extra_key[] = "Dialogue.ExtraChoiceSeconds";
+inline std::atomic<int> extra_seconds{};
+inline bool Requested() { return milliseconds.load() || manual_choice.load() || extra_seconds.load(); }
 namespace fonts {
 inline std::atomic<int> selection{}, result{-1}, native_roles{};
 inline std::atomic<int> sampled_sizes{}, matching_sizes{};
@@ -233,6 +238,13 @@ inline int Player::Outlines(void* state) {
 }
 
 inline int Player::Delay(void* state) {
+    int valid = 0;
+    const auto request = player.top(state) ? player.to_integer(state, 1, &valid) : 0;
+    if (valid && (request == 2 || request == 3)) {
+        const int seconds = request == 2 ? int(manual_choice.load()) : extra_seconds.load();
+        player.push_integer(state, active.load() ? seconds : 0);
+        return 1;
+    }
     const int ms = active.load() ? milliseconds.load() : 0;
     if (ms && player.top(state) && status.load() == connected) status = waiting;
     player.push_integer(state, ms);
@@ -275,9 +287,11 @@ inline int Player::Attach(void* state) {
         run(player.font_source, "=Silver Palace fonts", Fonts);
     if (!player.dpad_source.empty() && run(player.dpad_source, "=Silver Palace D-pad", Dpad) != 1)
         dpad::status = -1;
-    if (!milliseconds.load()) return 0;
+    if (!Requested()) return 0;
     const auto result = run(player.source, "=Silver Palace dialogue", Delay);
-    if (result == 1) {
+    if (result == 2) status = "Automatic choice control unavailable";
+    else if (result == 3 && extra_seconds && !manual_choice) status = "Extra choice delay unavailable";
+    else if (result == 1 || result == 3) {
         if (status.load() != waiting) status = connected;
     } else if (result == 0) status = "Open Graphics again after entering the world.";
     else status = "Unsupported dialogue player";

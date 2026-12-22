@@ -44,6 +44,10 @@ Customize the HUD, switch to first person and adjust audio and graphics from the
 **Dialogue**
 
 - Add up to 2 seconds between lines during autoplay.
+- Set **Extra time before Auto selects a reply** to add up to 30 seconds to the next regular choice countdown. The extended timer pauses while Auto is off, including when a choice first appears. Turn Auto back on to resume at the same progress. Zero keeps the game’s timer. The delay between spoken lines is independent.
+- Turn on **Wait for my dialogue choice** to keep Auto advancing spoken lines while you pick replies manually. Quick-time events keep their original rules.
+
+If the camera or dialogue panel asks for a connection, open the game's Graphics settings once after entering the world.
 
 **Display and HDR**
 

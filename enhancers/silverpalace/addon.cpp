@@ -209,7 +209,7 @@ void Present(reshade::api::effect_runtime* runtime) {
         windowed::Install();
         menu_input::Install();
         static const char* last_dialogue_status = nullptr;
-        const auto dialogue_status = dialogue::milliseconds.load() ? dialogue::status.load() : nullptr;
+        const auto dialogue_status = dialogue::Requested() ? dialogue::status.load() : nullptr;
         if (dialogue_status != last_dialogue_status) {
             if (dialogue_status) lines.emplace_back(std::string("Dialogue: ") + dialogue_status);
             last_dialogue_status = dialogue_status;
