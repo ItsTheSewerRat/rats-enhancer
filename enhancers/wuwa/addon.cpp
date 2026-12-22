@@ -319,9 +319,8 @@ bool StartProbe() {
   probe::validate_live_objects = +[]{return ValidateProbeObjects();};
   probe::noop_state.store(1);
   last_selected_tick_ms=GetTickCount64();
-  probe::install_result = probe::Start(reinterpret_cast<void**>(prepared_tick.slot), reinterpret_cast<probe::Tick>(prepared_tick.execute), reinterpret_cast<void*>(tick.tick_address));
-
-  return probe::installed_slot && probe::selected_tick==reinterpret_cast<void*>(tick.tick_address) && probe::recording.load();
+  return probe::Start(reinterpret_cast<void**>(prepared_tick.slot), reinterpret_cast<probe::Tick>(prepared_tick.execute),
+                      reinterpret_cast<void*>(tick.tick_address));
 }
 
 #include "hud/whole_ui_runtime.inl"

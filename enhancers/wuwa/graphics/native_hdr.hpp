@@ -178,7 +178,7 @@ inline void Pump(reshade::api::swapchain* swapchain){
   wuwa::cpu_timing::Scope timing(wuwa::cpu_timing::Feature::HDR);
  const std::unique_lock lock(pump_mutex,std::try_to_lock);if(!lock.owns_lock())return;
  if(pending.valid() && pending.wait_for(std::chrono::seconds(0))==std::future_status::ready){
-  try{auto result=pending.get();if(result.valid)Install(result.binding);else status="Unavailable: native bindings";}catch(...){status="Unavailable: native bindings";}
+  try{auto result=pending.get();if(result.valid)Install(result.binding);else status=result.binding.failure;}catch(...){status="Unavailable: native bindings";}
  }
  if(started || !swapchain || swapchain->get_device()->get_api()!=reshade::api::device_api::d3d12 || swapchain->get_color_space()!=reshade::api::color_space::hdr10_pq)return;
  // Native callbacks and worker publication follow the addon's pinned lifetime.

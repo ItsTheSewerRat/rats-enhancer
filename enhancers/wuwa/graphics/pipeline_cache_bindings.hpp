@@ -5,6 +5,7 @@
 #include <set>
 namespace wuwa::pipeline_cache {
 struct Binding {
+  const char* failure="Unavailable: cache metadata";
   uintptr_t precompile=0,type_constructor=0,type_list=0,global_maps=0;
   uintptr_t int_define=0,bool_define=0,get_shader=0,get_content_shader=0;
   uintptr_t hdr=0,output_device=0,validate=0,batch=0,startup=0;
@@ -42,6 +43,7 @@ inline bool Resolve(Binding* output) {
     compute|=i.d.opcode==0x8d && i.d.modrm==0x46 && i.d.rex_r && i.d.disp.disp8==4;
   }
   if(!mode || !graphics || !compute)return false;
+  output->failure="Unavailable: shader registry";
   hdr::Body constructor;
   const auto definitions=NamedRoots(m,L"DIM_OUTPUT_DEVICE");
   // Environment callbacks are passed to native shader-type registration. Use
@@ -105,6 +107,7 @@ inline bool Resolve(Binding* output) {
   for(const auto& i:boolean.code)format|=i.d.opcode==0x8d && i.d.modrm==0x15;
   if(!map || !format)return false;
 
+  output->failure="Unavailable: shader map lookup";
   hdr::Body compile;if(!compile.Load(m.Named(L"CreateGlobalShaderMap")))return false;
   // Corroborate the leaf GetGlobalShaderMap array accessor against the named
   // compile/load routine's writes to that same platform-indexed array.
@@ -195,29 +198,62 @@ inline bool Resolve(Binding* output) {
   }
   if(!b.output_device)return false;
 
-
-  // The reflected startup-progress getter identifies the actual startup cache.
-  // Mode alone must not admit other engine cache instances.
-  constexpr char progress_name[]="GetTotalPrecompileShaders";
-  std::set<uintptr_t> progress_text;
-  for(const auto& s:m.sections)if(!s.executable)for(size_t n=0;n+sizeof(progress_name)<=s.bytes.size();++n)
-    if(!memcmp(s.bytes.data()+n,progress_name,sizeof(progress_name)))progress_text.insert(s.address+n);
+  output->failure="Unavailable: startup cache owner";
+  // Both launcher progress functions must read the same cache. A direct
+  // getter and a compiler-generated forwarding jump have the same meaning.
+  constexpr std::array<std::string_view,2> names={"GetTotalPrecompileShaders","GetRemainPrecompileShaders"};
+  std::array<std::set<uintptr_t>,2> texts;
+  for(const auto& s:m.sections)if(!s.executable)for(size_t n=0;n<s.bytes.size();++n){
+    if(s.bytes[n]!='G')continue;
+    for(size_t k=0;k<names.size();++k)if(n+names[k].size()<s.bytes.size() &&
+        !memcmp(s.bytes.data()+n,names[k].data(),names[k].size()+1))texts[k].insert(s.address+n);
+  }
+  std::array<uintptr_t,2> owners{};
   for(const auto& s:m.sections)if(!s.executable)for(size_t n=0;n+16<=s.bytes.size();n+=8){
-    uintptr_t pair[2]{};memcpy(pair,s.bytes.data()+n,16);if(!progress_text.contains(pair[0]))continue;
+    uintptr_t pair[2]{};memcpy(pair,s.bytes.data()+n,16);
+    const int k=texts[0].contains(pair[0])?0:texts[1].contains(pair[0])?1:-1;
+    if(k<0)continue;
+
     hdr::Body wrapper;if(!wrapper.Load(pair[1]) || wrapper.end-wrapper.begin>128 || !wrapper.Has(0x8b,0x42) || !wrapper.Has(0x89,0x03))continue;
     const auto calls=wrapper.Calls();if(calls.size()!=1)continue;
-    std::array<uint8_t,5> jump{};if(!memory::Read(calls[0],jump.data(),jump.size()) || jump[0]!=0xe9)continue;
-    int32_t displacement=0;memcpy(&displacement,jump.data()+1,4);const auto getter=calls[0]+5+displacement;
-    std::array<uint8_t,64> bytes{};if(!memory::Read(getter,bytes.data(),bytes.size()))return false;
-    uintptr_t slot=0;bool count=false;
-    for(size_t at=0;at+16<=bytes.size();){hdr::Ins i;i.pc=getter+at;hde64_disasm(bytes.data()+at,&i.d);if(!i.d.len || i.d.flags&F_ERROR)return false;at+=i.d.len;
-      if(i.d.opcode==0x8b && i.d.rex_w && i.d.modrm==5 && !hdr::Unique(i.Relative(),&slot))return false;
-      count|=i.d.opcode==0x8b && !i.d.rex_w && i.d.modrm==0x80 && i.d.disp.disp32<4096;
-      if(i.d.opcode==0xc3)break;
+
+    auto getter=calls.front();
+    for(unsigned depth=0;depth<3;++depth){
+      std::array<uint8_t,96> bytes{};
+      if(!m.Executable(getter,bytes.size()) || !memory::Read(getter,bytes.data(),bytes.size()))break;
+      uintptr_t slot=0;int reg=-1;bool checked=false,guard=false;
+      bool jump=false;
+      for(size_t at=0;at+16<=bytes.size();){
+        hdr::Ins i;i.pc=getter+at;auto& d=i.d;hde64_disasm(bytes.data()+at,&d);if(!d.len || d.flags&F_ERROR)break;
+        if(!at && d.opcode==0xe9){getter=i.Target();jump=true;break;}
+        at+=d.len;
+        if(d.opcode==0xc3 || d.opcode==0xe8 || d.opcode==0xe9)break;
+        if(d.opcode==0x8b && d.rex_w && d.modrm_mod==0 && d.modrm_rm==5){
+          slot=i.Relative();reg=d.modrm_reg+8*d.rex_r;checked=guard=false;
+          continue;
+        }
+        if(!slot)continue;
+        if(d.opcode==0x85 && d.rex_w && d.modrm_mod==3 && d.modrm_reg+8*d.rex_r==reg && d.modrm_rm+8*d.rex_b==reg){
+          checked=true;
+        }
+        if(checked && (d.opcode==0x74 || (d.opcode==0x0f && d.opcode2==0x84)))guard=true;
+        // Both reflected functions test their singleton and access a field
+        // through it. The field type and the count calculation can differ.
+        if(!guard || !(d.flags&F_MODRM) || d.modrm_rm+8*d.rex_b!=reg ||
+            (d.modrm_mod!=1 && d.modrm_mod!=2) || d.modrm_rm==4)continue;
+        const auto field=d.modrm_mod==1?uint32_t(int32_t(int8_t(d.disp.disp8))):d.disp.disp32;
+        if(field>=4096 || field<8)continue;
+        if((slot&7) || slot<m.base || m.image_size<8 || slot-m.base>m.image_size-8 ||
+            m.Executable(slot,1) || !hdr::Unique(slot,&owners[k]))return false;
+        break;
+      }
+      if(!jump)break;
     }
-    if(slot && count && !hdr::Unique(slot,&b.startup))return false;
   }
-  if(!b.startup)return false;
+
+  if(!owners[0] || owners[0]!=owners[1])return false;
+  b.startup=owners[0];
+  output->failure="Unavailable: pipeline descriptor";
   b.image_begin=m.base;
   for(const auto& s:m.sections){b.image_end=std::max(b.image_end,s.address+s.bytes.size());if(s.executable)b.executable.emplace_back(s.address,s.address+s.bytes.size());}
   // Graphics/compute share a fixed POD descriptor. Derive its copy boundary
@@ -286,6 +322,7 @@ inline bool Resolve(Binding* output) {
   std::sort(b.stages.begin(),b.stages.end());
   if(!b.mode || !b.completed || b.completed>4096 || (b.completed&7) || !b.validate || b.stages.size()!=8
       || b.stages.front()!=4 || b.stages.back()+20>=b.rt_formats || b.rt_count+4>b.descriptor_size)return false;
+  output->failure="Unavailable: shader map layout";
   // Confirm the lookup ABI before reading native TMap and frozen-array storage.
   hdr::Body lookup;if(!lookup.Load(b.get_shader))return false;
   bool stride=false,next=false,buckets=false,hash_size=false;
@@ -296,6 +333,7 @@ inline bool Resolve(Binding* output) {
     hash_size|=i.d.opcode==0x63 && i.d.modrm==0x43 && i.d.disp.disp8==0x48;
   }
   if(!stride || !next || !buckets || !hash_size)return false;
+  output->failure="Unavailable: HDR pixel formats";
   uintptr_t enum_base=0;
   for(const auto* name:{"PF_A2B10G10R10","PF_FloatRGBA"}){
     uintptr_t text=0;const size_t length=strlen(name)+1;
