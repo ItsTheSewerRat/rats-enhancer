@@ -66,7 +66,7 @@ inline sl::Result Constants(const sl::Constants& values,const sl::FrameToken& fr
   return result;
 }
 inline void BindGeneration() {
-  if(!retry.exchange(false) || available.load() || (!enabled[0].load() && !enabled[1].load()))return;
+  if(!retry.load() || !retry.exchange(false) || available.load() || (!enabled[0].load() && !enabled[1].load()))return;
   std::lock_guard lock(hook_mutex);
   if(entry || constants_entry)return;
   const auto module=GetModuleHandleW(L"sl.interposer.dll");if(!module)return;
@@ -116,10 +116,12 @@ inline void Present(reshade::api::command_queue*,reshade::api::swapchain* swapch
   auto* state=swapchain->get_private_data<Swapchain>();if(!state)return;
   BindGeneration();
   const auto window=static_cast<HWND>(swapchain->get_hwnd());
-  if(window && (!game_window.load() || GetForegroundWindow()==window))game_window.store(window);
+  const bool foreground=!window || GetForegroundWindow()==window;
+  const auto current=game_window.load();
+  if(window && window!=current && (!current || foreground))game_window.store(window);
   if(state->resume){--state->resume;return;}
-  presentation_ready.store(true);
-  const auto limit=static_cast<float>(ActiveLimit(!window || GetForegroundWindow()==window));
+  if(!presentation_ready.load())presentation_ready.store(true);
+  const float limit=ActiveLimit(foreground);
   timing.Finish();
   state->pacer.Wait(limit);
 }

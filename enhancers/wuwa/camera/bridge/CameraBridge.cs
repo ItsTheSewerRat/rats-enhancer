@@ -94,7 +94,8 @@ public static class CameraBridge {
         }
         if(yield || !config.Limits || !gameplay(camera) || !Finite(config.MinZoom) || !Finite(config.MaxZoom)
                 || config.MinZoom<=0 || config.MaxZoom<=config.MinZoom)return;
-        SetLimits(camera,config.MinZoom,config.MaxZoom);limitsOwner.Target=camera;
+        SetLimits(camera,config.MinZoom,config.MaxZoom);
+        if(!ReferenceEquals(previous,camera))limitsOwner.Target=camera;
     }
     public static void Input(object input,float seconds) {
         var config=Volatile.Read(ref options);
@@ -136,11 +137,11 @@ public static class CameraBridge {
         if(!preserve)ManualTarget(camera,view,config);
         // Mount sprint uses a valid fixed-distance range (min == max). Keep the last
         // non-degenerate range for tilt; never carry it across camera owners.
-        if(!ReferenceEquals(owner.Target,camera)){tiltMin=0;tiltMax=0;}
+        if(!ReferenceEquals(owner.Target,camera)){tiltMin=0;tiltMax=0;owner.Target=camera;}
         if(hi>lo){tiltMin=lo;tiltMax=hi;}
-        owner.Target=camera;
         bool prevent=config.Prevent && !preserve;
-        var offset=cameraOffset(view);double savedOffset=offsetX(offset);
+        var offset=prevent?cameraOffset(view):null;
+        double savedOffset=prevent?offsetX(offset):0;
         var orbitRotation=config.Orbit && !tiltScripted(camera) && gravity(camera)?rotation(view):null;
         float originalPitch=orbitRotation!=null?pitch(orbitRotation):0;
         if(orbitRotation!=null && Finite(originalPitch) && tiltMax>tiltMin) {
