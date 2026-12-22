@@ -152,7 +152,7 @@ void DynamicsRows(auto slider, sound::Dynamics& d, const sound::Dynamics& ref, b
 #include "buses.inl"
 
 bool DrawSound(reshade::api::effect_runtime*, const char* search) {
-    constexpr std::string_view keywords="sound audio mix improved vanilla dynamics eq equalizer gain level volume filter compression limiter compressor reverb flanger meter pitch game settings low health focus hdr presets effects threshold release attack ratio music voice foley ambient";
+    constexpr std::string_view keywords="sound audio mix improved vanilla dynamics eq equalizer gain level volume filter compression limiter compressor reverb flanger meter pitch game settings low health focus hdr presets effects threshold release attack ratio music voice foley ambient audio channel routing speakers surround dialogue center cinematic voice lfe";
     const std::lock_guard lock(probe::callback_mutex);
     using namespace sound_controls;
     static Browser browser;
@@ -207,6 +207,63 @@ bool DrawSound(reshade::api::effect_runtime*, const char* search) {
         });
         ImGui::EndTable();
     };
+    if (rats::ui::skin::CollapsingHeader("Audio channel routing")) {
+        ImGui::PushID("Channels");
+        const auto now=GetTickCount64();
+        channels.visible_until=now+350;
+        const auto mask=channels.mask;
+        if (!mask && !channels.error) rats::ui::StatusText("Waiting for the Wwise output.");
+        if (mask) {
+            const int heights=std::popcount(mask>>11);
+            const int bass=(mask&8)!=0;
+            const int floor=std::popcount(mask)-heights-bass;
+            const bool center=(mask&7)==7;
+            if (heights) ImGui::Text("Wwise %d.%d.%d",floor,bass,heights);
+            else ImGui::Text("Wwise %d.%d",floor,bass);
+            ImGui::SameLine();
+            rats::ui::StatusText(channels.meter==sound::Channels::Meter::none ? "Peak levels unavailable" :
+                !channels.received ? "Waiting for peak levels" :
+                channels.meter==sound::Channels::Meter::bus ? "Master bus peaks (dBFS)" : "Output peaks (dBFS)");
+            if (!center) rats::ui::StatusText("This output has no separate front center.");
+            auto& target=m.channels;
+            const auto& original=base.channels;
+            static float levels[std::size(sound::speakers)]{};
+            static uint64_t previous_time=0;
+            static unsigned previous_mask=0;
+            const float decay=previous_mask==mask && now-previous_time<350 ? (now-previous_time)*.03f : 100.f;
+            previous_time=now;
+            previous_mask=mask;
+            rows([&](auto slider) {
+                ImGui::BeginDisabled(!center || !mix.enabled);
+                slider("Dialogue center",target.dialogue,original.dialogue,0,100,"%d%%",
+                    "Move front left and right 2D voices to the center. 0% keeps the game's mix. Positional voices stay directional.");
+                slider("Cinematic voice center",target.movie,original.movie,0,100,"%d%%",
+                    "Move front left and right movie voices to the center. Music and effects stay separate.");
+                ImGui::EndDisabled();
+                unsigned column=0;
+                for (size_t i=0;i<std::size(sound::speakers);++i) {
+                    const auto& speaker=sound::speakers[i];
+                    if (!(mask&speaker.bit)) continue;
+                    ImGui::BeginDisabled(!mix.enabled);
+                    slider(speaker.label,target.volume[i],original.volume[i],0,100,"%d%%",
+                        "100% keeps the game level. 0% mutes this speaker in the game mix.");
+                    ImGui::EndDisabled();
+                    const float peak=channels.peaks[column++].exchange(0.f,std::memory_order_relaxed);
+                    const float db=peak>0.f ? 20.f*std::log10(peak) : -60.f;
+                    levels[i]=(std::max)(std::clamp(db,-60.f,12.f),levels[i]-decay);
+                    const float width=ImGui::GetContentRegionAvail().x-ImGui::GetFrameHeight()-ImGui::GetStyle().ItemSpacing.x;
+                    ImGui::PushStyleColor(ImGuiCol_PlotHistogram,ImGui::GetStyleColorVec4(
+                        levels[i]>=0 ? ImGuiCol_PlotHistogramHovered : ImGuiCol_PlotHistogram));
+                    ImGui::ProgressBar((levels[i]+60.f)/60.f,ImVec2((std::max)(1.f,width),em*.22f),"");
+                    ImGui::PopStyleColor();
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s  %.1f dBFS",speaker.label,levels[i]);
+                }
+            });
+            if (changed) { SaveCurrent(); changed=false; }
+        }
+        if (channels.error) rats::ui::StatusText(channels.error);
+        ImGui::PopID();
+    }
     const auto& tree=browser.mixer;
     if (!browser.group) {
         rats::ui::StatusText(catalog.buses.empty() ? "Waiting for Wwise audio groups" : "Reading Wwise group names...");

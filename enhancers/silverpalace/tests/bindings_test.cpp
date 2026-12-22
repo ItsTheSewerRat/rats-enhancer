@@ -147,6 +147,8 @@ void CheckAudioInit() {
     assert(!InitBank::Prepare(input,cfg,&result));
 }
 
+#include "channels.inl"
+
 void CheckBundledRouting() {
     using namespace silverpalace::sound;
     Catalog bank;
@@ -155,6 +157,7 @@ void CheckBundledRouting() {
     assert(!Bundle::Filters().empty());
     assert(Bundle::Routing().data()==Bundle::Routing().data());
     assert(bank.Seed(Bundle::Routing()));
+    CheckChannels(bank);
     MixerIndex tree;
     tree.Rebuild(bank,*names);
     assert(tree.named==1122 && tree.named==bank.buses.size() && tree.order.size()==185);

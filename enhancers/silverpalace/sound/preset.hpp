@@ -2,6 +2,7 @@
 #pragma once
 #include "filters.hpp"
 #include "init_bank.hpp"
+#include "center.hpp"
 
 namespace silverpalace::sound {
 struct AudioPreset {

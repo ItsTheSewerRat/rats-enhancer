@@ -61,6 +61,8 @@ If the camera or dialogue panel asks for a connection, open the game's Graphics 
 
 - Use the native Wwise audio mixer to clear up muffled sounds and balance volume levels.
 - Browse sounds by category and adjust volume, EQ, dynamics, effects and filters for groups or individual sounds.
+- Set **Center %** beside Volume for a sound or group. Move fully left to inherit the game or group setting. Sounds marked **shared** use the same positioning as their parent. You can save this on stereo, but only compatible sounds on outputs with a center speaker will change. Enable the mixer before sounds load or restart to include already loaded sounds.
+- Open **Audio channel routing** to see the active Wwise speaker layout and live peaks. Enable the mixer to adjust individual speaker levels. On surround outputs you can steer 2D dialogue and cinematic voices toward the center independently. Positional voices keep their direction.
 - Customize audio HDR, low health and focus effects. Changes require a restart.
 - Choose Vanilla or Improved, or save your own mix.
 

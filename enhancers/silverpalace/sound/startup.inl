@@ -6,6 +6,7 @@ std::atomic<Result> result{Result::Default};
 Settings requested;
 std::once_flag prepared;
 std::vector<uint8_t> source, copy;
+std::atomic<bool> enable_center=false;
 
 struct Routing;
 extern Routing routing;
@@ -53,6 +54,7 @@ Routing routing;
 struct Inbox {
     std::mutex mutex;
     std::set<uint64_t> seen;
+    std::set<sound::Id> prepared_voices;
     struct Batch { std::vector<uint8_t> data; bool init; };
     std::deque<Batch> queue;
     size_t bytes=0;
@@ -84,6 +86,14 @@ struct Inbox {
             Batch batch;
             {
                 const std::lock_guard lock(mutex);
+                if (!prepared_voices.empty()) {
+                    const auto previous=centers.owners.size();
+                    centers.owners.merge(prepared_voices);
+                    prepared_voices.clear();
+                    if (previous!=centers.owners.size() && mix.enabled && !mix.settings.centers.empty())
+                        centers.retry=true;
+                }
+                if (queue.empty()) { ready=false; break; }
                 batch=std::move(queue.front());
                 queue.pop_front();
                 bytes-=batch.data.size();
@@ -97,6 +107,26 @@ struct Inbox {
     }
 };
 Inbox inbox;
+// Memory views retain the caller's address for unload. Only extend copy
+// requests, preserving the original bank ID, bank type and completion cookie.
+// Asynchronous submissions may outlive Load. Keep immutable metadata buffers
+// in the pinned module, sharing repeated submissions of the same bank.
+struct AsyncCenters {
+    std::mutex mutex;
+    size_t size=0;
+    std::map<std::pair<sound::Id,sound::Id>,std::vector<uint8_t>> buffers;
+    sound::Bytes Keep(std::vector<uint8_t>& data) {
+        const auto key=std::pair{sound::InitBank::Word(data,12),sound::InitBank::Word(data,16)};
+        const std::lock_guard lock(mutex);
+        const auto it=buffers.find(key);
+        if (it!=buffers.end()) return it->second==data ? sound::Bytes(it->second) : sound::Bytes{};
+        if (data.size()>32*1024*1024-size) return {};
+        const auto& retained=buffers.emplace(key,std::move(data)).first->second;
+        size+=retained.size();
+        return retained;
+    }
+};
+AsyncCenters async_centers;
 template<bool view, class... Args> struct LoadBank {
     using Function = int (*)(const void*,uint32_t,Args...);
     static inline Function original = nullptr;
@@ -104,6 +134,30 @@ template<bool view, class... Args> struct LoadBank {
         if (!bytes) return original(bytes,size,args...);
         const sound::Bytes bank{static_cast<const uint8_t*>(bytes),size};
         try { inbox.Capture(bank); } catch (...) { inbox.overflow=true; }
+        if constexpr (!view) {
+            if (enable_center.load(std::memory_order_relaxed) && !sound::InitBank::Matches(bank)) {
+                sound::CenterBank control;
+                sound::Bytes data;
+                try {
+                    if (control.Prepare(bank)) {
+                        if constexpr (sizeof...(Args)>2) data=async_centers.Keep(control.bytes);
+                        else data=control.bytes;
+                    }
+                } catch (...) { inbox.overflow=true; }
+                if (!data.empty()) {
+                    const int rc=original(data.data(),static_cast<uint32_t>(data.size()),args...);
+                    if (rc==sound::Engine::success) {
+                        try {
+                            const std::lock_guard lock(inbox.mutex);
+                            inbox.prepared_voices.insert(control.owners.begin(),control.owners.end());
+                            inbox.ready=true;
+                        } catch (...) { inbox.overflow=true; }
+                        return rc;
+                    }
+                    return original(bytes,size,args...);
+                }
+            }
+        }
         if (view || requested==Settings{} || !sound::InitBank::Matches(bank))
             return original(bytes,size,args...);
         std::call_once(prepared,[&] {
@@ -147,6 +201,7 @@ template<bool view, class... Args> struct LoadBank {
 // The first init_device can belong to a throwaway graphics device. Keep
 // startup preferences immutable, but retry any unavailable bank listeners.
 std::atomic<unsigned> observers=0;
+std::atomic<bool> callbacks_safe=false;
 std::atomic<ULONGLONG> retry_listeners=0;
 void Listen(bool device=false) {
     constexpr unsigned total=8;
@@ -158,12 +213,13 @@ void Listen(bool device=false) {
     static unsigned attempts=0;
     ++attempts;
     retry_listeners=now+(attempts<6 ? 250 : attempts<15 ? 1000 : 10000);
-    static HMODULE pinned=nullptr;
-    if (!pinned && !GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+    HMODULE pinned=nullptr;
+    if (!callbacks_safe && !GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
         reinterpret_cast<LPCWSTR>(&Listen),&pinned)) {
         if (attempts==1) reshade::log::message(reshade::log::level::warning,"Sound: unable to retain the addon for Wwise callbacks");
         return;
     }
+    callbacks_safe=true;
     if (attempts==1) {
         if (!TrySubmitThreadpoolCallback(Routing::File,nullptr,nullptr)) routing.ready=true;
         // Some devices initialize before the first present. Retry the existing
@@ -195,6 +251,7 @@ void Listen(bool device=false) {
 
 void Start() {
     if (mix.enabled) requested=mix.settings.init;
+    enable_center=mix.enabled && Audio().set_rtpc && Audio().reset_rtpc;
     if (requested!=Settings{}) result=Result::Waiting;
 }
 

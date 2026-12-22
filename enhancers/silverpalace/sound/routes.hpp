@@ -131,12 +131,15 @@ struct Effect {
 };
 struct Node {
     uint8_t type = 0;
+    uint8_t positioning = 0;
+    float center = 0;
     Id parent = 0, output = 0;
     Levels initial{};
     std::map<unsigned,Id> slots;
     std::set<Id> sources, events;
     std::map<unsigned,std::vector<Id>> inputs;
     bool Bus() const { return type == 8 || type == 18; }
+    bool OwnsPosition() const { return !Bus() && (!parent || (positioning&1)); }
     const char* Type() const {
         switch (type) {
         case 2: return "Sound";
@@ -189,6 +192,7 @@ struct Reader {
             const float v = Get<float>();
             if (key == (node->Bus() ? 4 : 0)) node->initial[0] = v;
             if (key == 2 || key == 3) node->initial[key-1] = v;
+            if (key == 0x29) node->center = v; // v154 Positioning_CenterPercent
         }
     }
     void Slots(Node* node) {
@@ -255,6 +259,9 @@ struct Reader {
             node->parent = Word();
             Byte();
             Properties(node);
+            auto position=*this;
+            position.Take(size_t{9}*position.Byte()); // property ranges
+            node->positioning=static_cast<uint8_t>(position.Byte());
         }
         return ok && std::all_of(node->initial.begin(),node->initial.end(),[](float v){return std::isfinite(v);});
     }
@@ -352,6 +359,15 @@ struct Catalog {
         const auto& n=it->second;
         if (n.Bus() || !n.output || Output(n.parent)==n.output) return n.parent;
         return n.output;
+    }
+    Id PositionOwner(Id id) const {
+        for (int depth=0; id && depth<128; ++depth) {
+            const auto it=nodes.find(id);
+            if (it==nodes.end()) return IsBus(id) ? id : 0;
+            if (it->second.Bus() || it->second.OwnsPosition()) return id;
+            id=it->second.parent;
+        }
+        return 0;
     }
     template<class Visit> void Ancestors(Id id, Visit visit) const {
         for (int depth=0; id && depth<128; ++depth) {
