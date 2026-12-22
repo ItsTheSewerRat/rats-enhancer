@@ -135,7 +135,7 @@ void DrawHotkeyBinding(int id,uint32_t chord) {
     ImGui::EndPopup();
   } else if(hotkey_capture.id==id)hotkey_capture.Cancel();
 }
-void DrawGraphicsHotkey(size_t index, bool* configure=nullptr, bool* remove=nullptr) {
+bool DrawGraphicsHotkey(size_t index, bool* configure=nullptr, bool* remove=nullptr) {
   uint32_t chord=0;
   {const std::lock_guard lock(probe::callback_mutex);chord=graphics_controls[index].hotkey;}
   ImGui::TableNextColumn();
@@ -144,5 +144,7 @@ void DrawGraphicsHotkey(size_t index, bool* configure=nullptr, bool* remove=null
   if(remove){ImGui::SameLine();*remove=DrawCVarActionIcon(true);}
   ImGui::TableNextColumn();
   DrawHotkeyBinding(kGraphicsHotkeyBase+static_cast<int>(index),chord);
+  const bool open=ImGui::IsPopupOpen("shortcut");
   ImGui::EndTable();ImGui::PopID();
+  return open;
 }

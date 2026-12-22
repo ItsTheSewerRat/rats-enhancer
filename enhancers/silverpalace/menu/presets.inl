@@ -21,7 +21,7 @@ void DrawCVarPresets(std::string* message){
       const auto key="Preset."+std::to_string(i);
       char name[96]{};size_t length=sizeof(name),bytes=0;
       if(!rats::config::Get(kPresetLibrarySection,(key+".Name").c_str(),name,&length) || !*name ||
-         !rats::config::Get(kPresetLibrarySection,(key+".Data").c_str(),nullptr,&bytes) || bytes<2 || bytes>(128u<<20))continue;
+         !rats::config::Get(kPresetLibrarySection,(key+".Data").c_str(),nullptr,&bytes) || bytes<2 || bytes>kMaxCVarSetupBytes+1)continue;
       std::string data(bytes,'\0');
       if(rats::config::Get(kPresetLibrarySection,(key+".Data").c_str(),data.data(),&bytes)){
         data.resize(std::strlen(data.c_str()));personal.push_back({name,std::move(data)});
@@ -153,6 +153,7 @@ void DrawCVarPresets(std::string* message){
       }else{
         auto data=ExportCVarSetup();
         if(data.empty())*message="Add a CVar before saving a preset.";
+        else if(data.size()>kMaxCVarSetupBytes)*message="CVar setup exceeds 128 MiB.";
         else {
           selected=existing?int(it-personal.begin()):int(personal.size());
           if(existing)*it={label,std::move(data)};else personal.push_back({label,std::move(data)});

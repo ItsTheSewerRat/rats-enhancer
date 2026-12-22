@@ -13,6 +13,8 @@
 #include <iomanip>
 #include <locale>
 #include <memory>
+#include <optional>
+#include <unordered_map>
 #include <mutex>
 #include <set>
 #include <sstream>
@@ -29,7 +31,11 @@ template<class... Args> bool Get(Args&&... args) { return test_settings.Get(std:
 }
 namespace console { enum class Kind {Integer,Float,String,Boolean}; }
 namespace hotkeys = rats::cvars::hotkeys;
-namespace i18n { const char* Tr(const char* v){return v;} const char* Label(const char* v){return v;} }
+namespace i18n {
+const char* Tr(const char* v){return v;}
+const char* Label(const char* v){return v;}
+const char* Items(const char* v){return v;}
+}
 constexpr char kCVarWaitingStatus[]="Waiting for runtime";
 #include <rats/cvars/settings.inl>
 const char* kConfigSection="test";
@@ -52,6 +58,8 @@ void ResetGraphicsControl(size_t){}
 #include <rats/cvars/hotkey_widgets.inl>
 void DrawPresetDescription(size_t){}
 #include <rats/cvars/share.inl>
+void DrawCVarPresets(std::string*){}
+#include <rats/cvars/editor.inl>
 
 int main() {
     std::vector<CVarDraft> drafts;
@@ -239,5 +247,107 @@ int main() {
     graphics_controls.clear();
     LoadCVars();
     assert(ExportCVarSetup()==current);
-    std::puts("Shared CVar batch, persistence, clipboard, links and hotkey review: PASS");
+    // A built-in FPS control uses a native slot, never a custom slot.
+    static_assert(kMaxCustomCVars==4096);
+    const auto reset=[](bool reserve){
+        console_graphics_settings.clear();
+        graphics_controls.clear();
+        if(reserve)console_graphics_settings[AddCVar("t.MaxFPS")].widget=GraphicsWidget::Unlock;
+    };
+    reset(true);
+    cvar_control_reverse=false;
+    cvar_control_order.clear();cvar_category_order.clear();
+    std::string batch;
+    for(size_t n=0;n<kMaxCustomCVars;++n){
+        const auto name="r.Test"+std::to_string(n);
+        batch+=name+"=1\n";
+        const auto id=AddCVar(name);
+        assert(id==n+1);
+        auto& entry=console_graphics_settings[id];
+        entry.saved=entry.value_valid=true;
+        entry.widget=GraphicsWidget::Dropdown;
+        entry.options={{"Off",0},{"On",1}};
+    }
+    assert(CustomCVarCount()==4096 && AddCVar("r.Overflow")==SIZE_MAX);
+    assert(ParseCVarBatch(batch,&drafts,&error) && drafts.size()==4096);
+    assert(!ParseCVarBatch(batch+"r.Overflow=1",&drafts,&error));
+    // Reuse a fully released row without moving live indices or losing an owned restore.
+    graphics_controls[2].hotkey=0x143;
+    console_graphics_settings[1].owned=true;
+    RemoveImportedControl(1);
+    assert(AddCVar("r.Test0")==SIZE_MAX);
+    const auto replacement=AddCVar("r.Waiting");
+    assert(replacement==4097 && console_graphics_settings[1].owned);
+    console_graphics_settings[replacement].saved=true;
+    console_graphics_settings[1].owned=false;
+    assert(AddCVar("r.Test0")==SIZE_MAX);
+    RemoveImportedControl(3);
+    const auto reused=AddCVar("r.Reused");
+    assert(reused==3 && !graphics_controls[reused].hotkey && graphics_controls[2].hotkey==0x143);
+    console_graphics_settings[reused].saved=true;
+    console_graphics_settings[4095].combined=true;
+    console_graphics_settings[4096].linked_to=4095;
+    SaveCVars();
+    console_graphics_settings[4095].group_value=1;
+    ApplyLinkedCVars(4095);
+    SaveCVars(4095);
+    const auto full=ExportCVarSetup();
+    assert(ParseCVarSetup(full.c_str(),&rows,&error,&layout) && rows.size()==4096);
+    assert(ReviewCVarImport(&rows,false,false).CanApply(false));
+    std::vector<SharedCVar> extra{rows.front()};
+    extra.front().name="r.Overflow";
+    assert(!ReviewCVarImport(&extra,true,false).CanApply(true));
+    assert(!ParseCVarSetup("SilverPalace-CVars/2 4097 ",&extra,&error));
+    reset(false);
+    LoadCVars();
+    assert(CustomCVarCount()==4096 && ExportCVarSetup()==full);
+    assert(console_graphics_settings[4094].linked_to==4093 && console_graphics_settings[4094].value==1);
+    assert(graphics_controls[0].hotkey==0x143);
+    reset(true);
+    auto import=ReviewCVarImport(&rows,true,false);
+    assert(import.CanApply(false) && import.added==4096);
+    ImportCVarSetup(&rows,import);
+    SaveCVars();
+    assert(console_graphics_settings[4095].linked_to==4094 && graphics_controls[1].hotkey==0x143);
+
+    // Drive the real editor through a clipped, mixed-height list and an empty filter.
+    for(auto& row:console_graphics_settings){row.original_valid=true;row.refresh=false;}
+    console_graphics_settings[25].failed=true;
+    console_graphics_settings[25].status=std::string(320,'x');
+    ImGui::CreateContext();
+    auto& display=ImGui::GetIO();
+    display.IniFilename=nullptr;
+    display.DisplaySize={1280,720};
+    display.Fonts->GetTexDataAsRGBA32(&pixels,&width,&height);
+    display.Fonts->SetTexID(1);
+    rats::ui::skin::Skin theme{};
+    theme.letters=2;
+    for(auto& face:theme.faces)face.advance.fill(18);
+    const auto draw=[&](const char* search,float scroll,float w=960.f) {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowSize({w,620});
+        ImGui::SetNextWindowScroll({0,scroll});
+        ImGui::Begin("Saved controls");
+        const rats::ui::skin::Scope scope(&theme);
+        DrawCVarEditor(search);
+        const float total=ImGui::GetCursorPosY();
+        if(scroll>0)assert(ImGui::GetScrollY()>=std::min(scroll,ImGui::GetScrollMaxY())-1.f);
+        ImGui::End();
+        ImGui::Render();
+        assert(ImGui::GetDrawData()->TotalVtxCount<50000);
+        return total;
+    };
+    draw("",0);
+    const auto extent=draw("",0);
+    assert(extent>4096*15);
+    assert(console_graphics_settings[1].poll && !console_graphics_settings[4000].poll);
+    // ImGui snaps fractional label positions differently above the viewport.
+    assert(std::abs(draw("",extent)-extent)<=1.f);
+    assert(std::abs(draw("",extent*.5f)-extent)<=1.f);
+    assert(draw("r.Waiting",0)<620);
+    const auto empty_height=draw("no matches",0);
+    assert(empty_height<draw("r.Waiting",0));
+    assert(draw("",0,380)>extent);
+    ImGui::DestroyContext();
+    std::puts("Shared CVar batch, persistence, clipboard, links, clipping and hotkey review: PASS");
 }

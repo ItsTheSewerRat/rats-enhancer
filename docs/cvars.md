@@ -22,7 +22,9 @@ The host supplies:
 - **Hotkeys** use `GameHotkeys()` to return built-in action IDs, chords and labels for conflict checks. Call `PollHotkeyCapture(runtime)` while the overlay is open. Rebuild `hotkeys::Shortcuts` with `Add(chord)` for active bindings after loading settings or closing the overlay. Pass the result of `shortcuts.Pressed(runtime)` to `ToggleGraphicsHotkeys` and your own actions.
 - **Presets** use `DrawCVarPresets(std::string*)` and `DrawPresetDescription(size_t)`. Preset collections and storage stay in the enhancer.
 
-Call `LoadCVars()` during initialization under the callback mutex. Call `DrawCVarEditor(search)` from the host page callback; it returns `void`. The host owns page registration, runtime status, resizing/scrolling and hotkey polling.
+Call `LoadCVars()` during initialization under the callback mutex. Call `DrawCVarEditor(search)` from the host page callback. It returns `true` when the game thread has pending work. The host owns page registration, runtime status, resizing/scrolling and hotkey polling.
+
+Each setup supports 4,096 custom CVars, including linked members. Reserved controls and pending restorations do not count toward this limit. A deleted override retains its binding until restoration finishes. Clipboard imports and personal presets have a separate 128 MiB limit.
 
 Keep configuration sections and clipboard prefixes stable. Native pointers and restoration snapshots remain session-local.
 

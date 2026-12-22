@@ -16,6 +16,7 @@ struct CVarDraft {
 };
 bool ParseCVarBatch(std::string_view text,std::vector<CVarDraft>* result,std::string* error) {
   result->clear();error->clear();
+  std::set<std::string,CVarNameLess> names;
   std::istringstream lines{std::string(text)};std::string line;unsigned line_number=0;
   while(std::getline(lines,line)) {
     ++line_number;
@@ -68,10 +69,10 @@ bool ParseCVarBatch(std::string_view text,std::vector<CVarDraft>* result,std::st
       valid=valid && draft.literal.size()<=kMaxCVarText && (rest.empty() || rest.front()==',');
       if(!valid){*error="Invalid entry on line "+std::to_string(line_number);result->clear();return false;}
       if(!rest.empty())rest.remove_prefix(1);
-      if(std::any_of(result->begin(),result->end(),[&](const auto& other){return _stricmp(other.name.c_str(),draft.name.c_str())==0;})) {
+      if(!names.insert(draft.name).second) {
         *error="Duplicate CVar: "+draft.name;result->clear();return false;
       }
-      if(result->size()>=kMaxCustomCVars-1){*error="Too many CVars.";result->clear();return false;}
+      if(result->size()>=kMaxCustomCVars){*error="Too many CVars.";result->clear();return false;}
       draft.label=draft.name;draft.enabled=draft.has_value;
       draft.minimum=std::min(0.,draft.value);draft.maximum=std::max(100.,draft.value);
       result->push_back(std::move(draft));
@@ -82,19 +83,28 @@ bool ParseCVarBatch(std::string_view text,std::vector<CVarDraft>* result,std::st
 }
 size_t AddCVar(const std::string& name,bool switching_profile=false) {
   if(!ValidCVarName(name))return SIZE_MAX;
+  size_t free_slot=SIZE_MAX;
   for(size_t i=0;i<console_graphics_settings.size();++i) {
     auto& entry=console_graphics_settings[i];
     if(_stricmp(entry.name.c_str(),name.c_str())==0) {
-      if(entry.removed && entry.owned && !switching_profile)return SIZE_MAX;
-      if(entry.removed && !switching_profile)entry.added_order=NextCVarAddedOrder();
-      entry.removed=false;
-      return i;
+      if(!entry.removed)return i;
+      if(switching_profile){entry.removed=false;return i;}
+      if(entry.owned)return SIZE_MAX;
+      free_slot=i;
+      break;
     }
+    if(entry.removed && !entry.owned && !switching_profile)free_slot=i;
   }
-  if(!switching_profile && console_graphics_settings.size()>=kMaxCustomCVars)return SIZE_MAX;
+  if(!switching_profile && console_graphics_settings.size()>=kMaxCustomCVars && CustomCVarCount()>=kMaxCustomCVars)return SIZE_MAX;
   ConsoleGraphicsSetting entry;
   entry.added_order=NextCVarAddedOrder();
   entry.name=name;entry.native_name.assign(name.begin(),name.end());entry.label=name;entry.category="Custom";
+  // Never move live indices or overwrite a snapshot still needed by the game thread.
+  if(free_slot!=SIZE_MAX) {
+    console_graphics_settings[free_slot]=std::move(entry);
+    graphics_controls[kConsoleGraphicsControlBase+free_slot]={};
+    return free_slot;
+  }
   console_graphics_settings.push_back(std::move(entry));
   graphics_controls.push_back({});
   return console_graphics_settings.size()-1;
@@ -104,24 +114,29 @@ uint64_t cvar_setup_revision=0;
 int cvar_control_sort=0,cvar_category_sort=0;
 bool cvar_control_reverse=false,cvar_category_reverse=false;
 std::vector<std::string> cvar_control_order,cvar_category_order;
-void SaveCVars() {
+// Value edits preserve storage order. Only rewrite the edited control and its links.
+void SaveCVars(size_t edited=SIZE_MAX) {
   ++cvar_setup_revision;
-  rats::config::Set(kConfigSection,"CVar.SortSchema",2);
-  rats::config::Set(kConfigSection,"CVar.ControlReverse",cvar_control_reverse);
-  rats::config::Set(kConfigSection,"CVar.CategoryReverse",cvar_category_reverse);
-  rats::config::Set(kConfigSection,"CVar.ControlSort",cvar_control_sort);
-  rats::config::Set(kConfigSection,"CVar.CategorySort",cvar_category_sort);
-  for(const auto& layout:{std::pair{"ControlOrder",&cvar_control_order},std::pair{"CategoryOrder",&cvar_category_order}}) {
-    const auto prefix=std::string("CVar.")+layout.first;
-    rats::config::Set(kConfigSection,(prefix+".Count").c_str(),static_cast<unsigned>(layout.second->size()));
-    for(size_t n=0;n<layout.second->size();++n)
-      rats::config::Set(kConfigSection,(prefix+"."+std::to_string(n)).c_str(),(*layout.second)[n].c_str());
+  if(edited==SIZE_MAX) {
+    rats::config::Set(kConfigSection,"CVar.SortSchema",2);
+    rats::config::Set(kConfigSection,"CVar.ControlReverse",cvar_control_reverse);
+    rats::config::Set(kConfigSection,"CVar.CategoryReverse",cvar_category_reverse);
+    rats::config::Set(kConfigSection,"CVar.ControlSort",cvar_control_sort);
+    rats::config::Set(kConfigSection,"CVar.CategorySort",cvar_category_sort);
+    for(const auto& layout:{std::pair{"ControlOrder",&cvar_control_order},std::pair{"CategoryOrder",&cvar_category_order}}) {
+      const auto prefix=std::string("CVar.")+layout.first;
+      rats::config::Set(kConfigSection,(prefix+".Count").c_str(),static_cast<unsigned>(layout.second->size()));
+      for(size_t n=0;n<layout.second->size();++n)
+        rats::config::Set(kConfigSection,(prefix+"."+std::to_string(n)).c_str(),(*layout.second)[n].c_str());
+    }
   }
   unsigned count=0;
   for(size_t i=0;i<console_graphics_settings.size();++i) {
-    const auto& entry=console_graphics_settings[i];
+    auto& entry=console_graphics_settings[i];
     if(!entry.saved || entry.removed || entry.widget==GraphicsWidget::Unlock)continue;
-    const auto prefix="CVar."+std::to_string(count++)+".";
+    if(edited==SIZE_MAX)entry.storage_slot=count++;
+    else if(i!=edited && entry.linked_to!=edited)continue;
+    const auto prefix="CVar."+std::to_string(entry.storage_slot)+".";
     const auto set=[&](const char* field,const auto& value) {
       rats::config::Set(kConfigSection,(prefix+field).c_str(),value);
     };
@@ -146,6 +161,7 @@ void SaveCVars() {
     }
     set("Hotkey",graphics_controls[kConsoleGraphicsControlBase+i].hotkey);
   }
+  if(edited!=SIZE_MAX)return;
   rats::config::Set(kConfigSection,"CVar.Count",count);
   rats::config::Set(kConfigSection,"CVar.Schema",1);
 }
@@ -168,16 +184,17 @@ void LoadCVars(bool switching_profile=false) {
     layout.second->clear();
     const auto prefix=std::string("CVar.")+layout.first;
     unsigned count=0;rats::config::Get(kConfigSection,(prefix+".Count").c_str(),count);
+    std::set<std::string> seen;
     for(unsigned n=0;n<std::min(count,static_cast<unsigned>(kMaxCustomCVars));++n) {
       char name[256]{};size_t size=sizeof(name);
       if(rats::config::Get(kConfigSection,(prefix+"."+std::to_string(n)).c_str(),name,&size)
-          && std::find(layout.second->begin(),layout.second->end(),name)==layout.second->end())layout.second->emplace_back(name);
+          && seen.insert(name).second)layout.second->emplace_back(name);
     }
   }
   std::vector<std::pair<size_t,std::string>> links;
   unsigned count=0;
   rats::config::Get(kConfigSection,"CVar.Count",count);
-  for(unsigned n=0;n<std::min(count,static_cast<unsigned>(kMaxCustomCVars-1));++n) {
+  for(unsigned n=0;n<std::min(count,static_cast<unsigned>(kMaxCustomCVars));++n) {
     const auto prefix="CVar."+std::to_string(n)+".";
     char name[192]{};size_t length=sizeof(name);
     if(!rats::config::Get(kConfigSection,(prefix+"Name").c_str(),name,&length))continue;
@@ -192,6 +209,7 @@ void LoadCVars(bool switching_profile=false) {
     const auto get=[&](const char* field,auto* value) {
       rats::config::Get(kConfigSection,(prefix+field).c_str(),*value);
     };
+    entry.storage_slot=n;
     entry.added_order=n+1;get("AddedOrder",&entry.added_order);
     char text[256]{};length=sizeof(text);
     if(rats::config::Get(kConfigSection,(prefix+"Label").c_str(),text,&length))entry.label=text;

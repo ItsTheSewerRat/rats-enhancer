@@ -23,6 +23,7 @@ struct CVarConfiguration {
 };
 struct ConsoleGraphicsSetting : CVarConfiguration {
   uint32_t added_order=0;
+  size_t storage_slot=SIZE_MAX;
   std::unique_ptr<CVarText> text;
   std::wstring native_name;
   std::string description;
@@ -41,4 +42,15 @@ uint32_t NextCVarAddedOrder() {
   for(const auto& entry:console_graphics_settings)newest=std::max(newest,entry.added_order);
   return newest+1;
 }
-constexpr size_t kMaxCustomCVars=256;
+// Reserved controls and pending restorations are not part of a user's setup.
+constexpr size_t kMaxCustomCVars=4096;
+size_t CustomCVarCount() {
+  return std::count_if(console_graphics_settings.begin(),console_graphics_settings.end(),[](const auto& entry) {
+    return !entry.removed && entry.widget!=GraphicsWidget::Unlock;
+  });
+}
+struct CVarNameLess {
+  bool operator()(const std::string& a,const std::string& b) const {
+    return _stricmp(a.c_str(),b.c_str())<0;
+  }
+};
