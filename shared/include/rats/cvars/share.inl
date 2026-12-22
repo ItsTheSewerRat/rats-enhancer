@@ -346,6 +346,7 @@ struct CVarReviewDialog {
   bool append=true,overwrite=false;
   SharedCVarLayout layout;
   bool import_layout=true,allow_sharing=false;
+  bool CanApply() const { return review.CanApply(hotkey_capture.warn_only || allow_sharing); }
   std::set<std::string> preserve;
   void Refresh() {
     auto updated=ReviewCVarImport(&pending,append,overwrite,preserve);
@@ -436,11 +437,15 @@ void DrawCVarReview(std::string* message){
       ImGui::EndTable();
     }
     if(!review.error.empty())ImGui::TextWrapped(i18n::Tr("%s"),i18n::Tr(review.error.c_str()));
-    if(!review.shared_hotkeys.empty())rats::ui::skin::Checkbox(i18n::Label("Allow the listed actions to share hotkeys"),&allow_sharing);
-    ImGui::BeginDisabled(!review.CanApply(allow_sharing) || (key.empty() && !review.added && !review.updated && review.remove.empty() && !import_layout));
+    if(!review.shared_hotkeys.empty()) {
+      if(hotkey_capture.warn_only)
+        ImGui::TextColored(ImVec4(1.f,.78f,.36f,1.f),"%s",i18n::Tr("Some hotkeys will toggle multiple actions."));
+      else rats::ui::skin::Checkbox(i18n::Label("Allow the listed actions to share hotkeys"),&allow_sharing);
+    }
+    ImGui::BeginDisabled(!cvar_dialog.CanApply() || (key.empty() && !review.added && !review.updated && review.remove.empty() && !import_layout));
     if(rats::ui::skin::Button(i18n::Label(append?"Append controls":"Replace CVars"))){
       cvar_dialog.Refresh();
-      if(review.CanApply(allow_sharing)){
+      if(cvar_dialog.CanApply()){
         // Capture names before importing moves configuration strings and compacts indices.
         std::vector<std::pair<std::string,uint32_t>> added;
         const auto next_added=NextCVarAddedOrder();

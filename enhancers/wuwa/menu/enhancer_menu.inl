@@ -302,6 +302,7 @@ void LoadEnhancerProfile(int profile){
 void InitializeSettings(){
   if(settings_initialized)return;
   const std::lock_guard command_lock(probe::callback_mutex);
+  hotkey_capture.warn_only=true;
     for(const auto& rule:kNamedHudRules) {
       if(std::string_view(rule.asset)=="SP_FightIconTime" || std::string_view(rule.asset)=="SP_IconAim" || std::string_view(rule.asset)=="SP_IconLock")continue;
       auto existing=std::find_if(hud_controls.begin(),hud_controls.end(),[&](const auto& group){return group.label==rule.label;});

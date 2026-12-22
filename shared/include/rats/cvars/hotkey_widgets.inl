@@ -125,6 +125,15 @@ void DrawHotkeyBinding(int id,uint32_t chord) {
       DrawShareHotkey(&hotkey_capture,HotkeyLabel(hotkey_capture.pending).c_str(),SetControlHotkey);
     } else {
       ImGui::TextUnformatted(HotkeyLabel(chord).c_str());
+      if(hotkey_capture.warning_id==id && !hotkey_capture.owners.empty()) {
+        const auto& owners=hotkey_capture.owners;
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX()+std::min(ImGui::GetFontSize()*19.f,ImGui::GetIO().DisplaySize.x*.8f));
+        if(owners.size()==1)
+          ImGui::TextColored(ImVec4(1.f,.78f,.36f,1.f),i18n::Tr("Also bound to %s"),owners.front().c_str());
+        else
+          ImGui::TextColored(ImVec4(1.f,.78f,.36f,1.f),i18n::Tr("Also bound to %zu other actions"),owners.size());
+        ImGui::PopTextWrapPos();
+      }
       if(hotkey_capture.id==id) {
         ImGui::TextUnformatted(i18n::Tr("Press a key..."));ImGui::SetNextFrameWantCaptureKeyboard(true);
         if(rats::ui::skin::Button(i18n::Label("Cancel")))hotkey_capture.Cancel();
@@ -133,7 +142,7 @@ void DrawHotkeyBinding(int id,uint32_t chord) {
       if(rats::ui::skin::Button(i18n::Label("Clear"))){const std::lock_guard lock(probe::callback_mutex);SetControlHotkey(id,0);hotkey_capture.Cancel();ImGui::CloseCurrentPopup();}
     }
     ImGui::EndPopup();
-  } else if(hotkey_capture.id==id)hotkey_capture.Cancel();
+  } else if(hotkey_capture.id==id || hotkey_capture.warning_id==id)hotkey_capture.Cancel();
 }
 void DrawGraphicsHotkey(size_t index, bool* configure=nullptr, bool* remove=nullptr) {
   uint32_t chord=0;
