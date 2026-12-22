@@ -13,6 +13,7 @@ Customize the HUD, switch to first person and adjust audio and graphics from the
 **HUD and menus**
 
 - Hide the entire UI or adjust individual elements like the UID, minimap and quest log.
+- To hide floating combat numbers, open **UI → Combat HUD → Damage counter (floating numbers)**, enable **Override group settings**, then select **Hide**. This affects the shared number layer, including other numbers the game draws there. Health bars and combat prompts have separate widgets.
 - Under **UI → Game fonts (Beta)**, turn off **Enabled** to use the game's original fonts and styles while keeping your choices. Turn it back on to reapply them. **Reset** clears all five overrides. Search the dropdowns by typeface or asset name, or hover a label for examples.
   - **Default** uses Inter 18pt in English for HUD prompts, menu buttons and quest descriptions.
   - **Serif** uses EB Garamond in English for headings, notifications and some inventory counts.

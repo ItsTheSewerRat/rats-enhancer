@@ -102,6 +102,11 @@ inline constexpr Definition definitions[]{
     {"payment-due", "Payment due notice", 3, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UIController/UMG_ActivityButtonList_2K.UMG_ActivityButtonList_2K_C", "PaymentDue", basic | widgets::Notification, nullptr, nullptr, nullptr, nullptr, nullptr, 0, 0, true},
     {"menu-toggle", "Expand / collapse menu button", 3, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UIController/UMG_ActivityButtonList_2K.UMG_ActivityButtonList_2K_C", "Btn_Toggle", basic | widgets::Notification},
     {"menu-quit", "Main menu button", 3, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UIController/UMG_Controller_Quit.UMG_Controller_Quit_C", "", basic | 0},
+    // NumberPopSystem draws all floating combat numbers through this one
+    // scene widget. Its full-screen bounds are not a useful hover target.
+    {"damage-counter", "Damage counter (floating numbers)", 4,
+     "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_BattleDynamicUI/UMG_BattleDynamicUI_NumberPop.UMG_BattleDynamicUI_NumberPop_C",
+     "", combat & ~widgets::Hover},
     {"health", "Health bar", 4, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UIController/UMG_HealthBar.UMG_HealthBar_C", "", combat},
     {"buffs", "Buff icons", 4, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UIController/UMG_CharacterBuff.UMG_CharacterBuff_C", "", combat},
     {"status", "Character status bar", 4, "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_UIController/UMG_StatusBar.UMG_StatusBar_C", "", combat},

@@ -7,8 +7,9 @@ void WidgetConfig(bool load, bool changed_only) {
     if (load) rats::config::Get(kConfigSection, "UI.Widget.FocusOptIn", focus_opt_in);
     const auto field = [&](const std::string& prefix, const char* name, auto* value) {
         const auto key = prefix + name;
-        if (load) rats::config::Get(kConfigSection, key.c_str(), *value);
-        else rats::config::Set(kConfigSection, key.c_str(), *value);
+        if (load) return rats::config::Get(kConfigSection, key.c_str(), *value);
+        rats::config::Set(kConfigSection, key.c_str(), *value);
+        return true;
     };
     for (size_t i = 0; i < widget_controls::group_config.size() + widget_controls::config.size(); ++i) {
         if (changed_only && !dirty_widgets[i]) continue;
@@ -606,7 +607,7 @@ bool DrawUI(reshade::api::effect_runtime*, const char* search) {
             [](unsigned char a, unsigned char b) { return std::tolower(a) == std::tolower(b); }) != keywords + std::strlen(keywords);
     };
     const bool visibility = matches("UI Visibility Enable UI controls Hide UI Hotkey Reset UI settings");
-    const bool widgets = matches("Individual widgets HUD UID Ping separator Minimap Map image Map icons Tracked markers Weather Player marker Battle radar enemy markers Monster radar wave Collection radar wave Quest Log Menu Buttons Tutorials Combat Team List Chat Prompts Story Welcome Screen Walk Run Function Wheel Quest button Transparency Auto-hide Hover Focus Controller Notifications");
+    const bool widgets = matches("Individual widgets HUD UID Ping separator Minimap Map image Map icons Tracked markers Weather Player marker Battle radar enemy markers Monster radar wave Collection radar wave Quest Log Menu Buttons Tutorials Combat HUD Damage counter floating numbers hit numbers Team List Chat Prompts Story Welcome Screen Walk Run Function Wheel Quest button Transparency Auto-hide Hover Focus Controller Notifications");
     const bool composite = matches("HDR UI composition NPC speech bubbles icons investigation eye markers wall text world labels");
     const bool navigation = matches("D-pad menu navigation controller gamepad left stick");
     const bool menus = matches("Pause frame generation in menus framegen DLSS FG FSR XeFG XeSS");

@@ -400,7 +400,9 @@ void Tick() {
         const bool combat_reveal = rule.mode == 2 && rule.reveal_combat && fighting.value_or(true);
         const bool group_reveal = rule.mode == 2 && rule.reveal_group_hover && group_hover[definition.group];
         const bool needs_reveal = rule.mode == 2 && !combat_reveal && !group_reveal;
-        const bool observe_hover = observe_input && input.HoverReady()
+        // A full-screen number layer can follow group reveals, but must
+        // never turn the entire viewport into a combat HUD hover target.
+        const bool observe_hover = observe_input && (definition.capabilities & policy::Hover) && input.HoverReady()
             && ((needs_reveal && rule.reveal_hover) || (observe_group_hover[definition.group] && !group_hover[definition.group]));
         const bool observe_selection = observe_input && needs_reveal && rule.reveal_focus;
         const bool observe_notification = needs_reveal && rule.reveal_notification;

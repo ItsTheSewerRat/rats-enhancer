@@ -174,6 +174,30 @@ int main() {
         index.Find("Unrelated", "Unrelated", model::no_control, &candidates);
         assert(candidates.empty());
 
+        constexpr std::string_view number_pop =
+            "/Game/UI/Common/UIBP_P/CommonSubModule/SubModule_BattleDynamicUI/UMG_BattleDynamicUI_NumberPop.UMG_BattleDynamicUI_NumberPop_C";
+        index.Find("UMG_BattleDynamicUI_NumberPop", number_pop, model::no_control, &candidates);
+        assert(candidates.size() == 1);
+        const auto& damage = model::definitions[candidates.front()];
+        assert(std::string_view(damage.id) == "damage-counter" && damage.group == 4 && !*damage.child);
+        assert((damage.capabilities & policy::Combat) && !(damage.capabilities & policy::Hover));
+        for (auto type : {"/Script/SPGameFramework.BattleNumericWidget",
+                          "/Game/UI/Common/UIBP_P/CommonUI/UMG_ExecutionMark.UMG_ExecutionMark_C",
+                          "/Game/UI/Test/UMG_BattleDynamicUI_NumberPop.UMG_BattleDynamicUI_NumberPop_C"}) {
+            index.Find("UMG_BattleDynamicUI_NumberPop", type, model::no_control, &candidates);
+            assert(candidates.empty());
+        }
+        Widget numbers;
+        ui::WidgetOverride visibility;
+        const auto normal = numbers.state;
+        policy::Timer timer;
+        policy::Rule rule;
+        rule.mode = 1;
+        assert(timer.Hidden(rule, 0, {.combat = true}));
+        assert(visibility.Apply(&numbers, true, 0.f));
+        assert(numbers.state.visibility == 2 && numbers.state.opacity == 0.f);
+        assert(visibility.Restore(&numbers) && numbers.state == normal);
+
         // DescribeWidget keeps the FName number separate from the base name.
         std::unordered_map<uintptr_t, silverpalace::ui_capture::WidgetNode> tree;
         tree[2].parent = 1;
@@ -228,8 +252,9 @@ int main() {
         std::set<std::string_view> ids, icons;
         for (const auto& definition : model::definitions) {
             assert(ids.insert(definition.id).second);
-            assert((definition.capabilities & model::visual) == model::visual);
             const std::string_view id = definition.id;
+            const auto expected = id == "damage-counter" ? model::visual & ~policy::Hover : model::visual;
+            assert((definition.capabilities & model::visual) == expected);
             assert(bool(definition.capabilities & policy::Combat) ==
                    (definition.group == 4 || definition.group == 5 || id == "radar" || id.starts_with("radar-") || id == "monster-radar"));
             if (id == "activity-left-1") {
