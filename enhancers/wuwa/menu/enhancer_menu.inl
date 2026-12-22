@@ -465,7 +465,7 @@ void Draw(reshade::api::effect_runtime* runtime) {
     }
   }
   if(section("CVars",4,true)) {
-    DrawCVarEditor(search);
+    DrawCVarPage(search);
   }
   if(page==5 || search[0])found_section|=DrawCameraControls(search);
   if(section("Outlines",2,matches("toon character outlines strength width"))) {

@@ -35,6 +35,7 @@
 #include <optional>
 #include <string>
 #include <tuple>
+#include <unordered_map>
 #include <type_traits>
 #include <future>
 
@@ -63,6 +64,7 @@
 #include "camera/character_bindings.hpp"
 #include "camera/motion_binding.hpp"
 #include "graphics/console_bindings.hpp"
+#include "cvars/browser.hpp"
 #include "graphics/outline_binding.hpp"
 #include "graphics/outline_strength.hpp"
 #include "compatibility/hzb_target.hpp"

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#pragma once
 // Active runtime CVars from https://github.com/AlteriaX/WuWa-Configs (Configs 1–5).
 struct PresetCVar {
   const char *name,*label,*category;

@@ -32,7 +32,7 @@ void StorePersonalPreset(size_t index,const PersonalCVarPreset* preset){
   rats::config::Set(kPresetLibrarySection,(key+".Name").c_str(),preset?preset->name.c_str():nullptr);
   rats::config::Set(kPresetLibrarySection,(key+".Data").c_str(),preset?preset->setup.c_str():nullptr);
 }
-void DrawCVarPresets(std::string* message){
+void DrawCVarPresets(std::string* message,bool library=false){
   static std::vector<PersonalCVarPreset> personal;
   static bool loaded=false;
   static int selected=0;
@@ -104,6 +104,7 @@ void DrawCVarPresets(std::string* message){
   if(modified)display+=i18n::Tr(" (modified)");
   ImGui::Text(i18n::Tr("Current preset  %s"),display.c_str());
   ImGui::SetItemTooltip(i18n::Tr("Value edits mark a preset modified. Adding or removing more than %d%% of its CVars (at least two allowed) makes it custom."),25);
+  if(!library){DrawCVarReview(message);return;}
   DrawAlteria(snapshot);
   skin::SeparatorText(i18n::Tr("Personal presets"));
   static char name[96]{};
