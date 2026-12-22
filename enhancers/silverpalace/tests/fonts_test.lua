@@ -49,7 +49,7 @@ UE={ESPFontTheme={Default=0,Serif=1,Art=2,Numeric=3},ESPFontLocalizationPolicy={
     out[1]=root
   end}}
 local selection,file,result,revision=0
-local native,diagnostic,martianFile,sampled,matched,lighter
+local native,diagnostic,martianFile,lighter
 local formats,fileHeight={}
 local residentRequest,preparing
 local fullRequests=0
@@ -89,7 +89,7 @@ local function request(count,active,...)
   if count == -5 then diagnostic=string.char(active,...) return end
   if count == -4 then return selection,revision end
   if count then
-    result,native,sampled,matched,lighter=count,active,...
+    result,native,lighter=count,active,...
     preparing,lighter=(lighter or 0)>>5,(lighter or 0)&31
     return
   end
@@ -575,7 +575,7 @@ do
   assert(long.OverFlowStrategy==2 and long.drawn==16.8)
   local refreshCount=inherited.refreshCount
   step(0x100000,nil,301)
-  assert(inherited.refreshCount==refreshCount and sampled==matched)
+  assert(inherited.refreshCount==refreshCount and inherited.OverrideFontSize==36)
   formats[1]=70 | (100 << 8)
   step(0x100000,nil,302)
   assert(short.drawn==14 and long.drawn==9.8)
@@ -1076,9 +1076,9 @@ do
     assign(self,font)
   end
   resize(101)
-  assert(math.abs(ref.drawn-20.2)<.0001 and sampled==matched)
+  assert(math.abs(ref.drawn-20.2)<.0001 and ref:GetFont().Size==ref.drawn)
   resize(99)
-  assert(math.abs(ref.drawn-19.8)<.0001 and sampled==matched)
+  assert(math.abs(ref.drawn-19.8)<.0001 and ref:GetFont().Size==ref.drawn)
   resize(100)
   assert(ref.drawn==20)
   -- A setter can accept a request but immediately report a different
@@ -1089,11 +1089,9 @@ do
     setter(self,nextFont)
   end
   resize(70)
-  assert(byValue.drawn==16)
-  assert(sampled>=3 and matched==sampled-1)
+  assert(byValue.drawn==16 and byValue:GetFont().Size==16)
   resize(120)
-  assert(sampled>=3 and matched==sampled)
-  assert(byValue.drawn==24,"the previous minimum became the new base size")
+  assert(byValue.drawn==24 and byValue:GetFont().Size==24,"the previous minimum became the new base size")
   byValue.DefaultTextStyleOverride.Font.Size=29
   formats[1]=nil
   step(0)

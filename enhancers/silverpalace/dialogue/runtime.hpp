@@ -20,7 +20,6 @@ inline std::atomic<int> extra_seconds{};
 inline bool Requested() { return milliseconds.load() || manual_choice.load() || extra_seconds.load(); }
 namespace fonts {
 inline std::atomic<int> selection{}, result{-1}, native_roles{};
-inline std::atomic<int> sampled_sizes{}, matching_sizes{};
 inline std::atomic<unsigned> lighter{};
 inline std::mutex mutex;
 inline std::array<std::string, 5> paths;
@@ -191,11 +190,7 @@ inline int Player::Fonts(void* state) {
         if (valid) {
             const auto native = player.to_integer(state, 2, &valid);
             fonts::native_roles = valid ? static_cast<int>(native) : 0;
-            const auto sampled = player.to_integer(state, 3, &valid);
-            fonts::sampled_sizes = valid ? static_cast<int>(sampled) : 0;
-            const auto matched = player.to_integer(state, 4, &valid);
-            fonts::matching_sizes = valid ? static_cast<int>(matched) : 0;
-            const auto lighter = player.to_integer(state, 5, &valid);
+            const auto lighter = player.to_integer(state, 3, &valid);
             fonts::lighter = valid ? static_cast<unsigned>(lighter) : 0;
             fonts::result = static_cast<int>(count);
         }

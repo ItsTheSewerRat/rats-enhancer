@@ -368,9 +368,6 @@ void Draw() {
                 else if (count == -1) ImGui::TextUnformatted("Open the game's Graphics settings to connect.");
                 else if (native) ImGui::Text("Game font manager active for %d language themes", native);
                 else ImGui::Text("Updated %d text widgets", count);
-                const int sampled = font::sampled_sizes;
-                if (count >= 0 && sampled > 0)
-                    ImGui::TextWrapped("%d of %d sampled labels report the requested size.", font::matching_sizes.load(), sampled);
                 const std::lock_guard guard(font::mutex);
                 if (!font::error.empty()) ImGui::TextUnformatted(font::error.c_str());
             }

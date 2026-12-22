@@ -41,13 +41,14 @@ void ConsoleTick() {
             entry.variable = 0; entry.owned = false; entry.original_valid = false;
             if (entry.text) entry.text->original.clear();
         }
+        const auto warn = [&](const char* error) {
+            char message[384]{};
+            std::snprintf(message, sizeof(message), "CVar %s: %s", entry.name.c_str(), error);
+            reshade::log::message(reshade::log::level::warning, message);
+        };
         console::Variable binding;
         if (const auto* error = console::Bind(address, &binding, enabled || entry.owned)) {
-            if (address && entry.status != error) {
-                char message[384]{};
-                std::snprintf(message, sizeof(message), "CVar %s: %s", entry.name.c_str(), error);
-                reshade::log::message(reshade::log::level::warning, message);
-            }
+            if (address && entry.status != error) warn(error);
             entry.failed = true;
             entry.refresh = false;
             entry.status = error;
@@ -59,7 +60,7 @@ void ConsoleTick() {
             entry.description = console::Help(binding);
             if (alteria_controls::Preset(entry)) alteria_controls::ApplyNativeType(&entry, binding.kind);
         }
-        const auto previous = entry.status;
+        const auto previous_error = entry.failed ? entry.status : std::string{};
         if (binding.kind == console::Kind::String) {
             if (entry.combined || entry.linked_to != SIZE_MAX || entry.widget != GraphicsWidget::Input) {
                 entry.failed = true; entry.refresh = false; entry.status = "Strings require a text input"; continue;
@@ -87,16 +88,9 @@ void ConsoleTick() {
                 [&](const auto& value, auto priority) { console::Set(binding, value, priority); },
                 [&](auto priority) { console::Unset(binding, priority); }, binding.unsetter != 0);
         }
-        if (entry.failed) entry.refresh = false;
-        if (entry.status != previous && (entry.owned || !enabled || entry.failed)) {
-            char message[384]{};
-            uint32_t flags = 0;
-            console::Validate(binding, &flags);
-            if (entry.text) std::snprintf(message, sizeof(message), "CVar %s: %s; flags=%08x SetBy=%08x",
-                entry.name.c_str(), entry.status.c_str(), flags, flags & console::priority_mask);
-            else std::snprintf(message, sizeof(message), "CVar %s: %s; current=%.9g original=%.9g flags=%08x SetBy=%08x",
-                entry.name.c_str(), entry.status.c_str(), entry.current, entry.original, flags, flags & console::priority_mask);
-            reshade::log::message(entry.failed ? reshade::log::level::warning : reshade::log::level::info, message);
+        if (entry.failed) {
+            entry.refresh = false;
+            if (entry.status != previous_error) warn(entry.status.c_str());
         }
     }
 }

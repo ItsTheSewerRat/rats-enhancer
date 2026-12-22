@@ -179,21 +179,14 @@ template<bool view, class... Args> struct LoadBank {
         result = Result::Rejected;
         return original(bytes,size,args...);
     }
-    static bool Bind(const char* symbol) {
+    static bool Bind(const char* symbol, const char** failure) {
         static bool installed=false;
         if (installed) return true;
-        static int previous=-999;
         const auto entry=GetProcAddress(GetModuleHandleW(nullptr),symbol);
         MH_STATUS code=MH_UNKNOWN;
         if (entry)
             installed=rats::inline_hook::Change(reinterpret_cast<uintptr_t>(entry),&original,&Load,true,&code);
-        const int reason=!entry ? -2 : static_cast<int>(code);
-        if (!installed && reason!=previous) {
-            char line[256];
-            std::snprintf(line,sizeof(line),"Sound: %s (%s)",symbol,entry ? MH_StatusToString(code) : "export unavailable");
-            reshade::log::message(reshade::log::level::warning,line);
-        }
-        previous=reason;
+        if (!installed && !*failure) *failure=entry ? MH_StatusToString(code) : "export unavailable";
         return installed;
     }
 };
@@ -210,6 +203,7 @@ void Listen(bool device=false) {
     static std::mutex binding;
     const std::unique_lock lock(binding,std::try_to_lock);
     if (!lock || observers==total) return;
+    static const ULONGLONG started=now;
     static unsigned attempts=0;
     ++attempts;
     retry_listeners=now+(attempts<6 ? 250 : attempts<15 ? 1000 : 10000);
@@ -233,18 +227,24 @@ void Listen(bool device=false) {
     }
     using Callback = void (*)(uint32_t,const void*,int,void*);
     unsigned installed=0;
-    installed += LoadBank<false,uint32_t*>::Bind("?LoadBankMemoryCopy@SoundEngine@AK@@YA?AW4AKRESULT@@PEBXIAEAI@Z");
-    installed += LoadBank<false,uint32_t*,uint32_t*>::Bind("?LoadBankMemoryCopy@SoundEngine@AK@@YA?AW4AKRESULT@@PEBXIAEAI1@Z");
-    installed += LoadBank<false,Callback,void*,uint32_t*>::Bind("?LoadBankMemoryCopy@SoundEngine@AK@@YA?AW4AKRESULT@@PEBXIP6AXI0W43@PEAX@Z2AEAI@Z");
-    installed += LoadBank<false,Callback,void*,uint32_t*,uint32_t*>::Bind("?LoadBankMemoryCopy@SoundEngine@AK@@YA?AW4AKRESULT@@PEBXIP6AXI0W43@PEAX@Z2AEAI4@Z");
-    installed += LoadBank<true,uint32_t*>::Bind("?LoadBankMemoryView@SoundEngine@AK@@YA?AW4AKRESULT@@PEBXIAEAI@Z");
-    installed += LoadBank<true,uint32_t*,uint32_t*>::Bind("?LoadBankMemoryView@SoundEngine@AK@@YA?AW4AKRESULT@@PEBXIAEAI1@Z");
-    installed += LoadBank<true,Callback,void*,uint32_t*>::Bind("?LoadBankMemoryView@SoundEngine@AK@@YA?AW4AKRESULT@@PEBXIP6AXI0W43@PEAX@Z2AEAI@Z");
-    installed += LoadBank<true,Callback,void*,uint32_t*,uint32_t*>::Bind("?LoadBankMemoryView@SoundEngine@AK@@YA?AW4AKRESULT@@PEBXIP6AXI0W43@PEAX@Z2AEAI4@Z");
-    if (attempts==1 || installed!=observers) {
+    const char* failure=nullptr;
+    installed += LoadBank<false,uint32_t*>::Bind("?LoadBankMemoryCopy@SoundEngine@AK@@YA?AW4AKRESULT@@PEBXIAEAI@Z",&failure);
+    installed += LoadBank<false,uint32_t*,uint32_t*>::Bind("?LoadBankMemoryCopy@SoundEngine@AK@@YA?AW4AKRESULT@@PEBXIAEAI1@Z",&failure);
+    installed += LoadBank<false,Callback,void*,uint32_t*>::Bind("?LoadBankMemoryCopy@SoundEngine@AK@@YA?AW4AKRESULT@@PEBXIP6AXI0W43@PEAX@Z2AEAI@Z",&failure);
+    installed += LoadBank<false,Callback,void*,uint32_t*,uint32_t*>::Bind("?LoadBankMemoryCopy@SoundEngine@AK@@YA?AW4AKRESULT@@PEBXIP6AXI0W43@PEAX@Z2AEAI4@Z",&failure);
+    installed += LoadBank<true,uint32_t*>::Bind("?LoadBankMemoryView@SoundEngine@AK@@YA?AW4AKRESULT@@PEBXIAEAI@Z",&failure);
+    installed += LoadBank<true,uint32_t*,uint32_t*>::Bind("?LoadBankMemoryView@SoundEngine@AK@@YA?AW4AKRESULT@@PEBXIAEAI1@Z",&failure);
+    installed += LoadBank<true,Callback,void*,uint32_t*>::Bind("?LoadBankMemoryView@SoundEngine@AK@@YA?AW4AKRESULT@@PEBXIP6AXI0W43@PEAX@Z2AEAI@Z",&failure);
+    installed += LoadBank<true,Callback,void*,uint32_t*,uint32_t*>::Bind("?LoadBankMemoryView@SoundEngine@AK@@YA?AW4AKRESULT@@PEBXIP6AXI0W43@PEAX@Z2AEAI4@Z",&failure);
+    // Bank exports can become executable partway through the startup retries.
+    // Report persistent failures once and log recovery after a warning.
+    static unsigned reported=total;
+    if (now>=started+10000 && installed!=reported) {
         char line[128];
-        std::snprintf(line,sizeof(line),"Sound: %u/%u Wwise bank callbacks registered (attempt %u)",installed,total,attempts);
-        reshade::log::message(installed ? reshade::log::level::info : reshade::log::level::warning,line);
+        if (failure) std::snprintf(line,sizeof(line),"Sound: %u/%u Wwise bank callbacks registered. Retrying (%s)",installed,total,failure);
+        reshade::log::message(failure ? reshade::log::level::warning : reshade::log::level::info,
+            failure ? line : "Sound: all Wwise bank callbacks registered");
+        reported=installed;
     }
     observers=installed;
 }
@@ -258,7 +258,7 @@ void Start() {
 bool Pending() { return (mix.enabled ? mix.settings.init : Settings{}) != requested; }
 
 const char* Status() {
-    if (!observers) return "Retrying Wwise bank callbacks. See ReShade.log for details.";
+    if (!observers) return "Retrying Wwise bank callbacks.";
     if (Pending()) return "Restart the game to apply audio HDR and state changes.";
     switch (result.load()) {
     case Result::Default: return "";
