@@ -29,7 +29,8 @@ end}
 _SP={UIManager={UIManager={NavigationManager=nav}},LuaCoreTicker=ticker,
     ModuleManager={GetSubModule=function() return input end}}
 local reserved,reports=nil,0
-local function request(s,mask)
+local function request(s,mask,...)
+  assert(select("#",...)==0)
   if s==nil then return enabled and (xinput and 2 or 1) end
   reports=reports+1
   status,reserved=s,mask
@@ -163,7 +164,7 @@ end
 UE.ELogicKey = {LK_Gamepad_D_Up=81,LK_Gamepad_D_Down=82,LK_Gamepad_D_Left=83,LK_Gamepad_D_Right=84}
 UE.ESPUIInputRoute = {VM=1,Navigation=2}
 UE.EUINavExecuteCommand = {UIComponentAction=1,Rollback=3,FocusTarget=5,RelayToNavigation=6}
-UE.EUINavigationViewType = {UIComponent_Button=5,UIComponent_FillList=21,HandleInputWidget=30}
+UE.EUINavigationViewType = {UIComponent_Button=5,UIComponent_FillList=21,HandleInputWidget=30,UIComponent_UniFallView=31}
 local bindings = array({{LogicKey=81,Route=2},{LogicKey=82,Route=1},{LogicKey=0,InputAction="Toggle",Route=1}})
 ui.SPUIInputManager = {UserWidgetInputBindingInfo=map({[11]={InputBindingList=bindings}}),
     ActionClaimMap=map({Toggle={LogicKey=84}})}
@@ -265,4 +266,248 @@ ticker.FastTickProxy={}
 assert(script(request)==1)
 tick(ticker,.016)
 assert(status==3 and reserved==8)
+-- City Property uses a focus command for Milestone. Its prompt is a rich
+-- text binding, separate from the action widgets discovered above.
+UE.EUINavigationInputKey=keys
+local moduleName="Module/CommonSubModule/SubModule_RealtySystem/MainInterface/Controller/c_UMG_RealtySystem_Main"
+local controller={}
+local device=2
+_SP.GameSettingSystem={GetCurrentInputDevice=function() return device end}
+function controller:InitTransText()
+  self.WidgetBinding.InputPrompt_Reward_Txt_Key_Text='<img id="Gamepad_DPad_Left"/>'
+end
+function controller:OnEnterGamepadOperation()
+  self.gamepad=true
+end
+function controller:OnRemoveGamepadOperation()
+  self.gamepad=false
+end
+function controller:OnInputDeviceChanged(value)
+  device=value
+  if device==2 then self:OnEnterGamepadOperation() else self:OnRemoveGamepadOperation() end
+end
+package.loaded[moduleName]=controller
+tick=nil
+ticker.FastTickProxy={}
+assert(script(request)==1)
+nav.CurrentFocusNavigationID=id
+panel.CurrentContextData.InputKeyToExecuteCommandData=map({
+  [23]=commands(UE.EUINavExecuteCommand.FocusTarget,UE.EUINavigationViewType.UIComponent_UniFallView)})
+ui.top=71
+local key="InputPrompt_Reward_Txt_Key_Text"
+local left='<img id="Gamepad_DPad_Left"/>'
+local chord='<img id="Gamepad_LeftTrigger"/>+'..left
+local texts={[key]=left}
+local vm={ControllerMap={},ControllerNameToID={UMG_RealtySystem_Main=71,UMG_RealtySystem_SwitchArea=72},BindingTextRawValues={[71]=texts}}
+function vm:GetWidgetLuaObject(name) return self.ControllerMap[self.ControllerNameToID[name]] end
+local property={ControllerID=71,ViewModel=vm,WidgetBinding=texts,WidgetBP={},WidgetName="UMG_RealtySystem_Main",bIsShow=true}
+setmetatable(property,{__index=controller})
+UE.FVector2D=function(x,y) return {X=x,Y=y} end
+local function widget(x,y)
+  local w={RenderTransform={Scale=UE.FVector2D(1,1),Translation=UE.FVector2D(x,y)},writes=0}
+  function w:SetRenderTranslation(pos)
+    self.writes=self.writes+1
+    self.RenderTransform.Translation=pos
+  end
+  return w
+end
+local keyText,title=widget(3,-2),widget(-4,7)
+local rendered=left
+function keyText:GetText() return rendered end
+function keyText:SetText(value) rendered=value end
+-- The first rich-text pass can measure only the separator while LT loads.
+function keyText:ForceLayoutPrepass() self.width=texts[key]==chord and 44 or 32 end
+function keyText:GetDesiredSize() return UE.FVector2D(self.width,32) end
+local paints,paintedX=0,nil
+function title:InvalidateLayoutAndVolatility() self.dirty=true end
+function title:ForceLayoutPrepass()
+  if self.dirty then
+    self.dirty=nil
+    paints,paintedX=paints+1,self.RenderTransform.Translation.X
+  end
+end
+property.WidgetBP.InputPrompt_Reward={Txt_Key=keyText}
+property.WidgetBP.Text_QuestTitle=title
+local function checkKeyFit()
+  -- Keep the first key in the badge and preserve the gap to the title.
+  local dx=keyText.RenderTransform.Translation.X-3
+  local shift=title.RenderTransform.Translation.X+4
+  assert(keyText.RenderTransform.Scale.X==1 and keyText.RenderTransform.Scale.Y==1)
+  assert(dx==24 and shift==48)
+  assert(keyText.RenderTransform.Translation.Y==-2 and title.RenderTransform.Translation.Y==7)
+end
+local function checkKeyRestored()
+  assert(keyText.RenderTransform.Translation.X==3 and title.RenderTransform.Translation.X==-4)
+end
+vm.ControllerMap[71]=property
+vm.ControllerMap[72]={WidgetName="UMG_RealtySystem_SwitchArea"}
+vm.ControllerMap[73]={WidgetName="UMG_RealtySystem_NearbyEstate"}
+local realty={ViewModel=vm,SubModuleConfig={WidgetPanelList={vm.ControllerMap[71],vm.ControllerMap[72]}}}
+function _SP.ModuleManager:GetSubModule(name)
+  if name=="InputSystem" then return input end
+  if name=="RealtySystem" then return realty end
+end
+local writes,lookups,overlap=0,0,false
+function _SP.UIManager:FindControllerByID(id)
+  lookups=lookups+1
+  return vm.ControllerMap[id]
+end
+function property:SetWidgetLuaBindingValue(k,v)
+  assert(self==vm.ControllerMap[71] and k==key)
+  if v==chord and title.RenderTransform.Translation.X<44 then overlap=true end
+  writes=writes+1
+  texts[k]=v
+  rendered=v
+end
+texts[key]=nil
+tick(ticker,.016)
+assert(reserved==16 and writes==0 and texts[key]==nil)
+checkKeyRestored()
+texts[key]=left
+tick(ticker,.016)
+assert(status==3 and reserved==16 and texts[key]==chord and rendered==chord)
+assert(not overlap,"the title must move before publishing the two icons")
+checkKeyFit()
+for _=1,60 do tick(ticker,.016) end
+assert(writes==1 and lookups<=2 and keyText.writes==1 and title.writes==1 and paints==1 and paintedX==44)
+-- The entrance animation or an asynchronously built label may restore
+-- the original X after the binding has already been published.
+title.RenderTransform.Translation.X=-4
+tick(ticker,.016)
+checkKeyFit()
+assert(writes==1 and keyText.writes==1 and title.writes==2 and paints==2)
+-- The game still polls XInput during mouse use. The visual binding
+-- follows the active device while the first D-pad press stays routed.
+for _=1,3 do
+  property:OnInputDeviceChanged(1)
+  assert(not property.gamepad and texts[key]==left and rendered==left and paintedX==-4)
+  checkKeyRestored()
+  local idleWrites=writes
+  for _=1,90 do tick(ticker,.016) end
+  assert(status==3 and reserved==16 and writes==idleWrites and texts[key]==left)
+  checkKeyRestored()
+  property:OnInputDeviceChanged(2)
+  assert(property.gamepad and texts[key]==chord and rendered==chord and paintedX==44 and not overlap)
+  checkKeyFit()
+end
+-- A re-created text block can show the single key even though the view
+-- model still has the chord. Neither a stick move nor a reopen is needed.
+rendered=left
+tick(ticker,.016)
+assert(texts[key]==chord and rendered==chord)
+checkKeyFit()
+-- Input delegates can already be bound to the old class methods.
+device=1
+tick(ticker,.016)
+assert(texts[key]==left and rendered==left and reserved==16)
+checkKeyRestored()
+device=2
+tick(ticker,.016)
+assert(texts[key]==chord and rendered==chord)
+checkKeyFit()
+ui.SPUIInputManager.active=72
+vm.ControllerMap[72].bIsShow=true
+tick(ticker,.016)
+assert(reserved==0 and texts[key]==left)
+checkKeyRestored()
+assert(paintedX==-4)
+ui.SPUIInputManager.active=0
+vm.ControllerMap[72].bIsShow=false
+tick(ticker,.016)
+assert(reserved==16 and texts[key]==chord)
+-- The map owns a separate controller for each property. The menu may
+-- finish opening after the prompt scan while the top ID stays unchanged.
+ui.top=73
+property.bIsShow=false
+for _=1,60 do tick(ticker,.016) end
+assert(reserved==0 and texts[key]==left)
+property.bIsShow=true
+vm.BindingTextRawValues[71]=nil
+-- The controller can open between FastTicks. Its first paint needs
+-- both the real binding and the finished layout.
+property:InitTransText()
+property:OnEnterGamepadOperation()
+assert(property.gamepad and texts[key]==chord and not overlap and paintedX==44)
+checkKeyFit()
+-- A controller switch can reveal a cached title with unchanged bindings.
+paintedX=-4
+property:OnEnterGamepadOperation()
+assert(paintedX==44)
+tick(ticker,.016)
+assert(reserved==16 and texts[key]==chord)
+ui.top=0
+step()
+assert(reserved==16 and texts[key]==chord)
+-- A missing generic navigation interface cannot disable the named map.
+local exclusive=ui.SPUIInputManager.GetFullExclusiveControllerID
+ui.SPUIInputManager.GetFullExclusiveControllerID=function() error("unavailable") end
+step()
+assert(reserved==16 and texts[key]==chord)
+ui.SPUIInputManager.GetFullExclusiveControllerID=exclusive
+ui.top=73
+vm.ControllerMap[72].bIsShow=true
+tick(ticker,.016)
+assert(reserved==0 and texts[key]==left)
+vm.ControllerMap[72].bIsShow=false
+step()
+assert(reserved==16 and texts[key]==chord)
+-- Rebuilding the page can recreate the original key prompt.
+texts[key]=left
+step()
+assert(texts[key]==chord)
+checkKeyFit()
+xinput=false
+step()
+assert(texts[key]==left and reserved==0)
+checkKeyRestored()
+xinput=true
+step()
+assert(texts[key]==chord)
+checkKeyFit()
+enabled=false
+step()
+assert(status==0 and texts[key]==left)
+property:InitTransText()
+property:OnEnterGamepadOperation()
+assert(texts[key]==left)
+checkKeyRestored()
+enabled=true
+property.WidgetBP.InputPrompt_Reward.Txt_Key=nil
+step()
+assert(texts[key]==left)
+property.WidgetBP.InputPrompt_Reward.Txt_Key=keyText
+property.WidgetBP.Text_QuestTitle=nil
+step()
+assert(texts[key]==left)
+function property.WidgetBP:GetWidgetFromName(name)
+  if name=="Text_QuestTitle" then return title end
+end
+step()
+checkKeyFit()
+texts[key]="new binding"
+state=2
+step()
+assert(status==0 and texts[key]=="new binding")
+checkKeyRestored()
+state=1
+texts[key]=left
+-- The same positioning works even with no Slate measurement available.
+keyText.GetDesiredSize,keyText.ForceLayoutPrepass=nil,nil
+step()
+assert(texts[key]==chord and keyText.RenderTransform.Translation.X==27 and title.RenderTransform.Translation.X==44)
+enabled=false
+step()
+checkKeyRestored()
+enabled=true
+step()
+assert(texts[key]==chord)
+checkKeyFit()
+keyText.RenderTransform.Translation.Y=5
+title.RenderTransform.Translation.X=17
+vm.ControllerMap[71]=nil
+ui.top=72
+step()
+assert(reserved==0)
+assert(keyText.RenderTransform.Translation.X==3 and keyText.RenderTransform.Translation.Y==5)
+assert(title.RenderTransform.Translation.X==17)
 print("D-pad navigation, native commands, bindings, visible shortcuts, controller handoff and rollback passed")

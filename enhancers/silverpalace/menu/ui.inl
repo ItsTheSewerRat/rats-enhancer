@@ -650,7 +650,7 @@ bool DrawUI(reshade::api::effect_runtime*, const char* search) {
             dpad::enabled = enabled;
             rats::config::Set(kConfigSection, dpad::key, enabled);
         }
-        ImGui::SetItemTooltip("Use the D-pad as the left stick in menus. Directions assigned to menu actions keep their shortcuts.");
+        ImGui::SetItemTooltip("Use the D-pad as the left stick in menus. Menu shortcuts keep their directions. In City Property, hold LT and press Left for Milestone.");
         const int status = dpad::status;
         const auto sample = dpad::menu.sample.load();
         if (status == -2) rats::ui::StatusText("Retrying D-pad restoration");
@@ -659,13 +659,17 @@ bool DrawUI(reshade::api::effect_runtime*, const char* search) {
         else if (enabled && status == 2) rats::ui::StatusText("D-pad directions added to the focused menu");
         else if (enabled && status == 0) rats::ui::StatusText("Waiting for a game menu");
         else if (enabled && menu_input::failed) rats::ui::StatusText("XInput menu support unavailable");
-        else if (enabled && status == 3 && GetTickCount64() < (sample >> 4)) {
-            std::string text = "Menu shortcuts use";
+        else if (enabled && status == 3 && GetTickCount64() < (sample >> dpad::MenuInput::deadline_shift)) {
+            std::string text = (sample & dpad::MenuInput::directions) ? "Menu shortcuts use" : "";
             if (sample & XINPUT_GAMEPAD_DPAD_UP) text += " Up";
             if (sample & XINPUT_GAMEPAD_DPAD_DOWN) text += " Down";
             if (sample & XINPUT_GAMEPAD_DPAD_LEFT) text += " Left";
             if (sample & XINPUT_GAMEPAD_DPAD_RIGHT) text += " Right";
-            rats::ui::StatusText((sample & dpad::MenuInput::directions) ? text.c_str() : "D-pad to left-stick emulation ready");
+            if (sample & dpad::MenuInput::city_property) {
+                if (!text.empty()) text += ". ";
+                text += "Milestone uses LT + Left";
+            }
+            rats::ui::StatusText(text.empty() ? "D-pad to left-stick emulation ready" : text.c_str());
         }
         else if (enabled) rats::ui::StatusText("Waiting for the game to read an XInput controller");
     }

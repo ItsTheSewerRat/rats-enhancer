@@ -146,9 +146,9 @@ inline int Player::Dpad(void* state) {
         const auto result = player.to_integer(state, 1, &valid);
         const int current = valid && result >= -2 && result <= 3 ? static_cast<int>(result) : -1;
         // Expire closed if the game's FastTick pauses or its Lua state is replaced.
-        const auto shortcuts = player.to_integer(state, 2, &valid);
+        const auto flags = player.to_integer(state, 2, &valid);
         dpad::menu.Publish(enabled && current == 3 ? GetTickCount64() + 200 : 0,
-            valid && shortcuts >= 0 && shortcuts <= dpad::MenuInput::directions ? static_cast<unsigned>(shortcuts) : 0);
+            valid && flags >= 0 && flags <= dpad::MenuInput::menu_flags ? static_cast<unsigned>(flags) : 0);
         dpad::status = current;
         return 0;
     }

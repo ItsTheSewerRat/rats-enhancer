@@ -16,13 +16,17 @@ struct MenuInput {
     static constexpr WORD directions = XINPUT_GAMEPAD_DPAD_UP | XINPUT_GAMEPAD_DPAD_DOWN |
         XINPUT_GAMEPAD_DPAD_LEFT | XINPUT_GAMEPAD_DPAD_RIGHT;
     static_assert(directions == 15);
+    static constexpr unsigned city_property = 1 << 4;
+    static constexpr unsigned menu_flags = directions | city_property;
+    static constexpr unsigned deadline_shift = 5;
     static constexpr WORD as_stick = 1 << 4;
     std::atomic<uint64_t> sample{}, controller_until{};
     std::array<std::atomic<WORD>, XUSER_MAX_COUNT> press{};
 
-    // Publish the deadline and the four native shortcut bits together.
-    void Publish(uint64_t until, unsigned shortcuts) {
-        sample.store((until << 4) | (shortcuts & directions));
+    // Publish the deadline, native shortcuts and property modifier together.
+    void Publish(uint64_t until, unsigned flags) {
+        if (flags & city_property) flags &= ~XINPUT_GAMEPAD_DPAD_LEFT;
+        sample.store((until << deadline_shift) | (flags & menu_flags));
     }
 
     void Reset() {
@@ -39,9 +43,11 @@ struct MenuInput {
         const WORD held = press[index].load();
         // A press may open another panel with different shortcuts. Neither
         // a native button nor a stick move may turn into a second press.
-        const bool shortcut = (held & button) ? !(held & as_stick) : (snapshot & button) != 0;
+        const bool milestone = (snapshot & city_property) && button == XINPUT_GAMEPAD_DPAD_LEFT &&
+            pad.bLeftTrigger > XINPUT_GAMEPAD_TRIGGER_THRESHOLD;
+        const bool shortcut = (held & button) ? !(held & as_stick) : (milestone || (snapshot & button) != 0);
         const int64_t x = pad.sThumbLX, y = pad.sThumbLY;
-        if (!button || shortcut || !allowed || now >= (snapshot >> 4) ||
+        if (!button || shortcut || !allowed || now >= (snapshot >> deadline_shift) ||
             (pad.wButtons & XINPUT_GAMEPAD_BACK) || (button & (button - 1)) ||
             x*x + y*y > XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE * XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE) {
             if (held != button) press[index] = button;
