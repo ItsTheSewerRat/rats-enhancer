@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "../menu/controller.hpp"
+#include "../ui/dpad.hpp"
 #include "../ui/widgets/override.hpp"
 #include "../ui/widgets/bool_call.hpp"
 #include "../ui/widgets/events.hpp"
@@ -34,6 +35,90 @@ struct Widget {
     }
 };
 int main() {
+    {
+        silverpalace::dpad::MenuInput menu;
+        const auto sample = [](WORD buttons) {
+            XINPUT_STATE state{};
+            state.dwPacketNumber = 17;
+            state.Gamepad.wButtons = buttons;
+            state.Gamepad.sThumbRX = 16000;
+            state.Gamepad.bLeftTrigger = 51;
+            return state;
+        };
+        auto state = sample(XINPUT_GAMEPAD_DPAD_UP);
+        assert(!menu.Apply(0, 1000, true, &state));
+        menu.Publish(1200, 0);
+        // An already-held native press must not generate a second event.
+        assert(!menu.Apply(0, 1001, true, &state) && state.Gamepad.wButtons == XINPUT_GAMEPAD_DPAD_UP);
+        assert(menu.Apply(1, 1001, true, &state) && state.Gamepad.sThumbLY == 32767);
+        state = sample(0);
+        assert(!menu.Apply(0, 1002, true, &state));
+        for (WORD button : {XINPUT_GAMEPAD_DPAD_UP, XINPUT_GAMEPAD_DPAD_DOWN,
+                 XINPUT_GAMEPAD_DPAD_LEFT, XINPUT_GAMEPAD_DPAD_RIGHT}) {
+            state = sample(button | XINPUT_GAMEPAD_A);
+            assert(menu.Apply(0, 1010, true, &state));
+            const auto& pad = state.Gamepad;
+            assert(pad.wButtons == XINPUT_GAMEPAD_A);
+            assert(pad.sThumbLX == (button == XINPUT_GAMEPAD_DPAD_LEFT ? -32767 : button == XINPUT_GAMEPAD_DPAD_RIGHT ? 32767 : 0));
+            assert(pad.sThumbLY == (button == XINPUT_GAMEPAD_DPAD_UP ? 32767 : button == XINPUT_GAMEPAD_DPAD_DOWN ? -32767 : 0));
+            assert(pad.bLeftTrigger == 51 && pad.sThumbRX == 16000 && state.dwPacketNumber != 17);
+            for (unsigned i = 1; i < 10; ++i) {
+                auto held = sample(button | XINPUT_GAMEPAD_A);
+                menu.Publish(1210 + i, 0);
+                assert(menu.Apply(0, 1010 + i, true, &held));
+                assert(held.dwPacketNumber == state.dwPacketNumber && held.Gamepad.wButtons == XINPUT_GAMEPAD_A);
+                assert(held.Gamepad.sThumbLX == pad.sThumbLX && held.Gamepad.sThumbLY == pad.sThumbLY);
+            }
+            state = sample(0);
+            assert(!menu.Apply(0, 1020, true, &state) && !state.Gamepad.sThumbLX && !state.Gamepad.sThumbLY);
+        }
+        for (WORD buttons : {XINPUT_GAMEPAD_DPAD_LEFT | XINPUT_GAMEPAD_DPAD_UP,
+                 XINPUT_GAMEPAD_DPAD_LEFT | XINPUT_GAMEPAD_DPAD_RIGHT,
+                 XINPUT_GAMEPAD_DPAD_RIGHT | XINPUT_GAMEPAD_BACK}) {
+            state = sample(buttons);
+            assert(!menu.Apply(0, 1020, true, &state) && state.Gamepad.wButtons == buttons && state.dwPacketNumber == 17);
+        }
+        state = sample(XINPUT_GAMEPAD_DPAD_LEFT);
+        state.Gamepad.sThumbLY = -30000;
+        assert(!menu.Apply(0, 1020, true, &state) && state.Gamepad.sThumbLY == -30000);
+        state = sample(XINPUT_GAMEPAD_DPAD_UP);
+        assert(!menu.Apply(0, 1021, false, &state) && !menu.Apply(0, 1022, true, &state));
+        state = sample(XINPUT_GAMEPAD_DPAD_DOWN);
+        assert(!menu.Apply(0, 1220, true, &state));
+        menu.Reset();
+        assert(!menu.Apply(0, 1221, true, &state));
+    }
+    {
+        silverpalace::dpad::MenuInput menu;
+        // A panel can appear or disappear between button down and up.
+        // Neither transition should send the held press to a new handler.
+        for (WORD key : {XINPUT_GAMEPAD_DPAD_UP, XINPUT_GAMEPAD_DPAD_DOWN,
+                 XINPUT_GAMEPAD_DPAD_LEFT, XINPUT_GAMEPAD_DPAD_RIGHT}) {
+            XINPUT_STATE state{};
+            state.Gamepad.wButtons = key;
+            menu.Publish(2000, key);
+            assert(!menu.Apply(0, 1820, true, &state));
+            assert(state.Gamepad.wButtons == key && !state.Gamepad.sThumbLX && !state.Gamepad.sThumbLY);
+            menu.Publish(2000, 0);
+            assert(!menu.Apply(0, 1840, true, &state));
+            state.Gamepad.wButtons = 0;
+            assert(!menu.Apply(0, 1860, true, &state));
+            state.Gamepad.wButtons = key;
+            assert(menu.Apply(0, 1880, true, &state));
+            menu.Publish(2000, key);
+            state = {};
+            state.Gamepad.wButtons = key;
+            assert(menu.Apply(0, 1900, true, &state) && !state.Gamepad.wButtons);
+            state = {};
+            assert(!menu.Apply(0, 1920, true, &state));
+        }
+        menu.Publish(2000, XINPUT_GAMEPAD_DPAD_DOWN | XINPUT_GAMEPAD_DPAD_RIGHT);
+        XINPUT_STATE state{};
+        state.Gamepad.wButtons = XINPUT_GAMEPAD_DPAD_DOWN;
+        assert(!menu.Apply(0, 1940, true, &state));
+        state.Gamepad.wButtons = XINPUT_GAMEPAD_DPAD_LEFT;
+        assert(menu.Apply(0, 1960, true, &state) && state.Gamepad.sThumbLX == -32767);
+    }
     {
         silverpalace::ControllerInput pads;
         unsigned calls = 0;

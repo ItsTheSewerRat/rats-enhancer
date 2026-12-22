@@ -74,6 +74,7 @@ const char* Items(const char* text) { return text; }
 #include "hdr/photo_mode.inl"
 #include "dispatch.inl"
 #include "menu/editor.inl"
+#include "ui/dpad.inl"
 #include "menu/camera.inl"
 #include "menu/dialogue.inl"
 #include "menu/sound.inl"
@@ -187,7 +188,10 @@ void Destroy(reshade::api::effect_runtime* runtime) {
         hotkey_capture.Cancel();
         widget_controls::input_allowed.store(false);
     }
-    if (active_runtimes.empty()) sound_controls::Restore();
+    if (active_runtimes.empty()) {
+        dpad::menu.Reset();
+        sound_controls::Restore();
+    }
     runtime_active.store(!active_runtimes.empty());
     dialogue::active = !active_runtimes.empty();
     if (active_runtimes.empty()) cvar_pending = true;
@@ -201,6 +205,7 @@ void Present(reshade::api::effect_runtime* runtime) {
         game_fonts::Poll();
         InitializeRuntime();
         windowed::Install();
+        menu_input::Install();
         static const char* last_dialogue_status = nullptr;
         const auto dialogue_status = dialogue::milliseconds.load() ? dialogue::status.load() : nullptr;
         if (dialogue_status != last_dialogue_status) {

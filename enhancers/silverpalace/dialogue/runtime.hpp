@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "../ui/resolutions.hpp"
+#include "../ui/dpad.hpp"
 #include "../camera/outlines.hpp"
 #include <array>
 #include <atomic>
@@ -44,7 +45,7 @@ struct Player {
     int (*pcall)(void*, int, int, int, intptr_t, Continuation) = nullptr;
     resolutions::Lua::PushString push_string = nullptr;
     resolutions::Lua::ToInteger to_integer = nullptr;
-    std::string source, gameplay_source, outline_source, font_source;
+    std::string source, gameplay_source, outline_source, font_source, dpad_source;
     Callback gameplay = nullptr;
     int (*text_layout)(void*, bool) = nullptr;
 
@@ -100,6 +101,7 @@ struct Player {
         gameplay_source = script(402);
         outline_source = script(403);
         font_source = script(404);
+        dpad_source = script(405);
         gameplay = on_gameplay;
         if (source.empty()) return "Embedded dialogue script unavailable";
         top = reinterpret_cast<decltype(top)>(count);
@@ -114,6 +116,7 @@ struct Player {
     }
 
     static int Delay(void* state);
+    static int Dpad(void* state);
     static int Fonts(void* state);
     static int Outlines(void* state);
     static int Attach(void* state);
@@ -130,6 +133,24 @@ struct Player {
     }
 };
 inline Player player;
+
+inline int Player::Dpad(void* state) {
+    const bool enabled = active.load() && dpad::enabled.load();
+    if (player.top(state)) {
+        int valid = 0;
+        const auto result = player.to_integer(state, 1, &valid);
+        const int current = valid && result >= -2 && result <= 3 ? static_cast<int>(result) : -1;
+        // Expire closed if the game's FastTick pauses or its Lua state is replaced.
+        const auto shortcuts = player.to_integer(state, 2, &valid);
+        dpad::menu.Publish(enabled && current == 3 ? GetTickCount64() + 200 : 0,
+            valid && shortcuts >= 0 && shortcuts <= dpad::MenuInput::directions ? static_cast<unsigned>(shortcuts) : 0);
+        dpad::status = current;
+        return 0;
+    }
+    if (!enabled) return 0;
+    player.push_integer(state, GetTickCount64() < dpad::menu.controller_until.load() ? 2 : 1);
+    return 1;
+}
 
 inline int Player::Fonts(void* state) {
     const int selection = active.load() ? fonts::selection.load() : 0;
@@ -252,6 +273,8 @@ inline int Player::Attach(void* state) {
         run(player.outline_source, "=Silver Palace outlines", Outlines);
     if (!player.font_source.empty())
         run(player.font_source, "=Silver Palace fonts", Fonts);
+    if (!player.dpad_source.empty() && run(player.dpad_source, "=Silver Palace D-pad", Dpad) != 1)
+        dpad::status = -1;
     if (!milliseconds.load()) return 0;
     const auto result = run(player.source, "=Silver Palace dialogue", Delay);
     if (result == 1) {

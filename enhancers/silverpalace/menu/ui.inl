@@ -566,6 +566,9 @@ void Draw() {
 }
 
 void LoadUISettings() {
+    bool navigation = false;
+    rats::config::Get(kConfigSection, dpad::key, navigation);
+    dpad::enabled = navigation;
     rats::config::Get(kConfigSection, "UI.Font.Enabled", game_fonts::overrides.enabled);
     for (size_t i = 0; i < std::size(game_fonts::keys); ++i) {
         char file[1024]{};
@@ -605,6 +608,7 @@ bool DrawUI(reshade::api::effect_runtime*, const char* search) {
     const bool visibility = matches("UI Visibility Enable UI controls Hide UI Hotkey Reset UI settings");
     const bool widgets = matches("Individual widgets HUD UID Ping separator Minimap Map image Map icons Tracked markers Weather Player marker Battle radar enemy markers Monster radar wave Collection radar wave Quest Log Menu Buttons Tutorials Combat Team List Chat Prompts Story Welcome Screen Walk Run Function Wheel Quest button Transparency Auto-hide Hover Focus Controller Notifications");
     const bool composite = matches("HDR UI composition NPC speech bubbles icons investigation eye markers wall text world labels");
+    const bool navigation = matches("D-pad menu navigation controller gamepad left stick");
     const bool menus = matches("Pause frame generation in menus framegen DLSS FG FSR XeFG XeSS");
     const bool fonts = matches("Game fonts (Beta) typography match original size letter spacing line spacing thickness bold Default Serif Art Numeric Martian general UI text HUD prompts menu buttons labels quest descriptions emphasized text headings titles notifications alerts NPC names dialogue inventory counts decorative text lettering highlights numeric displays numbers clock clue totals prices typeface custom font file ttf otf folder Windows Georgia Segoe UI")
         || matches("Enable game fonts") || std::any_of(ui_capture::FontNames::english.begin(),ui_capture::FontNames::english.end(),
@@ -637,8 +641,34 @@ bool DrawUI(reshade::api::effect_runtime*, const char* search) {
         rats::ui::DrawVisibilityMenu(controls);
         if (ui_failed && rats::ui::skin::Button("Retry UI binding")) { ui_failed = false; ui_next_bind = 0; ui_binding_capture.reset(); }
     }
+    if (navigation || menus) rats::ui::skin::SeparatorText("Game menus");
+    if (navigation) {
+        bool enabled = dpad::enabled;
+        if (rats::ui::skin::SettingCheckbox("D-pad menu navigation (Beta)", &enabled)) {
+            dpad::menu.Reset();
+            dpad::enabled = enabled;
+            rats::config::Set(kConfigSection, dpad::key, enabled);
+        }
+        ImGui::SetItemTooltip("Use the D-pad as the left stick in menus. Directions assigned to menu actions keep their shortcuts.");
+        const int status = dpad::status;
+        const auto sample = dpad::menu.sample.load();
+        if (status == -2) rats::ui::StatusText("Retrying D-pad restoration");
+        else if (enabled && status == -3) rats::ui::StatusText("Open the game's Graphics settings to connect navigation");
+        else if (enabled && status == -1) rats::ui::StatusText("Menu navigation unavailable");
+        else if (enabled && status == 2) rats::ui::StatusText("D-pad directions added to the focused menu");
+        else if (enabled && status == 0) rats::ui::StatusText("Waiting for a game menu");
+        else if (enabled && menu_input::failed) rats::ui::StatusText("XInput menu support unavailable");
+        else if (enabled && status == 3 && GetTickCount64() < (sample >> 4)) {
+            std::string text = "Menu shortcuts use";
+            if (sample & XINPUT_GAMEPAD_DPAD_UP) text += " Up";
+            if (sample & XINPUT_GAMEPAD_DPAD_DOWN) text += " Down";
+            if (sample & XINPUT_GAMEPAD_DPAD_LEFT) text += " Left";
+            if (sample & XINPUT_GAMEPAD_DPAD_RIGHT) text += " Right";
+            rats::ui::StatusText((sample & dpad::MenuInput::directions) ? text.c_str() : "D-pad to left-stick emulation ready");
+        }
+        else if (enabled) rats::ui::StatusText("Waiting for the game to read an XInput controller");
+    }
     if (menus) {
-        rats::ui::skin::SeparatorText("Game menus");
         bool pause = framegen::enabled;
         if (rats::ui::skin::Checkbox("Pause frame generation in menus", &pause)) {
             framegen::enabled = pause;
@@ -665,5 +695,5 @@ bool DrawUI(reshade::api::effect_runtime*, const char* search) {
         }
         if (enabled) rats::ui::StatusText(hdr::stage.load());
     }
-    return visibility || widgets || menus || composite || artwork || fonts;
+    return visibility || widgets || navigation || menus || composite || artwork || fonts;
 }
