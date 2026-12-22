@@ -1,6 +1,6 @@
 {
   "name": "WuWa Enhancer",
-  "version": "4.0.0",
+  "version": "4.0.1",
   "description": "Graphics, camera, HUD and input controls for Wuthering Waves.",
   "dependencies": [
     "reshade/deps/imgui",
