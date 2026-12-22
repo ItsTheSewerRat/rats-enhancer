@@ -157,7 +157,12 @@ int Gameplay(void* state) {
     }
     if (!view::look_active && !view::leaving) {
         if (args) return 0;
-        if (!framegen::enabled) return finish(0);
+        // A temporary gap in camera ownership during possession is distinct
+        // from leaving first person or shutting down the runtime.
+        if (view::body_requested || !framegen::enabled) {
+            dialogue::player.push_integer(state, view::body_requested ? 1 : -2);
+            return finish(1);
+        }
         // Menu only. Force a fresh sample every 250 ms even without an input event.
         const auto last = framegen::sampled.load();
         dialogue::player.push_integer(state, last && GetTickCount64() - last < 250 ? -1 : 0);
@@ -169,13 +174,13 @@ int Gameplay(void* state) {
             dialogue::player.push_string(state, view::player.view_actor.c_str());
             dialogue::player.push_string(state, view::player.view_controller.c_str());
             // Possession can precede the input system's switch to Riding.
-            dialogue::player.push_integer(state, view::head_shadows ? 1 : 0);
+            dialogue::player.push_integer(state, view::self_shadows);
             dialogue::player.push_integer(state, view::mounted ? 1 : 0);
             return finish(4);
         }
         view::body_status = 0;
         view::player.body_ready = false;
-        if ((view::mounted || view::leaving) && !framegen::enabled) return 0;
+        if (view::leaving && !framegen::enabled) return 0;
         dialogue::player.push_integer(state, 1);
         return finish(1);
     }

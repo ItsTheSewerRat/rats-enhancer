@@ -5,7 +5,8 @@ local ticker = _SP and _SP.LuaCoreTicker
 if not ticker or not ticker.FastTickProxy or type(gameplay) ~= "function" then return 0 end
 if rawget(ticker, "__silverPalaceGameplay") == ticker.FastTickProxy then return 1 end
 
-local current, retry, failure, headShadows = nil, 0, 0, true
+local current, retry, failure, shadowMode = nil, 0, 0, 2
+local BODY, FULL = 1, 2
 
 local function valid(obj)
   return obj ~= nil and UE.UKismetSystemLibrary.IsValid(obj)
@@ -130,6 +131,7 @@ local headTokens = {
   crown=true, tiara=true, headdress=true, headwear=true, hairpin=true, goggles=true,
   monocle=true, eyepatch=true, hairworld=true, hairfight=true, hairincombat=true
 }
+local neckTokens = {neck=true}
 local garmentTokens = {
   cape=true, cloak=true, coat=true, coattail=true, coattails=true, mantle=true,
   jacket=true, dress=true, skirt=true, garment=true, clothing=true, outfit=true, tunic=true
@@ -252,16 +254,16 @@ local function collect(actor, hidden)
     local child = children:Get(i).ChildActor
     if valid(child) and child:GetParentActor() == actor then inspect(child) end
   end
-  return body, parts
+  return body, parts, avatar
 end
 
 -- A new component never participates in collision, gameplay or captures.
 -- Keep it invisible until every part is ready to switch in the same tick.
-local function spawn(s, class, source, shadow)
+local function spawn(s, class, source, shadow, parent)
   local part = s.actor:AddComponentByClass(class.StaticClass(), true, UE.FTransform(), false)
   assert(valid(part) and part:GetOwner() == s.actor)
   s.copies[#s.copies+1] = part
-  s.created[part] = {defaultGroup=part.ShadowGroupId}
+  s.created[part] = {defaultGroup=part.ShadowGroupId, shadow=shadow}
   part:SetVisibility(false, false)
   part:SetGenerateOverlapEvents(false)
   part:SetCollisionEnabled(UE.ECollisionEnabled.NoCollision)
@@ -288,7 +290,7 @@ local function spawn(s, class, source, shadow)
     part:SetHiddenInReflectionAndSkyLightCapture(true)
   end
   local snap = UE.EAttachmentRule.SnapToTarget
-  assert(part:K2_AttachToComponent(source, "None", snap, snap, snap, false))
+  assert(part:K2_AttachToComponent(parent or source, "None", snap, snap, snap, false))
   return part
 end
 
@@ -332,9 +334,8 @@ local function appearance(copy, source, static, torso, garment)
   if channelsDiffer(src, copy.LightingChannels) then
     copy:SetLightingChannels(src.bChannel0, src.bChannel1, src.bChannel2)
   end
-  -- The full skeletal copies always cast into the world. When the
-  -- view leaves their inset group, its complete body copy takes over
-  -- as the group root, keeping the head and all attached parts together.
+  -- The complete hidden body always leads the world shadow group.
+  -- Only the hidden copies cast. The visible pose only receives.
   local body = current.body
   local bodyGroup = body.ShadowGroupId
   if bodyGroup == current.created[current.pose].defaultGroup and current.source ~= body then
@@ -344,18 +345,22 @@ local function appearance(copy, source, static, torso, garment)
   local inset = source.bCastInsetShadow
   local excluded = source.bExcludeFromLightAttachmentGroup == true
   local root = source.bShadowGroupRoot == true and not torso
-  if torso and not headShadows then
-    -- Use a per-object inset for the neck-trimmed view and its garment
-    -- panels. Don't let their attachment to the original rejoin the group.
-    group = current.created[copy].defaultGroup
-    excluded, inset, root = true, true, false
+  if garment and not torso then
+    -- The trimmed body and any separate clothing panels share this inset.
+    group, excluded, inset, root = current.viewGroup, false, true, source == body
+  elseif torso then
+    -- Off keeps the same toon lighting as Body and clothing. Only
+    -- BODY supplies filtered casters to this otherwise empty view group.
+    group = shadowMode == FULL and current.shadowGroup or current.viewGroup
+    excluded, inset, root = false, true, false
   else
     if source == body or (not excluded and not source.bShadowGroupRoot
         and group == current.created[copy].defaultGroup) then
       group = bodyGroup
     end
     if group == bodyGroup and (source == body or not excluded) then
-      root = source == body and torso == headShadows
+      group = current.shadowGroup
+      root = source == body
       inset = true
     end
   end
@@ -363,15 +368,10 @@ local function appearance(copy, source, static, torso, garment)
   if copy.bExcludeFromLightAttachmentGroup ~= excluded then copy:SetExcludeFromLightAttachmentGroup(excluded) end
   if copy.ShadowGroupId ~= group then copy:SetShadowGroupId(group) end
   if root and not copy.bShadowGroupRoot then copy:SetShadowGroupRoot(true) end
-  if copy.bCastContactShadow ~= source.bCastContactShadow then copy:SetCastContactShadow(source.bCastContactShadow) end
+  local caster = torso and body or source
+  if copy.bCastContactShadow ~= caster.bCastContactShadow then copy:SetCastContactShadow(caster.bCastContactShadow) end
   if torso then
-    -- The cut mesh must never add another silhouette to the ground.
-    if copy.bSelfShadowOnly == false then
-      pcall(function() copy.bSelfShadowOnly = true end)
-    end
-    local cast = source.CastShadow == true and copy.bSelfShadowOnly == true
-    if copy.CastShadow ~= cast then copy:SetCastShadow(cast) end
-    inset = cast or inset
+    if copy.CastShadow then copy:SetCastShadow(false) end
     if source.SeqLightMatchTag ~= nil and copy.SeqLightMatchTag ~= source.SeqLightMatchTag then
       copy.SeqLightMatchTag = source.SeqLightMatchTag
     end
@@ -471,46 +471,68 @@ local function neckBranches(s)
   return roots
 end
 
--- Only this copy has a private bone buffer. Restore each side branch in
--- component space, so its children keep following the original animation.
+local function poseableBody(s, shadow)
+  -- The camera resolves the single poseable child of MainBody. Attach
+  -- the inset one level below it without making the view an animation leader.
+  local copy = spawn(s, UE.UPoseableMeshComponent, s.body, shadow, shadow and s.pose)
+  fullRate(copy, {})
+  copy:AddTickPrerequisiteComponent(s.source)
+  copy:SetSkinnedAssetAndUpdate(s.asset, true)
+  assert(copy:GetSkinnedAsset() == s.asset)
+  copy.bUseAttachParentBound = true
+  return copy
+end
+
+-- Neck and clothing can share one material. The body inset needs the same
+-- bone cut and animation sample as the view, even between equipment checks.
+-- Never use the poseable mesh as a native skeletal animation leader.
 local function pose(s)
-  assert(valid(s.pose))
+  local view, inset = s.pose, s.parts[s.body].inset
+  assert(valid(view) and (not inset or valid(inset)))
   -- CopyPose requires matching assets. A modular body can use a
   -- different mesh from the skeletal component driving it.
-  s.pose:CopyPoseFromSkeletalComponent(s.rig == s.asset and s.source or s.body)
+  local source = s.rig == s.asset and s.source or s.body
+  view:CopyPoseFromSkeletalComponent(source)
+  if inset then inset:CopyPoseFromSkeletalComponent(source) end
   local space = UE.EBoneSpaces.ComponentSpace
   -- The leader already has component-space transforms. Avoid rebuilding
   -- the poseable mesh's bone hierarchy for each garment on every frame.
   if not s.componentSpace then
     for i, bone in ipairs(s.branches) do
-      s.transforms[i] = s.pose:GetBoneTransformByName(bone, space)
+      s.transforms[i] = view:GetBoneTransformByName(bone, space)
     end
   end
-  s.pose:SetBoneScaleByName(s.cut, s.scale, space)
+  view:SetBoneScaleByName(s.cut, s.scale, space)
+  if inset then inset:SetBoneScaleByName(s.cut, s.scale, space) end
   for i, bone in ipairs(s.branches) do
-    local transform = s.componentSpace and s.source:GetBoneTransform(bone, s.componentSpace) or s.transforms[i]
-    s.pose:SetBoneTransformByName(bone, transform, space)
+    local transform = s.componentSpace and source:GetBoneTransform(bone, s.componentSpace) or s.transforms[i]
+    view:SetBoneTransformByName(bone, transform, space)
+    if inset then inset:SetBoneTransformByName(bone, transform, space) end
   end
 end
 
 -- Hair, headgear and cosmetic effects can come and go during a single
 -- animation. Diff these separately so the view mesh never loses its pose.
 local function syncParts(s, parts)
-  -- Release the outgoing group root before assigning its replacement,
-  -- including while both copies still have the default group ID.
-  if not headShadows then appearance(s.pose, s.body, false, true) end
   local hidden = s.controller.HiddenPrimitiveComponents
   for source, prev in pairs(s.parts) do
     local item = parts[source]
-    local shadow = prev.shadow
-    if item and item.asset == prev.asset and valid(shadow) and shadow.bHiddenInGame
-        and shadow.bCastHiddenShadow and shadow.CastShadow then
+    local shadow, inset = prev.shadow, prev.inset
+    local reuse = item and item.asset == prev.asset and valid(shadow) and shadow.bHiddenInGame
+        and shadow.bCastHiddenShadow and shadow.CastShadow
+    if reuse then
       item.shadow, item.garment, item.panel = shadow, prev.garment, prev.panel
-    else
-      if not item then include(s, hidden, source) end
+      item.filter = prev.filter
+      if shadowMode == BODY and valid(inset) and inset.bHiddenInGame and inset.bCastHiddenShadow and inset.CastShadow then
+        item.inset = inset
+      end
+    elseif not item then
+      include(s, hidden, source)
+    end
+    if not reuse or (inset and not item.inset) then
       for i = #s.copies, 1, -1 do
         local copy = s.copies[i]
-        if copy == shadow or copy == prev.panel then
+        if copy == inset or (not reuse and (copy == shadow or copy == prev.panel)) then
           destroy(s, copy)
           s.created[copy] = nil
           table.remove(s.copies, i)
@@ -552,8 +574,33 @@ local function syncParts(s, parts)
       else
         item.panel = follower(s, source, item.asset, false, item.garment)
         item.panel.bUseAttachParentBound = true
-        item.panel:SetVisibility(true, false)
       end
+      if not item.panel:IsVisible() then item.panel:SetVisibility(true, false) end
+    end
+    if shadowMode == BODY and (source == s.body or item.garment) then
+      -- Keep the unfiltered ground caster untouched. Reuse the clothing
+      -- mask for mixed hair/coat meshes and exclude named head slots on the body.
+      if not item.filter then
+        item.filter = item.garment or {}
+        if source == s.body then
+          local slots = source:GetMaterialSlotNames()
+          for i = 1, source:GetNumMaterials() do
+            local name = slots and i <= slots:Length() and slots:Get(i) or ""
+            -- A mask texture on an outfit is not a wearable face mask.
+            local label = tostring(name):gsub("_[Mm][Aa][Ss][Kk]$", "")
+            item.filter[i-1] = not headPart(label) and not matches(label, neckTokens)
+          end
+        end
+      end
+      if not item.inset and source == s.body then item.inset = poseableBody(s, true) end
+      if item.inset then
+        appearance(item.inset, source, false, false, item.filter)
+      else
+        -- A separate garment panel already follows this skeletal leader.
+        item.inset = follower(s, source, item.asset, true, item.filter)
+        item.inset.bUseAttachParentBound = true
+      end
+      if source ~= s.body and not item.inset:IsVisible() then item.inset:SetVisibility(true, false) end
     end
     failure = -6
     if not find(hidden, source) then
@@ -571,7 +618,7 @@ local function syncParts(s, parts)
     if not item.shadow:IsVisible() then item.shadow:SetVisibility(true, false) end
     count = count + 1
   end
-  if headShadows then appearance(s.pose, s.body, false, true) end
+  appearance(s.pose, s.body, false, true)
   s.parts, s.count = parts, count
 end
 
@@ -580,29 +627,22 @@ local function build(s, parts)
   local body = s.body
   s.source = leader(body)
   assert(s.source:IsA(UE.USkeletalMeshComponent.StaticClass()) and s.source:GetOwner() == s.actor)
+  -- Keep the ID stable across outfit changes and late group assignment.
+  local id = body.ShadowGroupId
+  if id == 0 then id = s.source.ShadowGroupId end
+  s.shadowGroup = 10000 + math.max(0, id)
+  s.viewGroup = s.shadowGroup + 10000
   s.rig = s.source:GetSkinnedAsset()
   assert(valid(s.rig))
   s.timing = {}
   fullRate(s.source, s.timing)
-  s.pose = spawn(s, UE.UPoseableMeshComponent, body, false)
-  fullRate(s.pose, {})
-  s.pose:AddTickPrerequisiteComponent(s.source)
   s.asset = parts[body].asset
-  s.pose:SetSkinnedAssetAndUpdate(s.asset, true)
-  assert(s.pose:GetSkinnedAsset() == s.asset)
+  s.pose = poseableBody(s, false)
   s.cut = s.pose:GetBoneIndex("neck_01") >= 0 and "neck_01" or "head"
   assert(s.pose:GetBoneIndex(s.cut) >= 0)
   s.scale = UE.FVector(0.001, 0.001, 0.001)
   s.branches, s.transforms = neckBranches(s), {}
   s.componentSpace = UE.ERelativeTransformSpace and UE.ERelativeTransformSpace.RTS_Component
-  failure = -4
-  pose(s)
-  local scale = s.pose:GetBoneScaleByName(s.cut, UE.EBoneSpaces.ComponentSpace)
-  assert(scale and math.abs(scale.Z) < 0.01)
-  -- Use the full player's bounds even when the neck is trimmed.
-  s.pose.bUseAttachParentBound = true
-  syncParts(s, parts)
-  s.pose:SetVisibility(true, false)
 end
 
 local function refresh(name, controllerName, riding)
@@ -612,21 +652,37 @@ local function refresh(name, controllerName, riding)
   local hidden = pc.HiddenPrimitiveComponents
   assert(hidden and hidden:Length() >= 0)
   failure = -2
-  local body, parts = collect(actor, hidden)
+  local body, parts, avatar = collect(actor, hidden)
   local s = current
   if s and actor == s.actor and pc == s.controller and body == s.body and leader(body) == s.source
       and s.asset == parts[body].asset and valid(s.pose) then
     -- A state change can restore the game's idle animation budget.
     fullRate(s.source, s.timing)
-    syncParts(s, parts)
-    return false
+    if s.parked then
+      for _,copy in ipairs(s.copies) do
+        if valid(copy) and s.created[copy].shadow then copy:SetCastShadow(true) end
+      end
+      s.parked = nil
+    end
+  else
+    failure = -7
+    assert(release())
+    current = {actor=actor, controller=pc, name=name, controllerName=controllerName, body=body,
+      parts={}, created={}, copies={}, excluded={}, count=0}
+    build(current, parts)
   end
-  failure = -7
-  assert(release())
-  current = {actor=actor, controller=pc, name=name, controllerName=controllerName, body=body,
-    parts={}, created={}, copies={}, excluded={}, count=0}
-  build(current, parts)
-  return true
+  current.avatar = avatar
+  syncParts(current, parts)
+  current.hiddenCount = hidden:Length()
+end
+
+-- Don't submit a new view or shadow in its reference pose, even for
+-- the first frame after switching from a different self-shadow mode.
+local function showBody(mesh, cut)
+  if not mesh or mesh:IsVisible() then return end
+  local scale = mesh:GetBoneScaleByName(cut, UE.EBoneSpaces.ComponentSpace)
+  assert(scale and math.abs(scale.Z) < 0.01)
+  mesh:SetVisibility(true, false)
 end
 
 local function sync(name, controllerName, dt, riding)
@@ -640,16 +696,19 @@ local function sync(name, controllerName, dt, riding)
   end
   if s then
     s.cooldown = s.cooldown - dt
-    if s.cooldown > 0 then
+    if s.cooldown > 0 and not s.parked and valid(s.avatar)
+        and s.controller.HiddenPrimitiveComponents:Length() == s.hiddenCount
+        and (s.avatar:GetSkeletalMeshPartComponent("MainBody") or s.actor.Mesh) == s.body then
       failure = -4
       pose(s)
       return
     end
   end
-  if not refresh(name, controllerName, riding) then
-    failure = -4
-    pose(current)
-  end
+  refresh(name, controllerName, riding)
+  failure = -4
+  pose(current)
+  showBody(current.parts[current.body].inset, current.cut)
+  showBody(current.pose, current.cut)
   current.cooldown = 0.25
 end
 
@@ -665,8 +724,54 @@ local function unsubscribe()
   if id then pcall(input.UnRegisterOnInputStateChanged, input, id) end
 end
 
-local previousState
+-- Keep a single inactive set for quick camera reversals. Restore native
+-- visibility and animation immediately, then retire it after a short idle.
+local function park(dt)
+  local s = current
+  if not s then return end
+  if s.releasing or not valid(s.actor) or not valid(s.controller) or not valid(s.body) then
+    release()
+  elseif not s.parked then
+    restore(s)
+    restoreRate(s)
+    s.timing, s.parked, s.cooldown = {}, 3, 0
+    for _,copy in ipairs(s.copies) do
+      if valid(copy) then
+        copy:SetVisibility(false, false)
+        if s.created[copy].shadow then copy:SetCastShadow(false) end
+      end
+    end
+  else
+    s.parked = s.parked - dt
+    if s.parked <= 0 then release() end
+  end
+end
+
+local previousState, previousMount
+local grace = 0
+local function bridge(name, controllerName, dt)
+  grace = grace - dt
+  local s = current
+  if not s or s.parked or s.releasing or grace <= 0 or not valid(s.actor) or not valid(s.controller)
+      or not valid(s.body) or not valid(s.source) or s.body:GetSkinnedAsset() ~= s.asset
+      or s.source:GetSkinnedAsset() ~= s.rig or (name ~= 1 and (name ~= s.name or controllerName ~= s.controllerName))
+      or UE.UGameplayStatics.GetPlayerController(_SP.GetWorld(),0) ~= s.controller then return false end
+  -- The game may clear the camera exclusions before publishing the rider.
+  local hidden = s.controller.HiddenPrimitiveComponents
+  for source in pairs(s.excluded) do
+    if valid(source) and not find(hidden,source) then hidden:Add(source) end
+  end
+  s.cooldown = 0
+  pose(s)
+  return true
+end
 local function update(name, controllerName, dt, shadows, mounted, sampled, input, state)
+  dt = type(dt) == "number" and dt > 0 and dt or 0.016
+  if name == -2 then
+    park(dt)
+    retry, grace = 0, 0
+    return
+  end
   if not sampled then input = _SP.ModuleManager:GetSubModule("InputSystem") end
   if name == 0 and input ~= observedInput then
     unsubscribe()
@@ -683,8 +788,8 @@ local function update(name, controllerName, dt, shadows, mounted, sampled, input
     menuMode = graphics and graphics._sessionLoadedFGMode or -1
   end
   if name == 0 then
-    if current then release() end
-    retry = 0
+    park(dt)
+    retry, grace = 0, 0
     gameplay(0, 0, menuMode)
     return
   end
@@ -697,23 +802,31 @@ local function update(name, controllerName, dt, shadows, mounted, sampled, input
   local focus = state and state == states.Focus
   local result = 0
   if type(name) ~= "string" or not (onFoot or riding or focus) then
-    if not release() then result = -7 end
+    -- Retain only the last verified rider during brief camera handoffs.
+    -- Menus and cinematics must still show the complete character.
+    if current and current.parked then
+      park(dt)
+    elseif state ~= states.UISystem and state ~= states.DramaState and bridge(name,controllerName,dt) then
+      result = current.count
+    elseif not release() then result = -7 end
     retry = 0
   else
-    dt = type(dt) == "number" and dt > 0 and dt or 0.016
     -- Possession and focus changes can rebuild the controller's hidden list.
-    if state ~= previousState or headShadows ~= shadows then
+    if state ~= previousState or mounted ~= previousMount or shadowMode ~= shadows then
       retry = 0
       if current then current.cooldown = 0 end
     end
-    previousState, headShadows = state, shadows
+    previousState, previousMount, shadowMode = state, mounted, shadows
     retry = retry - dt
     if retry <= 0 then
       if pcall(sync, name, controllerName, dt, mounted or riding) then
+        grace = 0.18
+        result = current.count
+      elseif (failure == -8 or failure == -2 or failure == -1) and bridge(name,controllerName,dt) then
         result = current.count
       else
         if not release() then failure = -7 end
-        retry = failure == -8 and 0.08 or 1
+        retry = failure == -8 and 0.08 or failure == -2 and 0.05 or 1
         result = failure
       end
     else
@@ -807,7 +920,7 @@ local function tick(_, dt)
   if not name then
     if current then release() end
     retry = 0
-  elseif not pcall(update, name, controllerName, dt, shadows ~= 0, mounted == 1, sampled, input, state) then
+  elseif not pcall(update, name, controllerName, dt, shadows, mounted == 1, sampled, input, state) then
     release()
     gameplay(0, -1, 0)
   end

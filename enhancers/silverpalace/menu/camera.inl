@@ -84,7 +84,7 @@ void DrawThirdPersonProfile(int edit) {
 }
 
 bool DrawCamera(reshade::api::effect_runtime*, const char* search) {
-    constexpr std::string_view keywords = "Camera dynamic walking jogging running combat cutscenes ultrawide side black bars Third person zoom range distance shoulder prevent sprint zoom unlock vertical camera angle pitch limits look up down view tilt framing use game camera in combat exploration First person first-person view FOV field of view height character head and neck shadows on body hair accessories Disable character dithering fade transparency player NPC Disable character outlines outline shader strength thickness Photo mode screenshots RenoDX SDR HDR PNG EXR";
+    constexpr std::string_view keywords = "Camera dynamic walking jogging running combat cutscenes ultrawide side black bars Third person zoom range distance shoulder prevent sprint zoom unlock vertical camera angle pitch limits look up down view tilt framing use game camera in combat exploration First person first-person view FOV field of view height character self-shadows self shadows body clothing full character head and neck shadows on body hair accessories Disable character dithering fade transparency player NPC Disable character outlines outline shader strength thickness Photo mode screenshots RenoDX SDR HDR PNG EXR";
     if (*search && std::search(keywords.begin(), keywords.end(), search, search + std::strlen(search),
         [](unsigned char a, unsigned char b) { return std::tolower(a) == std::tolower(b); }) == keywords.end()) return false;
     const std::lock_guard lock(probe::callback_mutex);
@@ -103,9 +103,12 @@ bool DrawCamera(reshade::api::effect_runtime*, const char* search) {
             view::next_check = 0;
         }
         if (first) ImGui::SetItemTooltip("Switch to the game's camera during combat and resume first person afterward.");
-        if (rats::ui::skin::SettingCheckbox("Head and neck shadows on body", &view::settings.head_shadows))
-            rats::config::Set(kConfigSection, camera::FirstPerson::shadows_key, view::settings.head_shadows);
-        ImGui::SetItemTooltip("Let the head, neck, hair and accessories cast shadows on your body and clothing. The full character always casts a ground shadow.");
+        static constexpr const char* shadow_modes[] = {"Off", "Body and clothing", "Full character"};
+        rats::ui::skin::SettingLabel("Self-shadows");
+        if (rats::ui::skin::SliderInt("##self_shadows", &view::settings.self_shadows, 0, 2,
+                shadow_modes[view::settings.self_shadows], ImGuiSliderFlags_NoInput | ImGuiSliderFlags_AlwaysClamp))
+            rats::config::Set(kConfigSection, camera::FirstPerson::shadows_key, view::settings.self_shadows);
+        ImGui::SetItemTooltip("Body and clothing excludes shadows from the head, neck, hair and headgear. Full character includes them. All three modes keep the complete ground shadow.");
         ImGui::PopID();
         rats::ui::skin::SettingLabel("Horizontal FOV");
         if (rats::ui::skin::SliderInt("##first_person_fov", &view::settings.fov, 60, 120, "%d°", ImGuiSliderFlags_AlwaysClamp)) {

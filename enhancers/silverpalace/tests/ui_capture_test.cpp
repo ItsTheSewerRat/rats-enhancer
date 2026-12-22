@@ -899,7 +899,13 @@ void CheckPlayerView() {
         assert(moving == jump);
     }
     silverpalace::camera::FirstPerson::Settings eyes{96};
-    assert(eyes.head_shadows && !eyes.UseGameCamera(true) && !eyes.UseGameCamera(std::nullopt));
+    assert(eyes.self_shadows == 2 && !eyes.UseGameCamera(true) && !eyes.UseGameCamera(std::nullopt));
+    eyes.self_shadows = -1;
+    eyes.Clamp();
+    assert(eyes.self_shadows == 0);
+    eyes.self_shadows = 3;
+    eyes.Clamp();
+    assert(eyes.self_shadows == 2);
     eyes.native_combat = true;
     assert(eyes.UseGameCamera(true) && eyes.UseGameCamera(std::nullopt) && !eyes.UseGameCamera(false));
     eyes.native_combat = false;

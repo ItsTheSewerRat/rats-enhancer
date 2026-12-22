@@ -56,7 +56,8 @@ ULONGLONG next_restore = 0;
 camera::FirstPerson::Settings settings;
 bool routed = false;
 bool NativeCombat() { return !routed && settings.native_combat; }
-thread_local bool mounted = false, look_active = false, head_shadows = true;
+thread_local bool mounted = false, look_active = false, body_requested = false;
+thread_local int self_shadows = 2;
 std::atomic<int> body_status{0};
 int last_body_status = 0;
 const char* BodyIssue(int code) {
@@ -84,7 +85,11 @@ std::string status = "Off";
 void Load(const char* section) {
     rats::config::Get(section, camera::FirstPerson::key, enabled);
     rats::config::Get(section, camera::FirstPerson::fov_key, settings.fov);
-    rats::config::Get(section, camera::FirstPerson::shadows_key, settings.head_shadows);
+    if (!rats::config::Get(section, camera::FirstPerson::shadows_key, settings.self_shadows)) {
+        bool legacy = true;
+        rats::config::Get(section, "Camera.FirstPerson.HairAccessoryShadows", legacy);
+        settings.self_shadows = legacy ? 2 : 1;
+    }
     rats::config::Get(section, camera::FirstPerson::combat_key, settings.native_combat);
     settings.Clamp();
 }
@@ -202,13 +207,14 @@ bool Prepare(ULONGLONG now, bool warming, const camera::PlayerView::Mount* ride 
 
 void Tick(bool running) {
     const auto now = GetTickCount64();
-    head_shadows = settings.head_shadows;
+    self_shadows = settings.self_shadows;
     // Keep polling the live role even while the first-person profile is detached.
     const bool observe = running && (enabled || routed) && NativeCombat() && session && session->Done() && session->CameraCurrent();
     if (observe) ObserveCombat(*session, now);
     const bool suspended = observe && settings.UseGameCamera(combat);
     const bool requested = running && (enabled || routed) && !suspended;
     const char* inactive = !suspended ? "Off" : combat ? "Game camera in combat" : "Waiting for combat state";
+    body_requested = requested;
     if (!requested) dismount_until = 0;
     if (!previous.empty() && session && session->Done() && (!running || now >= next_restore)) {
         std::erase_if(previous, [&](auto& old) { return old.Restore(*session); });
