@@ -746,6 +746,7 @@ inline void DropdownArrow(float x, float y, float r) {
 inline bool BeginCombo(const char* id, const char* label) {
     if (!current) return ImGui::BeginCombo(id,label);
     const float h = ImGui::GetFrameHeight(), w = ImGui::CalcItemWidth();
+    if (!ImGui::IsRectVisible({w,h})) return ImGui::BeginCombo(id,label);
     const Label value(label,false,ImGui::GetFontSize());
     const bool lettering = value.Fits(w-h*1.5f);
     if (!lettering && ImGui::CalcTextSize(label).x + h*1.5f > w) return ImGui::BeginCombo(id,label);

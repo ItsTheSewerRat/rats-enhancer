@@ -156,7 +156,7 @@ bool DrawCamera(reshade::api::effect_runtime*, const char* search) {
                 const bool active = previous == i + start;
                 if (skin::Button(labels[i + start], {width, ImGui::GetFrameHeight()*1.15f},
                                  active ? skin::SelectedTab : skin::Tab)) *selected = i + start;
-                if (active) {
+                if (active && ImGui::IsItemVisible()) {
                     const auto end = ImGui::GetItemRectMax();
                     ImGui::GetWindowDrawList()->AddLine({ImGui::GetItemRectMin().x, end.y}, end,
                         ImGui::GetColorU32(skin::current ? skin::current->accent : ImGui::GetStyleColorVec4(ImGuiCol_CheckMark)), 2.f);

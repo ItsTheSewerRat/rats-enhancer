@@ -176,6 +176,21 @@ int main() {
                 assert(ImGui::GetItemRectSize().x <= rowWidth);
                 assert(ImGui::GetItemRectSize().y <= ImGui::GetFrameHeight());
             }
+            // Clipped CVars still occupy layout space without submitting themed graphics.
+            ImGui::Dummy({1, 600});
+            const float top = ImGui::GetCursorScreenPos().y;
+            const int vertices = ImGui::GetWindowDrawList()->VtxBuffer.Size;
+            ImGui::SetNextItemWidth(120);
+            assert(!skin::BeginCombo("##offscreen", "High"));
+            assert(ImGui::GetCursorScreenPos().y > top);
+            float preview = .5f;
+            for (const auto& entry : rats::overlay::detail::drawings) {
+                ImGui::PushID(entry.name);
+                entry.Paint(ImGui::GetCursorScreenPos(),{120,24});
+                entry.Draw(entry.example,120,&preview,0,1);
+                ImGui::PopID();
+            }
+            assert(ImGui::GetWindowDrawList()->VtxBuffer.Size == vertices);
         }
         assert(!skin::current && ImGui::GetStyle().FrameBorderSize == before.FrameBorderSize);
         assert(std::memcmp(before.Colors, ImGui::GetStyle().Colors, sizeof(before.Colors)) == 0);

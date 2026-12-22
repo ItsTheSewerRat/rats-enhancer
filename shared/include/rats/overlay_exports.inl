@@ -60,6 +60,8 @@ struct Drawing {
 
     bool Paint(ImVec2 p, ImVec2 size) const {
         using namespace skin;
+        if (glyph == Glyph::None && (slot == Count || slot == Check || slot == Checked)) return false;
+        if (!ImGui::IsRectVisible(p,{p.x+size.x,p.y+size.y})) return true;
         const float side = std::min(size.x,size.y);
         const float x = p.x+size.x*.5f, y = p.y+size.y*.5f;
         if (glyph == Glyph::Reset || glyph == Glyph::Configure || glyph == Glyph::Delete)
@@ -67,7 +69,6 @@ struct Drawing {
         else if (glyph != Glyph::None) TabIcon(glyph,x,y,side*.36f);
         else if (slot == Halo) SelectionHalo(x,y,side*.48f);
         else if (slot == Arrow) DropdownArrow(x,y,side*.22f);
-        else if (slot == Count || slot == Check || slot == Checked) return false;
         else BackgroundAt(slot,p,size);
         return true;
     }
