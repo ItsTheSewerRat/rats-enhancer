@@ -63,6 +63,19 @@ int main() {
   assert(view.filtered==std::vector<size_t>{1});
   view.Filter("r.c",3,false);
   assert(view.filtered==std::vector<size_t>{2});
+  // An identical refresh can reuse the sort keys, but saved controls, type
+  // changes and a rename at the same row count must be visible immediately.
+  auto copy=std::make_shared<Rows>(*catalog.published);
+  view.Rebuild(copy,{"r.A"});
+  view.Filter("",0,false);
+  assert(view.rows==copy && view.filtered==std::vector<size_t>({0,2}));
+  auto changed=std::make_shared<Rows>(*copy);
+  (*changed)[0]={"r.Z",Kind::Boolean,true};
+  view.Rebuild(changed,{});
+  view.Filter("r.z",4,false);
+  assert(view.filtered==std::vector<size_t>{0});
+  view.Filter("",0,true);
+  assert(view.filtered==std::vector<size_t>{2});
   catalog.SetVisible({0});
   catalog.hover="r.C";
   catalog.Tick(source,owner,300);

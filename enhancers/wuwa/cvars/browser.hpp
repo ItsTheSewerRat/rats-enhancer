@@ -17,6 +17,7 @@ struct Row {
     std::string name;
     Kind kind{};
     bool read_only = false;
+    bool operator==(const Row&) const = default;
 };
 using Rows = std::vector<Row>;
 
@@ -32,6 +33,9 @@ struct Index {
     std::vector<std::string> keys;
     std::vector<size_t> sorted, available, filtered;
     void Rebuild(std::shared_ptr<const Rows> source, const std::vector<std::string>& settings) {
+        // Periodic registry refreshes usually reproduce the same ordered rows.
+        // Compare on the overlay thread before rebuilding the search and sort keys.
+        if (source && rows && source != rows && *source == *rows) rows = source;
         if (source != rows) {
             rows = std::move(source);
             keys.clear();

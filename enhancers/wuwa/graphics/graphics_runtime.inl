@@ -40,7 +40,7 @@ bool RuntimeNeeded() {
 wuwa::console::Binding graphics_console;
 bool graphics_console_checked=false;
 std::vector<lgui::Range> graphics_executable,graphics_readable;
-std::vector<wuwa::console::Variable> graphics_interfaces;
+std::unordered_map<uintptr_t,wuwa::console::Variable> graphics_interfaces;
 
 uintptr_t LookupGraphicsVariable(const wchar_t* name) {
   uintptr_t table=0;
@@ -56,20 +56,23 @@ bool BindGraphicsVariable(uintptr_t address,wuwa::console::Variable* binding) {
 uintptr_t FindGraphicsVariable(ConsoleGraphicsSetting* control) {
   const auto address=LookupGraphicsVariable(control->native_name.c_str());
   if(!address){control->status="Not registered";return 0;}
-  for(const auto& binding:graphics_interfaces)if(binding.address==address){control->kind=binding.kind;return address;}
+  if(const auto found=graphics_interfaces.find(address);found!=graphics_interfaces.end()){
+    control->kind=found->second.kind;
+    return address;
+  }
   wuwa::console::Variable binding;
   if(BindGraphicsVariable(address,&binding)) {
     control->kind=binding.kind;
-    graphics_interfaces.push_back(binding);
+    graphics_interfaces.emplace(address,binding);
     return address;
   }
   control->status="Unsupported native interface or value type";
   return 0;
 }
 const wuwa::console::Variable* GraphicsInterface(uintptr_t address,wuwa::console::Kind kind,uint32_t* flags) {
-  for(size_t i=0;i<graphics_interfaces.size();++i)if(graphics_interfaces[i].address==address && graphics_interfaces[i].kind==kind)
-    return wuwa::console::Validate(Read,graphics_interfaces[i],flags)?&graphics_interfaces[i]:nullptr;
-  return nullptr;
+  const auto found=graphics_interfaces.find(address);
+  if(found==graphics_interfaces.end() || found->second.kind!=kind)return nullptr;
+  return wuwa::console::Validate(Read,found->second,flags)?&found->second:nullptr;
 }
 template<class T> T GetConsoleNumber(const console::Variable& binding) {
   return reinterpret_cast<T(*)(uintptr_t)>(binding.getter)(binding.address);
