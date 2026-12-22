@@ -10,7 +10,7 @@ namespace WuWaEnhancer {
   internal static class UiExtras {
     private static Func<object, object> panelRoot, centerPanel, trackedView;
     private static Func<object, IDictionary> tracked;
-    private static Func<object> navigation;
+    private static Func<object> navigation,playtimeReminder;
     private static Func<object, IDictionary>[] keyMaps;
     private static Func<object, IntPtr> pointer;
     private static Type[] promptTypes;
@@ -52,6 +52,29 @@ namespace WuWaEnhancer {
       pointer = UiRoots.NativePointerReader(panel.GetMethod("GetRootItem").ReturnType);
       const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
       try {StoryUi.Build(manager);} catch {}
+      // The marquee view is shared with announcements. Match both the current
+      // model and the displayed message before exposing its visual root.
+      try {
+        var model=assembly.GetType("MarqueeModel",true);
+        var data=assembly.GetType("MarqueeData",true);
+        var view=assembly.GetType("MarqueeView",true);
+        var instance=E.Lambda<Func<object>>(E.Field(null,model.GetField("_Instance",BindingFlags.NonPublic|BindingFlags.Static))).Compile();
+        var current=Field<object>(model,"CurMarqueeInternal");
+        var client=Field<bool>(data,"IsClientMarquee");
+        var local=Field<bool>(data,"UseLocalTextKey");
+        var id=Field<string>(data,"Id");
+        var key=Field<string>(data,"LocalTextKey");
+        var displayed=Field<object>(view,"CurrentMarqueeData");
+        var getView=ViewReader(manager,view,"MarqueeView");
+        playtimeReminder=()=>{
+          var owner=instance();
+          var message=owner==null?null:current(owner);
+          if(message==null || !client(message) || !local(message) ||
+              id(message)!="HealthTip" || key(message)!="HealthyTips_text")return null;
+          var banner=getView();
+          return banner!=null && ReferenceEquals(displayed(banner),message)?panelRoot(banner):null;
+        };
+      } catch {playtimeReminder=null;}
       // Named component slots identify the controller icons, not their position.
       try {
         var pad=assembly.GetType("CSharpScript.Game.Module.BattleUi.Views.GamepadTopPanel",true);
@@ -141,6 +164,9 @@ namespace WuWaEnhancer {
       int count=StoryUi.Read(output,capacity);
       if(count<0)return -1;
       bool complete=true;
+      if(playtimeReminder!=null)try {
+        Add(output,capacity,ref count,playtimeReminder(),23);
+      } catch { } // A retired banner must not retain ownership of the next message.
       try {if(pad!=null)Add(output,capacity,ref count,panelRoot(pad),7);} catch {complete=false;}
       if(pad!=null && shortcuts!=null)for(int i=0;i<shortcuts.Length;++i)
         try {Add(output,capacity,ref count,shortcuts[i](pad),12+i);} catch {complete=false;}

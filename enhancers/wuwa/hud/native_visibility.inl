@@ -59,6 +59,7 @@ std::vector<HudControl> hud_controls{
     {"Echo Skill", {"@skill-action:Q"}},
     {"Resonance Liberation", {"@skill-action:R"}},
     {"Damage numbers", {"ScreenSpaceUIRoot/HudLayer/BattleViewUnitNode/UiItem_DamageView_Prefab"}},
+    {"Playtime reminder", {"@ui-action:23"}},
     {"User ID", {"ScreenSpaceUIRoot/LayerItem/BattleViewUnitNode/UiView_UID_Prefab"}},
     {"Ping / latency bars", {"ScreenSpaceUIRoot/LayerItem/BattleViewUnitNode/PC_UiView_Ping"}},
     {"Coordinates / date / quality", {"PnlPosition/PnlPos"}},

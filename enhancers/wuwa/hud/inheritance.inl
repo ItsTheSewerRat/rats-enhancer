@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Configuration and planning run under snapshot_mutex and callback_mutex.
 int HudMenuGroup(const HudControl& item) {
-  if(item.label=="Story buttons")return 8;
+  if(item.label=="Story buttons" || item.label=="Video skip button")return 8;
   if(item.label=="Story dialogue")return 9;
   if(item.label=="Controller camera prompts" || item.label=="Other controller prompts")return 8;
   if(item.paths.front().starts_with(kStoryHudRoot))return std::string_view(item.paths.front()).substr(kStoryHudRoot.size()).starts_with("PnlInfo/")?8:9;

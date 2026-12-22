@@ -68,7 +68,7 @@ void SkillBindingsTick() {
   static std::vector<wuwa::camera_motion::CombatUiEntry> next;
   next.clear();next.reserve(entries.size());
   {
-    for(int i=0;i<count;++i)if(entries[i].root && entries[i].action>=1 && entries[i].action<=21)next.push_back(entries[i]);
+    for(int i=0;i<count;++i)if(entries[i].root && entries[i].action>=1 && entries[i].action<=23)next.push_back(entries[i]);
     std::sort(next.begin(),next.end(),[](const auto& a,const auto& b){return a.root<b.root || (a.root==b.root && a.action<b.action);});
     next.erase(std::unique(next.begin(),next.end()),next.end());
     // Reject only the ambiguous root. One transitioning button must not drop
@@ -98,13 +98,13 @@ void SkillBindingsTick() {
     else if(path.starts_with(kStoryHudRoot))affected=(changed_actions&(15u<<18))!=0;
     else if(path.starts_with("@ui-action:")) {
       const auto action=std::strtoul(path.c_str()+11,nullptr,10);
-      if(action<=21)affected=(changed_actions&(1u<<action))!=0;
+      if(action<=23)affected=(changed_actions&(1u<<action))!=0;
       if(action==7)affected|=(changed_actions&((3u<<5)|(63u<<12)))!=0;
       if(action==11)affected|=(changed_actions&(1u<<19))!=0;
     }
     if(affected)group.binding_cache.clear();
   }
-  if((changed_actions&~((3u<<8)|(1u<<11)|(15u<<18)))==0)QueueStoryInheritance();
+  if((changed_actions&~((3u<<8)|(1u<<11)|(31u<<18)))==0)QueueStoryInheritance();
   else QueueInheritance();
 }
 bool SplitInheritedTarget(const HudTarget& root,const std::vector<HudTarget>& children,std::vector<HudTarget>* result,unsigned depth);

@@ -226,6 +226,7 @@ void LoadEnhancerProfile(int profile){
     if(!wuwa::hotkeys::Valid(whole_ui_hotkey))whole_ui_hotkey=0;
     rats::config::Get(kConfigSection,"UI.Enabled",ui_enabled);
     expand_windowed=true;
+    rats::config::Get(kConfigSection,"UI.HideMovementPrompt",hide_movement_prompt);
     rats::config::Get(kConfigSection,"Camera.NativeDuringCombat",camera_native_in_combat);
     rats::config::Get(kConfigSection,"Camera.GameCameraInCombat",camera_yield_scripted);
     rats::config::Get(kConfigSection,"Camera.OrbitEnabled",camera_orbit_enabled);
@@ -317,6 +318,7 @@ void InitializeSettings(){
     hud_controls.push_back({"Activity shortcut",{"@ui-action:16"}});
     hud_controls.push_back({"Other controller prompts",{"@ui-action:11"}});
     hud_controls.push_back({"Quest markers",{"@ui-action:10"}});
+    hud_controls.push_back({"Video skip button",{"@ui-action:22"}});
     for(const auto& rule:kStoryHudRules) {
       auto existing=std::find_if(hud_controls.begin(),hud_controls.end(),[&](const auto& group){return group.label==rule.label;});
       if(existing==hud_controls.end())hud_controls.push_back({rule.label,{std::string(kStoryHudRoot)+rule.path}});
@@ -497,7 +499,7 @@ void Draw(reshade::api::effect_runtime* runtime) {
     else if(enabled && strength!=100.f && !wuwa::outline_strength::installed.load())ImGui::TextDisabled("%s",i18n::Tr("Applying..."));
 
   }
-  bool any=matches("Hide UI Hotkey");
+  bool any=matches("Hide UI Hotkey Hide walk/run notification movement prompt") || matches("Walk/run notification") || matches("System HUD");
   for(const auto& group:hud_controls)any|=matches("UI Visibility Auto-Hide "+group.label);
   if((page==1 && !search[0]) || (search[0] && (matches("Overlay appearance") || matches("Use WuWa theme") ||
      matches("Header artwork") || matches("Asset browser")))){
@@ -525,6 +527,7 @@ void Draw(reshade::api::effect_runtime* runtime) {
     controls.draw_widgets=DrawHudEditor;
     controls.reset=[](){const std::lock_guard lock(probe::callback_mutex);
       for(auto& item:hud_controls){item.configured={};item.override_group=false;item.hotkey=0;item.hotkey_override=-1;SaveUiRule(item);}
+      hide_movement_prompt=false;rats::config::Set(kConfigSection,"UI.HideMovementPrompt",false);
       whole_ui_hidden=false;whole_ui_hotkey=0;hotkey_capture.Cancel();SaveWholeUiSettings();QueueInheritance();};
     rats::ui::DrawVisibilityMenu(controls);
   }

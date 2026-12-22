@@ -7,6 +7,8 @@ using E = System.Linq.Expressions.Expression;
 namespace WuWaEnhancer {
   internal static class StoryUi {
     private static Func<object>[] views;
+    private static Func<object> video;
+    private static Func<object,object> videoSkip;
     private static Func<object,object>[][] items;
     private static Func<object,IntPtr> pointer;
     private static Func<object,string> buttonTag;
@@ -33,17 +35,21 @@ namespace WuWaEnhancer {
     internal static void Build(Type manager) {
       var assembly=manager.Assembly;
       pointer=UiRoots.NativePointerReader(assembly.GetType("CSharpScript.Game.Ui.UiPanelBase",true).GetMethod("GetRootItem").ReturnType);
-      var getView=manager.GetMethod("GetViewByName",Members);
-      var viewName=getView.GetParameters()[0].ParameterType;
-      var instance=manager.GetField("_instance",BindingFlags.Static|BindingFlags.NonPublic);
+      try {
+        var type=assembly.GetType("VideoView",true);
+        var field=type.GetField("SkipButton",Members);
+        if(field.FieldType.FullName=="UnrealEngine.UUIButtonComponent") {
+          var root=RootReader(field.FieldType);
+          var value=E.Parameter(typeof(object));
+          var button=E.Lambda<Func<object,object>>(E.Convert(E.Field(E.Convert(value,type),field),typeof(object)),value).Compile();
+          videoSkip=v=>{var b=button(v);return b==null?null:root(b);};
+          video=UiExtras.ViewReader(manager,type,"VideoView");
+        }
+      } catch {video=null;}
       views=new Func<object>[2];items=new Func<object,object>[2][];
       for(int n=0;n<2;++n)try {
         var type=assembly.GetType(n==0?"CSharpScript.Game.Module.Plot.PlotView.PlotView":"PlotSubtitleView",true);
-        var named=viewName.GetField(n==0?"PlotView":"PlotSubtitleView",BindingFlags.Static|BindingFlags.Public);
-        var owner=E.Variable(manager);
-        views[n]=E.Lambda<Func<object>>(E.Block(new[]{owner},E.Assign(owner,E.Field(null,instance)),
-            E.Condition(E.Equal(owner,E.Constant(null,manager)),E.Constant(null,typeof(object)),
-                E.Convert(E.TypeAs(E.Call(owner,getView,E.Constant(named.GetValue(null),viewName)),type),typeof(object))))).Compile();
+        views[n]=UiExtras.ViewReader(manager,type,n==0?"PlotView":"PlotSubtitleView");
         var child=type.GetNestedType("EPlotChildCom",BindingFlags.NonPublic);
         var names=new[]{"BtnSkip","BtnAuto","BtnHide","BtnReview","AutoSelectText"};
         var readers=new Func<object,object>[5];
@@ -94,6 +100,18 @@ namespace WuWaEnhancer {
           Marshal.WriteInt32(output,count*32+8,i==4?19:18+i);++count;
         }
       } catch {return -1;}
+      // VideoView is separate from PlotView. Only expose the skip component,
+      // never the video canvas, player or the skip action itself.
+      if(video!=null)try {
+        var view=video();
+        var root=view==null?null:videoSkip(view);
+        var address=root==null?IntPtr.Zero:pointer(root);
+        if(address!=IntPtr.Zero) {
+          if(count>=capacity)return -1;
+          Marshal.WriteIntPtr(output,count*32,address);
+          Marshal.WriteInt32(output,count*32+8,22);++count;
+        }
+      } catch {} // A retiring video must not invalidate unrelated story controls.
       return count;
     }
     internal static int PromptAction(object component) {

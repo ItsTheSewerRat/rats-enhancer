@@ -2,13 +2,15 @@
 void DrawHudEditor() {
   namespace widgets = rats::ui::widgets;
   static widgets::MenuState menu;
-  static const std::vector<const char*> groups={"Minimap","Quest Log","Map Buttons","Menu Buttons","Combat HUD","Team List","Chat","Connection / Account","Story Buttons","Story Dialogue"};
+  static const std::vector<const char*> groups={"Minimap","Quest Log","Map Buttons","Menu Buttons","Combat HUD","Team List","Chat","System HUD","Story Buttons","Story Dialogue"};
   std::vector<widgets::MenuRow> rows;
   std::vector<uint32_t> hotkeys;
-  bool applying=false;
+  bool applying=false,hide_prompt=false,prompt_failed=false;
   {
     const std::lock_guard lock(probe::callback_mutex);
-    rows.reserve(hud_controls.size()); hotkeys.reserve(hud_controls.size());
+    hide_prompt=hide_movement_prompt;
+    prompt_failed=camera_motion_binding.fade_checked && (!camera_motion_binding.presentation || (presentation_failed&2));
+    rows.reserve(hud_controls.size()+1); hotkeys.reserve(hud_controls.size());
     applying=inheritance_pending;
     for(const auto& item:hud_controls) {
       const int group=HudMenuGroup(item);
@@ -26,10 +28,21 @@ void DrawHudEditor() {
       hotkeys.push_back(item.hotkey);
     }
   }
+  // The movement notification has an event listener instead of a persistent widget.
+  const int movement=static_cast<int>(rows.size());
+  rows.push_back({"UI.HideMovementPrompt","Walk/run notification",7,
+    {.mode=hide_prompt ? 1 : 0},0,false,true,!prompt_failed,hide_prompt,nullptr,false});
+  ImGui::Spacing();
   for(auto& row:rows)if(row.defaults)for(const auto& child:rows)
-    if(&child!=&row && child.group==row.group && child.available){row.available=true;row.hidden&=child.hidden;}
+    if(&child!=&row && child.group==row.group && child.inheritable && child.available){row.available=true;row.hidden&=child.hidden;}
   widgets::DrawMenu(&menu,groups,&rows,[&](int index,bool inheritance) {
     const std::lock_guard lock(probe::callback_mutex);
+    if(index==movement) {
+      hide_movement_prompt=rows[index].rule.mode==1;
+      rows[index].hidden=hide_movement_prompt;
+      rats::config::Set(kConfigSection,"UI.HideMovementPrompt",hide_movement_prompt);
+      return;
+    }
     auto& live=hud_controls[index]; auto& row=rows[index];
     if(inheritance) {
       if(row.independent)live.configured=EffectiveRule(live);
@@ -40,5 +53,11 @@ void DrawHudEditor() {
       PrepareUiRule(&live,row.rule.mode);
     }
     row.status="Applying...";
-  },[&](int index){DrawHotkeyBinding(index,hotkeys[index]);},i18n::Tr,i18n::Label);
+  },[&](int index){
+    if(index==movement) {
+      ImGui::SetItemTooltip("%s",i18n::Tr("Hide the message when switching between walking and running."));
+      return;
+    }
+    DrawHotkeyBinding(index,hotkeys[index]);
+  },i18n::Tr,i18n::Label);
 }
