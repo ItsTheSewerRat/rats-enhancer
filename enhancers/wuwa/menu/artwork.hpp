@@ -12,25 +12,47 @@ struct Header { const char* name; const char* id; };
 inline constexpr Header headers[]{
     {"Automatic", "automatic"}, {"Resonance", "resonance"}, {"Wuthering Waves", "library_panorama"},
     {"Rovers", "rovers"}, {"Montelli", "montelli"}, {"Black Shores", "black_shores"},
-    {"Tides", "tides"}, {"Light", "light"},
-    {"4.0 events", "events_40"}, {"4.0 landscapes", "landscapes_40"}, {"4.0 journey", "journey_40"},
-    {"Loading screen", "loading_screen"}
+    {"Cantarella", "tides"}, {"Cartethyia", "light"},
+    {"Homebound, Into Twilight, Scars and All (Anna & Lucielle)", "cast_40"},
+    {"Homebound, Into Twilight, Scars and All (Split)", "cast_40_split"},
+    {"Homebound, Into Twilight, Scars and All (Rovers)", "cast_40_rovers"}
 };
-inline constexpr int default_header = 0, first_live = 8;
-inline constexpr int width = 1024, height = 224, footer = (first_live-1)*height;
-inline constexpr int backdrop_top = footer+128, atlas_height = backdrop_top+height;
+inline constexpr int default_header=0, cast_header=8, split_header=9, rovers_header=10, header_count=int(std::size(headers));
+inline constexpr bool CastHeader(int i) { return i==cast_header || i==split_header || i==rovers_header; }
+inline constexpr bool ValidHeader(int i) { return i>=0 && i<header_count; }
+inline constexpr int width = 1024, height = 320, cast_top = (cast_header-1)*height, footer = cast_top+608;
+inline constexpr int title_top=footer+128, cell=skin::Lettering::cell, columns=width/cell;
+inline constexpr int title_rows=(95+columns-1)/columns;
+inline constexpr int backdrop_top=title_top+title_rows*cell, atlas_height=backdrop_top+height;
+inline constexpr int tracking=7;
+inline int TitleGlyph(unsigned char c) {
+    if (c<32 || c>126) return -1;
+    return (c>='a' && c<='z' ? c-'a'+'A' : c)-32;
+}
+inline int TitleWidth(const skin::Lettering& face, std::string_view text) {
+    int length=-tracking;
+    for (unsigned char c : text) {
+        const int index=TitleGlyph(c);
+        if (index<0 || !face.advance[index]) return 0;
+        length+=face.advance[index]+tracking;
+    }
+    return std::max(0,length);
+}
 
-struct Icon { const char* name; skin::Slot slot; Glyph glyph; };
+struct Icon { const char* name; skin::Slot slot; Glyph glyph; std::string_view alternate{}; };
 inline constexpr Icon icons[]{
-    {"FightIconGuide", skin::Emblem, Glyph::Compass},
-    {"FightIconPhoneSystem", skin::Tab, Glyph::Eye},
-    {"FightIconPaizhao", skin::Action, Glyph::Camera},
-    {"FightIconTime", skin::Track, Glyph::Sound}
+    {"FuncIconSetup", skin::Emblem, Glyph::Compass, "FightIconGuide"},
+    {"ComIconEye", skin::Tab, Glyph::Eye, "FightIconPhoneSystem"},
+    {"ItemTabMenuIcon_Palette", skin::SelectedTab, Glyph::Display},
+    {"FuncIconTime", skin::Track, Glyph::Sound, "FightIconTime"},
+    {"ItemTabMenuIcon_Parameter", skin::Check, Glyph::Sliders},
+    {"FuncIconPaizhao", skin::Action, Glyph::Camera, "FightIconPaizhao"},
+    {"SETanjian", skin::HoverTab, Glyph::Input}
 };
 // Slots here index the upload cache only. Never paint a square HUD icon as a button background.
-inline constexpr skin::Slot scenes[]{skin::Banner, skin::Wallpaper, skin::Rail, skin::Section};
 inline skin::Match Identify(std::string_view label, const skin::Image& image) {
     if (label.empty()) return {};
+    if (label.starts_with("Texture2D ")) label.remove_prefix(10);
     auto leaf = label.substr(label.find_last_of("/\\") + 1);
     leaf = leaf.substr(0, leaf.find_first_of(".' ("));
     if (image.width == image.height && image.width >= 32 && image.width <= 512) {
@@ -38,24 +60,11 @@ inline skin::Match Identify(std::string_view label, const skin::Image& image) {
         else if (leaf.starts_with("T_")) leaf.remove_prefix(2);
         else return {};
         if (leaf.ends_with("_UI")) leaf.remove_suffix(3);
-        for (const auto& icon : icons) if (leaf == icon.name) return {icon.slot,100};
-    }
-    if (image.width < 768 || image.width > 2560 || image.height < 320 ||
-        image.width*2 < image.height*3 || image.width > image.height*3) return {};
-    // Short leaf names are reused across patches. Require the complete preview directory.
-    const bool phase_b = label.find("/Preview40B/") != label.npos;
-    if (phase_b || label.find("/Preview40A/") != label.npos) {
-        constexpr std::string_view prefixes[]{"T_ActivityBg_", "T_MapBg_", "T_JourneyBg"};
-        for (size_t i = 0; i < std::size(prefixes); ++i) {
-            const auto prefix = prefixes[i];
-            if (leaf.starts_with(prefix) && leaf.size() == prefix.size()+2 &&
-                leaf[prefix.size()] == '0' && leaf.back() >= '1' && leaf.back() <= '9')
-                return {scenes[i],phase_b ? 100u : 90u};
+        for (const auto& icon : icons) {
+            if (leaf == icon.name) return {icon.slot,100};
+            if (!leaf.empty() && leaf == icon.alternate) return {icon.slot,80};
         }
     }
-    if (leaf == "T_Log_in_01_UI") return {scenes[3], 90};
-    if (leaf.starts_with("T_Bgloading") && label.find("/BgCg/Loading/") != label.npos)
-        return {scenes[3], 50};
     return {};
 }
 
@@ -66,8 +75,9 @@ inline skin::Sprite Region(ImTextureID texture, std::array<int,4> box) {
 struct Atlas {
     skin::Image image;
     skin::DisplayType type;
-    std::array<bool,first_live> present{};
-    bool logo = false;
+    std::array<bool,header_count> present{};
+    skin::Lettering title_face{};
+    bool logo = false, signature = false;
     bool anna = false;
     uint8_t* Pixel(int x, int y) { return image.pixels.data() + image.pitch*y + x*4; }
 
@@ -99,8 +109,7 @@ struct Atlas {
                 p[3]=255;
             }
         }
-        // Keep the header opaque. Fade the panel copy to transparent at both
-        // edges before upload so the window tint continues through the strip.
+        // Keep the faded resonance strip available to consumers of the overlay API.
         for (int y=0; y<height; ++y) {
             const float t=std::min(1.f,std::min(y,height-1-y)/(height*.36f));
             const auto alpha=static_cast<uint8_t>(255.f*t*t*(3.f-2.f*t)+.5f);
@@ -110,42 +119,62 @@ struct Atlas {
         }
         present[1]=true;
         // Typeset the game title from the private display atlas. Leave ReShade's fonts alone.
-        type.Load(L"Segoe UI", L"Bahnschrift");
+        type.Load(L"Segoe UI Semibold", L"Trebuchet MS");
         if (type.atlas.pixels.empty()) return;
-        constexpr std::string_view title = "WUTHERING WAVES";
-        int pen = 256;
-        for (char c : title) pen -= (type.faces[1].advance[c-32]+2)/2;
-        for (char c : title) {
-            const int index = c-32, advance = type.faces[1].advance[index];
-            const int u = (index%32)*48, v = (index/32+3)*48;
-            for (int y=0; y<48; ++y) for (int x=0; x<48; ++x) {
-                const int dest = pen + x + advance/2 - 24;
-                if (dest < 0 || dest >= 512) continue;
-                auto* pixel = Pixel(dest,footer+40+y);
-                pixel[0]=193; pixel[1]=228; pixel[2]=248;
-                pixel[3]=std::max(pixel[3],type.atlas.pixels[(v+y)*type.atlas.pitch+(u+x)*4+3]);
+        const auto stamp=[&](const skin::DisplayType& font,std::string_view text,int center,int room,int tracking) {
+            if (font.atlas.pixels.empty()) return false;
+            const auto& advances=font.faces[1].advance;
+            int length=-tracking;
+            for (char c : text) {
+                if (!advances[c-32]) return false;
+                length+=advances[c-32]+tracking;
             }
-            pen+=advance+2;
+            if (length>room) return false;
+            int pen=center-length/2;
+            for (char c : text) {
+                const int index=c-32, advance=advances[index];
+                const int u=(index%32)*48, v=(index/32+3)*48;
+                for (int y=0;y<48;++y) for (int x=0;x<48;++x) {
+                    const int dest=pen+x+advance/2-24;
+                    if (dest<center-room/2 || dest>=center+room/2) continue;
+                    auto* pixel=Pixel(dest,footer+40+y);
+                    pixel[0]=214; pixel[1]=241; pixel[2]=255;
+                    pixel[3]=std::max(pixel[3],font.atlas.pixels[(v+y)*font.atlas.pitch+(u+x)*4+3]);
+                }
+                pen+=advance+tracking;
+            }
+            return true;
+        };
+        stamp(type,"WUTHERING WAVES",256,428,2);
+        skin::DisplayType lettering;
+        lettering.Load(L"Segoe UI", L"Constantia");
+        signature=stamp(lettering,"ENHANCER",896,256,tracking);
+        if (!signature) return;
+        // Reuse the signature font for dynamic tab names. Store the cells in
+        // the existing texture so drawing a tab requires no new GPU resources.
+        title_face=lettering.faces[1];
+        for (int i=0;i<int(title_face.advance.size());++i) {
+            const int u=i%skin::Lettering::columns*cell;
+            const int v=(i/skin::Lettering::columns+skin::Lettering::rows)*cell;
+            for (int y=0;y<cell;++y)
+                std::memcpy(Pixel(i%columns*cell,title_top+i/columns*cell+y),
+                            lettering.atlas.pixels.data()+(v+y)*lettering.atlas.pitch+u*4,cell*4);
         }
     }
     skin::Sprite Artwork(ImTextureID texture, int index) const {
-        if (index<=0 || index>=first_live || !present[index]) return {};
+        if (CastHeader(index)) index=cast_header;
+        if (index<=0 || !ValidHeader(index) || !present[index]) return {};
+        if (index==cast_header) return Region(texture,{0,cast_top,width,footer});
         return Region(texture,{0,(index-1)*height,width,index*height});
     }
-    void Illustrate(skin::Skin& theme, ImTextureID texture, int index,
-                    const std::array<skin::Sprite,std::size(scenes)>& live) const {
-        auto banner = Artwork(texture,index);
-        if (index >= first_live && index < int(std::size(headers))) banner=live[index-first_live];
-        if (!banner) {
-            for (size_t i=0; i<3 && !banner; ++i) banner=live[i];
-            if (!banner) banner=Artwork(texture,2);
-            if (!banner) banner=live[3];
-            for (int i=3; i<first_live && !banner; ++i) banner=Artwork(texture,i);
-            if (!banner) banner=Artwork(texture,1);
-        }
-        theme.panorama=banner;
+    void Illustrate(skin::Skin& theme, ImTextureID texture, int index) const {
+        auto banner=Artwork(texture,index);
+        if (!banner) banner=Artwork(texture,cast_header);
+        theme.panorama=banner ? banner : Artwork(texture,1);
         theme.trim=Artwork(texture,1);
         theme.backdrop=Region(texture,{0,backdrop_top,width,atlas_height});
+        theme.signature_face=title_face;
+        theme.signature=signature ? Region(texture,{768,footer+40,1024,footer+88}) : skin::Sprite{};
         theme.wordmark=logo ? Region(texture,{536,footer,766,footer+128}) :
                               Region(texture,{42,footer+38,470,footer+90});
         theme.framed=true;

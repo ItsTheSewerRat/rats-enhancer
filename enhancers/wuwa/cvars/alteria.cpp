@@ -2,7 +2,7 @@
 #include "alteria.hpp"
 #include <windows.h>
 #include <shlobj.h>
-#include <winhttp.h>
+#include "../http.hpp"
 #include <filesystem>
 #include <fstream>
 #include <mutex>
@@ -10,7 +10,6 @@
 namespace wuwa::alteria {
 namespace {
 namespace fs = std::filesystem;
-using Handle = std::unique_ptr<void, decltype(&WinHttpCloseHandle)>;
 std::mutex guard;
 Snapshot state;
 bool check = false;
@@ -61,27 +60,6 @@ bool Save(const fs::path& path, const std::string& sha, const Files& files) {
     return false;
 }
 
-bool Get(HINTERNET session, const wchar_t* host, const std::wstring& path, std::string& body,
-         ULONGLONG deadline, const wchar_t* headers = nullptr) {
-    Handle server(WinHttpConnect(session, host, INTERNET_DEFAULT_HTTPS_PORT, 0), WinHttpCloseHandle);
-    if (!server || GetTickCount64() >= deadline) return false;
-    Handle req(WinHttpOpenRequest(server.get(), L"GET", path.c_str(), nullptr, nullptr, nullptr, WINHTTP_FLAG_SECURE), WinHttpCloseHandle);
-    DWORD disabled = WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_AUTHENTICATION;
-    if (!req || !WinHttpSetOption(req.get(), WINHTTP_OPTION_DISABLE_FEATURE, &disabled, sizeof(disabled))
-        || !WinHttpSendRequest(req.get(), headers, headers ? DWORD(-1) : 0, nullptr, 0, 0, 0)
-        || !WinHttpReceiveResponse(req.get(), nullptr)) return false;
-    DWORD status = 0, bytes = sizeof(status);
-    if (!WinHttpQueryHeaders(req.get(), WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, nullptr, &status, &bytes, nullptr)
-        || status != 200) return false;
-    char buffer[8192];
-    for (;;) {
-        DWORD n = 0;
-        if (GetTickCount64() >= deadline || !WinHttpReadData(req.get(), buffer, sizeof(buffer), &n) || body.size()+n > limit) return false;
-        if (!n) return !body.empty();
-        body.append(buffer, n);
-    }
-}
-
 }
 
 const char* detail::Publish(Snapshot& next, Files files, const fs::path& path) {
@@ -101,11 +79,11 @@ const char* detail::Update(Snapshot& next, bool online, const fs::path& path) {
         next.pending_cache.reset();
     if (!next.library && !path.empty()) next.library = Load(path);
     if (!online) return next.library ? "Offline library" : "Bundled presets";
-    Handle session(WinHttpOpen(L"RatsEnhancer", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0), WinHttpCloseHandle);
+    http::Handle session(WinHttpOpen(L"RatsEnhancer", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0), WinHttpCloseHandle);
     const auto deadline = GetTickCount64() + 30000;
     std::string sha;
     if (!session || !WinHttpSetTimeouts(session.get(), 3000, 3000, 3000, 5000)
-        || !Get(session.get(), L"api.github.com", L"/repos/AlteriaX/WuWa-Configs/commits/main", sha, deadline,
+        || !http::Get(session.get(), L"api.github.com", L"/repos/AlteriaX/WuWa-Configs/commits/main", sha, limit, deadline,
                 L"Accept: application/vnd.github.sha\r\n") || !Revision(Trim(sha)))
         return "GitHub check failed. Latest version unknown.";
     next.latest = Trim(sha);
@@ -114,7 +92,7 @@ const char* detail::Update(Snapshot& next, bool online, const fs::path& path) {
     Files files;
     for (size_t i = 0; i < files.size(); ++i) {
         auto file = L"Config%20" + std::to_wstring(i+1) + L"/Engine.ini";
-        if (!Get(session.get(), L"raw.githubusercontent.com", root + file, files[i], deadline))
+        if (!http::Get(session.get(), L"raw.githubusercontent.com", root + file, files[i], limit, deadline))
             return "Download incomplete. Retry to update.";
     }
     return Publish(next, std::move(files), path);

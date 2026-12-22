@@ -293,7 +293,7 @@ bool DrawCVarEditor(const char* search) {
 
   static char filter[128]{};
   ImGui::SetNextItemWidth(-1);
-  ImGui::InputTextWithHint("##cvar_filter",i18n::Tr("Filter saved controls..."),filter,sizeof(filter));
+  rats::ui::skin::SearchField("##cvar_filter",i18n::Tr("Filter saved controls..."),filter,sizeof(filter));
   bool save=false;
   static bool arrange=false;
   if(rats::ui::skin::Button(i18n::Label("Sort")))ImGui::OpenPopup("cvar_sort");
@@ -566,7 +566,7 @@ bool DrawCVarEditor(const char* search) {
             static char linked_filter[192]{};
             if(ImGui::IsWindowAppearing()){linked_filter[0]=0;ImGui::SetKeyboardFocusHere();}
             ImGui::SetNextItemWidth(-1);
-            ImGui::InputTextWithHint("##linked_filter",i18n::Tr("Search CVars..."),linked_filter,sizeof(linked_filter));
+            rats::ui::skin::SearchField("##linked_filter",i18n::Tr("Search CVars..."),linked_filter,sizeof(linked_filter));
             ImGui::BeginChild("linked_candidates",ImVec2(0,ImGui::GetTextLineHeightWithSpacing()*10));
             bool found=false;
             for(size_t candidate=0;candidate<console_graphics_settings.size();++candidate) {

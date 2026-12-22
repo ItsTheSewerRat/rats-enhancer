@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT
+#include "settings_skin.inl"
+
 namespace appearance {
 namespace skin = rats::ui::skin;
 namespace api = reshade::api;
@@ -25,7 +27,7 @@ int PageArtwork(std::string_view name) {
     for (unsigned char c : name) hash = (hash ^ c) * 1099511628211ull;
     auto& page = page_headers.emplace_back(PageHeader{std::string(name),"Appearance.Header." + std::to_string(hash)});
     rats::config::Get(kPresetLibrarySection,page.key.c_str(),page.choice);
-    if (page.choice < 0 || page.choice >= int(std::size(artwork::headers))) page.choice = -1;
+    if (!artwork::ValidHeader(page.choice)) page.choice = -1;
     return page.choice < 0 ? header : page.choice;
 }
 
@@ -40,7 +42,7 @@ void Load(api::device*) {
     std::call_once(initialized, [] {
         rats::config::Get(kPresetLibrarySection, "Appearance.Enabled", enabled);
         rats::config::Get(kPresetLibrarySection, "Appearance.Header", header);
-        if (header < 0 || header >= int(std::size(artwork::headers))) header = artwork::default_header;
+        if (!artwork::ValidHeader(header)) header = artwork::default_header;
         int slot = 1;
         rats::config::Get(kPresetLibrarySection, "Enhancer.Preset", slot);
         if (enabled && slot) Configure();
@@ -48,7 +50,7 @@ void Load(api::device*) {
 }
 bool Copy(api::command_list* cmd, api::resource src, uint64_t offset, uint32_t w, uint32_t h,
           api::resource dst, uint32_t sub, const api::subresource_box* box) {
-    if (w == h ? (w < 32 || w > 512) : (w < 768 || w > 2560 || h < 320 || h*3 > w*2 || w > h*3)) return false;
+    if (w!=h || w<32 || w>512) return false;
     return uploads.Copy(cmd, src, offset, w, h, dst, sub, box);
 }
 
@@ -59,9 +61,11 @@ void ReleaseViews(api::effect_runtime* runtime) {
     }
 }
 
-inline constexpr skin::Skin palette{
-    .rim = {.82f,.72f,.51f,.72f}, .accent = {1.f,.87f,.56f,1.f}, .panel = {.038f,.055f,.077f,1.f},
-    .panel_opacity = .93f};
+inline constexpr auto palette = [] {
+    auto theme = settings::palette;
+    theme.decoration = &settings::decoration<artwork::cast_header>;
+    return theme;
+}();
 
 skin::Skin Prepare(api::effect_runtime* runtime, const char* page = rats::addon::name) {
     auto theme = palette;
@@ -72,7 +76,6 @@ skin::Skin Prepare(api::effect_runtime* runtime, const char* page = rats::addon:
     views->Refresh(runtime);
     auto* dev = runtime->get_device();
     theme.sprites[skin::Emblem] = {views->Get(dev), {0,0}, {1,1}, 1.f};
-    std::array<skin::Sprite, std::size(artwork::scenes)> live{};
     const auto matched = uploads.Selected();
     auto sprite = [&](skin::Slot slot) -> skin::Sprite {
         const auto& image = matched[slot];
@@ -80,13 +83,15 @@ skin::Skin Prepare(api::effect_runtime* runtime, const char* page = rats::addon:
         return {views->Get(dev, image.get()), {0,0}, {1,1}, float(image->width) / image->height};
     };
     for (const auto& icon : artwork::icons) theme.tab_icons[size_t(icon.glyph)] = sprite(icon.slot);
-    for (size_t i = 0; i < live.size(); ++i)
-        previews[artwork::first_live+i] = live[i] = sprite(artwork::scenes[i]);
     if (poster && poster->ready.load(std::memory_order_acquire)) {
         if (!poster->image.pixels.empty()) {
             const auto view = views->Get(dev, &poster->image);
-            for (int i = 1; i < artwork::first_live; ++i) previews[i] = poster->Artwork(view,i);
-            poster->Illustrate(theme, view, selected, live);
+            for (int i = 1; i < artwork::header_count; ++i) previews[i] = poster->Artwork(view,i);
+            poster->Illustrate(theme,view,selected);
+            if (selected==artwork::default_header || selected==artwork::split_header)
+                theme.decoration=&settings::decoration<artwork::split_header>;
+            else if (selected==artwork::rovers_header)
+                theme.decoration=&settings::decoration<artwork::rovers_header>;
             theme.atlas_region = [](ImTextureID, std::string_view id) -> skin::Sprite {
                 for (size_t i = 1; i < previews.size(); ++i)
                     if (id == artwork::headers[i].id) return previews[i];
@@ -116,11 +121,8 @@ bool Begin(const char* name, bool* open, ImGuiWindowFlags flags) {
         return panels.BeginTooltip(skin::current ? *skin::current : palette,begin_window,name,open,flags);
     const bool dock = visible_overlay && skin::HostPanels::IsDock(name);
     const bool page = visible_overlay && !dock && panels.IsPage(name,open,flags);
-    if (page) {
-        auto fill = palette.panel;
-        fill.w = palette.panel_opacity;
-        ImGui::PushStyleColor(ImGuiCol_WindowBg,fill);
-    }
+    // The themed surface supplies the tint. A second fill underneath makes it opaque.
+    if (page) ImGui::PushStyleColor(ImGuiCol_WindowBg,ImVec4(0,0,0,0));
     const bool visible = begin_window(name,open,flags);
     if (page) ImGui::PopStyleColor();
     if (dock) panels.Start(palette,name);
@@ -196,6 +198,14 @@ void Overlay(api::effect_runtime* runtime) {
         if (attempted) Disconnect();
         else ReleaseViews(runtime);
     }
+
+    static rats::ui::StartupUpdate notice;
+    if (notice.Finished()) return;
+    const auto* update=rats::updates::Available(rats::addon::slug,rats::addon::version);
+    if (!update || GetForegroundWindow()!=runtime->get_hwnd()) return;
+    const auto theme=active ? Prepare(runtime) : skin::Skin{};
+    const skin::Scope scope(active ? &theme : nullptr);
+    if (notice.Draw(update) && !hover_overlay_open.load()) runtime->block_input_next_frame();
 }
 
 void AssetBrowser(const skin::Skin& theme) {
@@ -257,6 +267,8 @@ void AssetBrowser(const skin::Skin& theme) {
         if (theme.atlas_region)
             for (const auto& item : artwork::headers)
                 preview(item.id,skin::ExportSprite(theme.atlas_region(theme.panorama.texture,item.id)));
+        for (const auto& entry : artwork::icons)
+            preview(entry.name,skin::ExportSprite(theme.tab_icons[size_t(entry.glyph)]));
         for (const auto& entry : textures) {
             preview(entry.name,assets.*entry.sprite);
         }
@@ -288,28 +300,36 @@ void Draw() {
     ImGui::TextUnformatted(i18n::Tr("Header artwork"));
     auto& choice = target ? page_headers[target-1].choice : header;
     ImGui::SetNextItemWidth(-1.f);
-    const auto name = [](int i) {
+    const auto name = [&](int i) -> const char* {
         if (i == 2 && previews[i] && poster && poster->anna) return i18n::Tr("Anna");
         return i18n::Tr(i < 0 ? "Use default" : artwork::headers[i].name);
     };
     if (skin::BeginCombo("##header_art", name(choice))) {
-        for (int i = target ? -1 : 0; i < int(std::size(artwork::headers)); ++i) {
-            if (i > 0 && !previews[i]) continue;
+        for (int i=target ? -1 : 0; i<artwork::header_count; ++i) {
+            if (i>0 && !previews[i]) continue;
             if (skin::ComboOption(name(i), i == choice)) {
                 choice = i;
                 rats::config::Set(kPresetLibrarySection, target ? page_headers[target-1].key.c_str() : "Appearance.Header", choice);
             }
             if (i > 0 && ImGui::BeginItemTooltip()) {
-                const auto& image = previews[i];
-                const float width = std::min(ImGui::GetFontSize()*24, ImGui::GetIO().DisplaySize.x*.7f);
-                ImGui::Image(ImTextureRef(image.texture),{width,width/image.aspect},image.begin,image.end);
+                const auto& image=previews[i];
+                if (image && image.aspect>0) {
+                    const float width=std::min(ImGui::GetFontSize()*24,ImGui::GetIO().DisplaySize.x*.7f);
+                    if (artwork::CastHeader(i)) {
+                        const auto pos=ImGui::GetCursorScreenPos();
+                        const float height=width/settings::CastAspect(image,i);
+                        ImGui::Dummy({width,height});
+                        settings::DrawCast(image,pos,{pos.x+width,pos.y+height},i);
+                    } else ImGui::Image(ImTextureRef(image.texture),{width,width/image.aspect},image.begin,image.end);
+                }
                 ImGui::EndTooltip();
             }
         }
         ImGui::EndCombo();
     }
-    if (choice > 0 && !previews[choice]) ImGui::TextDisabled("%s", i18n::Tr("Artwork unavailable. Using Automatic."));
-    ImGui::SetItemTooltip("%s", i18n::Tr("Automatic prefers 4.0 artwork when it loads. Other choices depend on installed assets."));
+    if (choice>0 && !previews[choice])
+        ImGui::TextDisabled("%s",i18n::Tr("Artwork unavailable. Using Automatic."));
+    ImGui::SetItemTooltip("%s", i18n::Tr("Automatic prefers 4.0 artwork. Other choices depend on installed assets."));
     if (skin::current) AssetBrowser(*skin::current);
 }
 } // namespace appearance

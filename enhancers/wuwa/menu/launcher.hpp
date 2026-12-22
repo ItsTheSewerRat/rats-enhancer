@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "artwork.hpp"
+#include "../http.hpp"
+#include <bcrypt.h>
 #include <filesystem>
 #include <fstream>
 #include <span>
@@ -97,6 +99,76 @@ inline fs::path Library() {
     return fs::path(path)/L"appcache/librarycache/3513350";
 }
 
+// Validate the exact 4.0 still before passing any downloaded or cached bytes to WIC.
+inline constexpr size_t cast_bytes=279580;
+inline bool IsCastArtwork(std::span<const uint8_t> data) {
+    constexpr std::array<uint8_t,32> expected{
+        0xc5,0x54,0x62,0x02,0x62,0xec,0x2a,0xc9,0xfc,0xcb,0x04,0xc1,0x9c,0xe3,0xf9,0xf4,
+        0x63,0x6f,0x09,0x35,0xe4,0xa0,0xb4,0xee,0x8a,0x7b,0x93,0x3d,0xe1,0x57,0x3c,0x09};
+    std::array<uint8_t,32> hash{};
+    return data.size()==cast_bytes &&
+        BCRYPT_SUCCESS(BCryptHash(BCRYPT_SHA256_ALG_HANDLE,nullptr,0,const_cast<PUCHAR>(data.data()),
+                                  ULONG(data.size()),hash.data(),ULONG(hash.size()))) && hash==expected;
+}
+
+inline bool DownloadCast(std::vector<uint8_t>& data) {
+    http::Handle session(WinHttpOpen(L"RatsEnhancer",WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+                                     nullptr,nullptr,0),WinHttpCloseHandle);
+    std::string body;
+    if (!session || !WinHttpSetTimeouts(session.get(),1500,1500,1500,2500) ||
+        !http::Get(session.get(),L"hw-pcdownload-qcloud.aki-game.net",
+            L"/launcher/game/50009/G153/google/assets/background/20261218/624ff87c4a9244b4a61c444a5d884fc7.webp",
+            body,cast_bytes,GetTickCount64()+6000) || body.size()!=cast_bytes) return false;
+    data.assign(body.begin(),body.end());
+    return true;
+}
+
+// The launcher assigns its own cache filenames. Limit the search to WuWa profiles.
+inline std::vector<uint8_t> CastArtwork(const fs::path& cache,const fs::path& launcher,
+                                        bool (*download)(std::vector<uint8_t>&)=DownloadCast) {
+    std::vector<uint8_t> data;
+    const auto read=[&](const fs::path& path) {
+        std::error_code ec;
+        if (path.empty() || fs::file_size(path,ec)!=cast_bytes || ec) return false;
+        data.resize(cast_bytes);
+        return std::ifstream(path,std::ios::binary).read(reinterpret_cast<char*>(data.data()),cast_bytes)
+            && IsCastArtwork(data);
+    };
+    if (read(cache)) return data;
+    std::error_code ec;
+    bool found=false;
+    if (!launcher.empty()) {
+        auto clients=fs::directory_iterator(launcher,ec);
+        unsigned remaining=4096;
+        for (int i=0;!found && !ec && clients!=fs::directory_iterator{} && i<32;++i,clients.increment(ec)) {
+            const auto name=clients->path().filename().wstring();
+            if (!name.starts_with(L"C500") || name.size()!=6) continue;
+            std::error_code error;
+            auto it=fs::directory_iterator(clients->path()/L"KRWebViewUserData/EBWebView/Default/Cache/Cache_Data",error);
+            for (;remaining && !error && it!=fs::directory_iterator{};it.increment(error)) {
+                --remaining;
+                if (it->path().filename().wstring().starts_with(L"f_") && read(it->path())) {
+                    found=true;
+                    break;
+                }
+            }
+        }
+    }
+    if (!found && (!download || !download(data) || !IsCastArtwork(data))) return {};
+    if (cache.empty()) return data;
+    fs::create_directories(cache.parent_path(),ec);
+    if (ec) return data;
+    auto temp=cache;
+    temp+=L"."+std::to_wstring(GetCurrentProcessId())+L"."+std::to_wstring(GetCurrentThreadId())+L".tmp";
+    std::ofstream out(temp,std::ios::binary|std::ios::trunc);
+    if (out) {
+        out.write(reinterpret_cast<const char*>(data.data()),data.size());
+        out.close();
+        if (!out || !MoveFileExW(temp.c_str(),cache.c_str(),MOVEFILE_REPLACE_EXISTING)) fs::remove(temp,ec);
+    }
+    return data;
+}
+
 struct Poster : Atlas {
     std::atomic<bool> ready=false;
     HMODULE module=nullptr;
@@ -104,7 +176,7 @@ struct Poster : Atlas {
     // Always decode into a fixed-size atlas. Reject wrong aspect ratios before scaling.
     void Read(IWICImagingFactory* factory, const fs::path& client, const fs::path& library) {
         const auto decode=[&](const fs::path& file, std::span<uint8_t> png, int w, int h,
-                              int top, int x, int y, int rows) {
+                              int top, int x, int y, int rows, int offset=0) {
             ComPtr<IWICBitmapDecoder> decoder;
             ComPtr<IWICStream> stream;
             if (!png.empty()) {
@@ -122,15 +194,21 @@ struct Poster : Atlas {
             UINT a=0,b=0;
             if (FAILED(decoder->GetFrame(0,&frame)) || FAILED(frame->GetSize(&a,&b)) || a<32 || b<32 ||
                 a>4096 || b>4096 || std::abs(double(a)*h/(double(b)*w)-1)>.06 ||
-                top<0 || top+rows>h || x<0 || x+w>width || y<0 || y+rows>int(image.height) ||
+                top<0 || top+rows>h || x<0 || offset<0 || offset>=w || x+w-offset>width || y<0 || y+rows>int(image.height) ||
                 FAILED(factory->CreateBitmapScaler(&scale)) ||
                 FAILED(scale->Initialize(frame.Get(),w,h,WICBitmapInterpolationModeFant)) ||
                 FAILED(factory->CreateFormatConverter(&convert)) ||
                 FAILED(convert->Initialize(scale.Get(),GUID_WICPixelFormat32bppBGRA,WICBitmapDitherTypeNone,
                                            nullptr,0,WICBitmapPaletteTypeCustom))) return false;
-            WICRect rect{0,top,w,rows};
-            return SUCCEEDED(convert->CopyPixels(&rect,image.pitch,image.pitch*(rows-1)+w*4,Pixel(x,y)));
+            WICRect rect{offset,top,w-offset,rows};
+            return SUCCEEDED(convert->CopyPixels(&rect,image.pitch,image.pitch*(rows-1)+rect.Width*4,Pixel(x,y)));
         };
+        wchar_t local[2048]{}, roaming[2048]{};
+        const auto n=GetEnvironmentVariableW(L"LOCALAPPDATA",local,DWORD(std::size(local)));
+        const auto m=GetEnvironmentVariableW(L"APPDATA",roaming,DWORD(std::size(roaming)));
+        auto cast=CastArtwork(n && n<std::size(local) ? fs::path(local)/L"RatsEnhancer/WuWa/cast-4.0.webp" : fs::path{},
+                              m && m<std::size(roaming) ? fs::path(roaming)/L"KRLauncher" : fs::path{});
+        present[cast_header]=!cast.empty() && decode({},cast,width,608,0,0,cast_top,footer-cast_top);
         if (!library.empty()) {
             fs::path hero,mark;
             std::error_code ec;
@@ -143,16 +221,27 @@ struct Poster : Atlas {
                     if (!error && (best->empty() || time>fs::last_write_time(*best,error))) *best=file;
                 }
             }
-            present[2]=decode(hero,{},width,331,40,0,height,height);
+            const bool portrait=hero.parent_path().filename()==L"9347fb4ac15d97524fec465b4d550a3078e14471";
+            present[2]=portrait ? decode(hero,{},1610,521,103,0,height,height,1610-width)
+                                : decode(hero,{},1024,332,6,0,height,height);
             // Steam reuses the filename across updates. Only name the known 4.0 illustration.
-            anna=present[2] && hero.parent_path().filename()==L"9347fb4ac15d97524fec465b4d550a3078e14471";
+            anna=present[2] && portrait;
             logo=decode(mark,{},230,128,0,536,footer,128);
+            if (logo) for (int y=footer;y<footer+128;++y) for (int x=536;x<766;++x) {
+                auto* pixel=Pixel(x,y);
+                for (int i=0;i<3;++i) pixel[i]=uint8_t(std::min(255,pixel[i]*3/2+32));
+            }
         }
         Resources resources(KuroResources(client));
-        constexpr int crop[]={18,42,38,10,107};
+        constexpr int crop[]={0,0,0,0,110};
+        constexpr int widths[]={960,960,930,1024,1024};
         for (size_t i=0; i<std::size(crop); ++i) {
             auto bytes=resources.Read(i);
-            if (!bytes.empty()) present[3+i]=decode({},bytes,width,614,crop[i],0,int(i+2)*height,height);
+            const int left=width-widths[i], top=int(i+2)*height;
+            present[3+i]=!bytes.empty() && decode({},bytes,widths[i],(widths[i]*3+2)/5,crop[i],left,top,height);
+            if (!present[3+i] || !left) continue;
+            for (int x=0;x<96;++x) for (int y=top;y<top+height;++y)
+                Pixel(left+x,y)[3]=uint8_t(x*255/96);
         }
     }
 

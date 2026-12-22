@@ -363,7 +363,7 @@ void Draw(reshade::api::effect_runtime* runtime) {
   const auto matches=[&](const std::string& name){return i18n::Matches(name,search);};
   constexpr const char* profile_names[]={"Off","Preset #1","Preset #2","Preset #3"};
   int selected_profile=enhancer_profile;
-  skin::SettingLabel(i18n::Tr("Preset"));
+  skin::SettingLabel(i18n::Tr("Preset"),skin::current ? 8.f : 12.f);
   if(skin::SliderInt("###Preset",&selected_profile,0,3,i18n::Tr(profile_names[enhancer_profile]),ImGuiSliderFlags_NoInput)){
     {
       const std::lock_guard snapshot_lock(snapshot_mutex);
@@ -386,7 +386,10 @@ void Draw(reshade::api::effect_runtime* runtime) {
   if (!enhancer_profile) {
     int system_page = 0;
     const rats::ui::Page tabs[] = {{i18n::Label("System & About"), 0xA6B1C2,true,skin::Glyph::Compass}};
-    rats::ui::Navigation(system_page, search, tabs, i18n::Tr("Search this page..."), i18n::Label("Clear search"));
+    if (skin::current) {
+      ImGui::SetNextItemWidth(-1.f);
+      skin::SearchField("##search",i18n::Tr("Search this page..."),search,sizeof(search));
+    } else rats::ui::Navigation(system_page, search, tabs, i18n::Tr("Search this page..."), i18n::Label("Clear search"));
     extra.after_runtime = nullptr;
     if (!rats::ui::SystemPage(runtime, search, extra))
       ImGui::TextDisabled("%s", i18n::Tr("No matching information"));
@@ -399,7 +402,9 @@ void Draw(reshade::api::effect_runtime* runtime) {
     {i18n::Label("CVars"),0xAE91D5,true,skin::Glyph::Sliders}, {i18n::Label("Camera"),0x71B8C2,true,skin::Glyph::Camera},
     {i18n::Label("Input"),0xBD987C,true,skin::Glyph::Input}
   };
-  rats::ui::Navigation(page,search,pages,i18n::Tr("Search all settings..."),i18n::Label("Clear search"));
+  const bool settings_child=skin::current && settings::Pages(page,search,pages);
+  if(!skin::current)
+    rats::ui::Navigation(page,search,pages,i18n::Tr("Search all settings..."),i18n::Label("Clear search"));
   if(page==1 || search[0])ui_menu_binding_until.store(GetTickCount64()+500);
 
   bool found_section=false;
@@ -500,7 +505,7 @@ void Draw(reshade::api::effect_runtime* runtime) {
   }
   if(section("UI Visibility",1,any)) {
     rats::ui::VisibilityMenu controls;
-    controls.control_tint=pages[1].tint;
+    controls.control_tint=skin::current ? 0 : pages[1].tint;
     {const std::lock_guard lock(probe::callback_mutex);
       controls.enabled=ui_enabled;controls.hidden=whole_ui_hidden;
       if(whole_ui_hidden && camera_motion_binding.ui_roots_checked && !camera_motion_binding.ui_roots)
@@ -522,5 +527,6 @@ void Draw(reshade::api::effect_runtime* runtime) {
     rats::ui::DrawVisibilityMenu(controls);
   }
   if(!found_section)ImGui::TextWrapped("%s",i18n::Tr("No matching settings. Try minimap, party or UI."));
+  if(settings_child)ImGui::EndChild();
   ImGui::PopFont();
 }

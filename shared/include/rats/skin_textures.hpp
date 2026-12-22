@@ -41,6 +41,7 @@ using Bindings = std::array<Binding, Count>;
 struct Match {
     Slot slot = Count;
     unsigned priority = 0;
+    unsigned variant = 0;
     explicit operator bool() const { return slot < Count && priority != 0; }
 };
 
@@ -127,6 +128,23 @@ public:
     Matched Selected() {
         const std::lock_guard lock(mutex_);
         return matched_;
+    }
+    template<size_t N>
+    std::array<bool,N> AvailableVariants(Slot slot) {
+        const std::lock_guard lock(mutex_);
+        std::array<bool,N> available{};
+        for (const auto& image : images_) {
+            const auto& role=image->role;
+            if (role.slot==slot && role.variant && role.variant<=N) available[role.variant-1]=true;
+        }
+        return available;
+    }
+    // A selected alternate shares its slot's upload budget and lifetime.
+    std::shared_ptr<const Image> Variant(Slot slot, unsigned variant) {
+        const std::lock_guard lock(mutex_);
+        for (const auto& image : images_)
+            if (image->role.slot==slot && image->role.variant==variant) return image;
+        return {};
     }
     void Configure(const Bindings& bindings, bool search, bool clear = false, Identify identify = nullptr) {
         const std::lock_guard lock(mutex_);

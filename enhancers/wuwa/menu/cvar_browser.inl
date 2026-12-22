@@ -45,7 +45,7 @@ void DrawCVarBrowser() {
     const bool wide = width >= 34 * em;
     const bool show_values = width >= 42 * em;
     ImGui::SetNextItemWidth(wide ? width - 18 * em : -1.f);
-    bool changed = ImGui::InputTextWithHint("##find_cvar", i18n::Tr("Search unused CVars..."), filter, sizeof(filter));
+    bool changed = rats::ui::skin::SearchField("##find_cvar", i18n::Tr("Search unused CVars..."), filter, sizeof(filter));
     if (wide) ImGui::SameLine();
     ImGui::SetNextItemWidth(std::min(10 * em, width * .58f));
     const char* types[]{i18n::Tr("All types"),i18n::Tr("Integer"),i18n::Tr("Float"),i18n::Tr("String"),i18n::Tr("Boolean")};
