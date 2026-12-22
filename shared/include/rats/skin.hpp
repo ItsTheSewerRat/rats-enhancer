@@ -24,6 +24,7 @@ struct Lettering {
     static constexpr int cell = 48, columns = 32, rows = 3;
     std::array<unsigned char, 95> advance{};
 };
+enum class Glyph { None, Compass, Eye, Camera, Dialogue, Sound, Sliders, Reset, Configure, Delete, Display, Input, Count };
 struct Skin {
     std::array<Sprite, Count> sprites{};
     ImVec4 rim, accent, panel;
@@ -37,6 +38,8 @@ struct Skin {
     // x is the caption width, y is the highest safe bottom UV fraction.
     ImVec2 caption_crop{};
     Sprite (*atlas_region)(ImTextureID, std::string_view) = nullptr;
+    // Optional game artwork. Keep the drawn glyph when an icon is absent.
+    std::array<Sprite, static_cast<size_t>(Glyph::Count)> tab_icons{};
 };
 inline thread_local const Skin* current = nullptr;
 
@@ -355,8 +358,11 @@ inline bool IllustratedHeader(const char* version, const char* page = nullptr) {
     }
     const auto& logo = current->wordmark;
     const float width = (framed ? std::min(plate,w*.36f) : plate) * .90f, height = width / logo.aspect;
-    const float y = p.y + h * .40f;
-    list->AddImage(ImTextureRef(logo.texture), {x-width*.5f, y-height*.5f}, {x+width*.5f, y+height*.5f},
+    // A tall wordmark must fit above the page caption, even on a wide dock.
+    const float mark_h = logo.aspect < 3.f ? std::min(height,h*.52f) : height;
+    const float mark_w = mark_h < height ? mark_h*logo.aspect : width;
+    const float y = p.y + h * (height > mark_h ? .31f : .40f);
+    list->AddImage(ImTextureRef(logo.texture), {x-mark_w*.5f, y-mark_h*.5f}, {x+mark_w*.5f, y+mark_h*.5f},
                    logo.begin, logo.end);
     if (page || current->caption) {
         const char* label = page ? page : current->caption;
@@ -539,7 +545,6 @@ inline void Underlay(Slot slot, ImVec2 size, ImGuiCol fill) {
                                       (slot == SelectedTab ? .58f : .24f);
     ImGui::PushStyleColor(fill, color);
 }
-enum class Glyph { None, Compass, Eye, Camera, Dialogue, Sound, Sliders, Reset, Configure, Delete };
 
 inline void ActionIcon(Glyph glyph, ImVec2 origin, float size, ImU32 color) {
     auto* draw = ImGui::GetWindowDrawList();
@@ -577,7 +582,22 @@ inline void TabIcon(Glyph glyph, float x, float y, float r, float opacity = 1.f)
     const auto ink = ImGui::GetColorU32(color);
     const float stroke = std::max(1.f, r * .16f);
     const auto point = [=](float u, float v) { return ImVec2(x + u*r, y + v*r); };
+    const auto index = static_cast<size_t>(glyph);
+    if (index < current->tab_icons.size() && current->tab_icons[index]) {
+        Cover(current->tab_icons[index], point(-1.3f,-1.3f), point(1.3f,1.3f),
+              ImGui::GetColorU32(ImVec4(1,1,1,opacity)));
+        return;
+    }
     switch (glyph) {
+    case Glyph::Display:
+        list->AddRect(point(-1,-.8f),point(1,.5f),ink,2.f,0,stroke);
+        list->AddLine(point(0,.5f),point(0,.95f),ink,stroke);
+        list->AddLine(point(-.55f,.95f),point(.55f,.95f),ink,stroke);
+        break;
+    case Glyph::Input:
+        list->AddRect(point(-.66f,-1),point(.66f,1),ink,.65f*r,0,stroke);
+        list->AddLine(point(0,-.55f),point(0,-.14f),ink,stroke);
+        break;
     case Glyph::Compass:
         list->AddCircle({x,y}, r*.83f, ink, 24, stroke);
         Diamond(list,x,y,r*1.12f,ink);
