@@ -20,8 +20,7 @@ bool DrawCamera(reshade::api::effect_runtime*, const char* search) {
             rats::config::Set(kConfigSection, camera::FirstPerson::shadows_key, view::settings.head_shadows);
         ImGui::SetItemTooltip("Let the head, neck, hair and accessories cast shadows on your body and clothing. The full character always casts a ground shadow.");
         ImGui::PopID();
-        ImGui::TextUnformatted("Horizontal FOV");
-        ImGui::SetNextItemWidth(-FLT_MIN);
+        rats::ui::skin::SettingLabel("Horizontal FOV");
         if (rats::ui::skin::SliderInt("##first_person_fov", &view::settings.fov, 60, 120, "%d°", ImGuiSliderFlags_AlwaysClamp)) {
             rats::config::Set(kConfigSection, camera::FirstPerson::fov_key, view::settings.fov);
             view::next_check = GetTickCount64() + 150;
@@ -103,9 +102,8 @@ bool DrawCamera(reshade::api::effect_runtime*, const char* search) {
         rats::config::Set(kConfigSection, outlines::disable_key, disabled);
     }
     ImGui::BeginDisabled(disabled);
-    ImGui::TextUnformatted("Outline strength");
     int strength = outlines::percent.load();
-    ImGui::SetNextItemWidth(-FLT_MIN);
+    rats::ui::skin::SettingLabel("Outline strength");
     if (rats::ui::skin::SliderInt("##outline_strength", &strength, 0, 200, "%d%%", ImGuiSliderFlags_AlwaysClamp)) {
         outlines::result = -2;
         outlines::percent = strength;

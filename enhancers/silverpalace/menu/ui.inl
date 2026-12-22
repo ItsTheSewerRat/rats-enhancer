@@ -124,8 +124,8 @@ void DrawWidgetControls() {
             WidgetConfig(false);
         };
         int selected = choice(control.controller);
-        ImGui::TextUnformatted("Controller shortcut"); ImGui::SetNextItemWidth(-1.f);
-        if (ImGui::Combo("##controller", &selected, names, static_cast<int>(std::size(names)))) {
+        rats::ui::skin::SettingLabel("Controller shortcut");
+        if (rats::ui::skin::Combo("##controller", &selected, names, IM_ARRAYSIZE(names))) {
             controller_capture.Begin(id, ImGui::GetFrameCount());
             controller_capture.Offer(masks[selected], GameHotkeys(true), assign);
             if (controller_capture.pending) ImGui::OpenPopup("share_controller");

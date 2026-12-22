@@ -138,19 +138,7 @@ inline int Combo(const char* id, float width, int* selected, const char* const* 
     if (!id || !selected || !items || count <= 0 || *selected < -1 || *selected >= count) return -1;
     for (int i = 0; i < count; ++i) if (!items[i]) return -1;
     ImGui::SetNextItemWidth(width);
-    bool changed = false;
-    if (skin::BeginCombo(id,*selected < 0 ? "" : items[*selected])) {
-        for (int i = 0; i < count; ++i) {
-            ImGui::PushID(i);
-            if (skin::ComboOption(items[i],i == *selected) && i != *selected) {
-                *selected = i;
-                changed = true;
-            }
-            ImGui::PopID();
-        }
-        ImGui::EndCombo();
-    }
-    return changed;
+    return skin::Combo(id, selected, items, count);
 }
 }
 

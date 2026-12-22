@@ -137,12 +137,27 @@ int main() {
             skin::SeparatorText("Section");
             bool checked = true;
             assert(!skin::SettingCheckbox("Example", &checked) && checked);
-            ImGui::SetNextItemWidth(-1);
-            assert(!skin::BeginCombo("##example", "Choice"));
+            const char* choices[]{"Default", "Walking", "Combat"};
+            int choice = 1;
+            const auto start = ImGui::GetCursorScreenPos();
+            const float available = ImGui::GetContentRegionAvail().x;
+            skin::SettingLabel("Activity");
+            assert(!skin::Combo("##example", &choice, choices, IM_ARRAYSIZE(choices)) && choice == 1);
+            assert(ImGui::GetItemRectMax().x <= start.x + available);
+            if (width == 140) assert(ImGui::GetItemRectMin().y > start.y);
+            else assert(ImGui::GetItemRectMin().x > start.x && ImGui::GetItemRectMin().y == start.y);
             assert(!skin::CollapsingHeader("Artwork settings"));
             float value = .5f;
             assert(!skin::SliderFloat("##level",&value,0,1));
             assert(!skin::SliderFloat("##fixed",&value,.5f,.5f));
+            const float rowWidth = ImGui::GetContentRegionAvail().x * .5f;
+            for (auto name : {"r.ViewDistanceScale", "r.Lumen.ScreenProbeGather.Temporal.MaxFramesAccumulated",
+                              "Resolution \xe2\x80\x94 \xe6\x8e\xa2\xe9\x92\x88 Resolution"}) {
+                ImGui::AlignTextToFramePadding();
+                skin::FittedRowLabel(name, rowWidth);
+                assert(ImGui::GetItemRectSize().x <= rowWidth);
+                assert(ImGui::GetItemRectSize().y <= ImGui::GetFrameHeight());
+            }
         }
         assert(!skin::current && ImGui::GetStyle().FrameBorderSize == before.FrameBorderSize);
         assert(std::memcmp(before.Colors, ImGui::GetStyle().Colors, sizeof(before.Colors)) == 0);
