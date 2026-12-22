@@ -6,6 +6,7 @@
 #include <deps/imgui/imgui.h>
 #include <Windows.h>
 #include <rats/ui_visibility.hpp>
+#include <rats/windowed.hpp>
 #include <rats/widget_menu.hpp>
 #include "core/cpu_timing.hpp"
 
@@ -82,6 +83,8 @@ uint64_t mapping_generation = 0;
 bool ui_enabled=true,settings_initialized=false;
 bool hud_runtime_valid=false;
 std::atomic<bool> disable_camera_fade{false};
+bool disable_npc_fade=false,expand_windowed=false,hide_movement_prompt=false;
+int presentation_request=0,presentation_failed=0;
 bool CameraConfigNeeded();
 bool CameraMotionNeeded();
 uint64_t last_selected_tick_ms=0;
@@ -188,7 +191,22 @@ void AlphaTickAction(bool selected, DWORD thread, uint32_t scheduler) {
     }
     if(thread==probe::ack_thread && scheduler==3) {
       WholeUiTick();
-      if(context && selected){GraphicsTick();CameraConfigTick();ApplyCameraFade(camera_motion_binding);}
+      if(context && selected){
+        GraphicsTick();CameraConfigTick();ApplyCameraFade(camera_motion_binding);
+        const int flags=(expand_windowed?1:0) | (ui_enabled && hide_movement_prompt?2:0);
+        static uint64_t next_update=0;
+        if(camera_motion_binding.presentation && (flags!=presentation_request ||
+            ((flags || presentation_failed) && now>=next_update))) {
+          const auto window=wuwa::fps::game_window.load();
+          presentation_failed=camera_motion_binding.presentation(flags,nullptr,window);
+          if(presentation_failed&4) {
+            static rats::windowed::Display display;
+            presentation_failed=camera_motion_binding.presentation(flags,display.List(window),window);
+          }
+          presentation_request=flags;
+          next_update=now+(presentation_failed?1000:200);
+        }
+      }
     }
 
   }

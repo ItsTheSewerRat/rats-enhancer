@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: MIT
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using E = System.Linq.Expressions.Expression;
+
+namespace WuWaEnhancer {
+public static class Presentation {
+    const BindingFlags Static=BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Static;
+    const BindingFlags Instance=BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Instance;
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    delegate int Control(int flags,IntPtr sizes,IntPtr window);
+    static readonly Control callback=Apply;
+    static Type menu;
+    static WindowedModes modes;
+    static WindowedResolutions picker;
+    static MovementPrompt prompt;
+
+    public static IntPtr BuildWithModes(Type type) {
+        if(type?.FullName!="MenuModel")return IntPtr.Zero;
+        menu=type;
+        return Marshal.GetFunctionPointerForDelegate(callback);
+    }
+
+    // Called only on the verified game thread. Return one failure bit per feature.
+    static int Apply(int flags,IntPtr sizes,IntPtr window) {
+        int failed=0;
+        try {
+            if((flags&1)!=0 && modes==null)modes=new WindowedModes();
+            modes?.Update((flags&1)!=0);
+            if(modes!=null && modes.Active && picker==null)picker=new WindowedResolutions(menu.Assembly,modes.windowed);
+            if(picker!=null && picker.Update((flags&1)!=0,modes.Active,sizes,window))failed|=4;
+        } catch {failed|=1;}
+        try {
+            if((flags&2)!=0 && prompt==null)prompt=new MovementPrompt();
+            prompt?.Update((flags&2)!=0);
+        } catch {failed|=2;}
+        return failed;
+    }
+
+    sealed class WindowedModes {
+        readonly FieldInfo model,renderer,allowed,x,y;
+        readonly MethodInfo list;
+        internal readonly Func<bool> windowed;
+        internal bool Active => owner!=null;
+        object owner,source;
+        List<int> original,expanded;
+
+        internal WindowedModes() {
+            var device=menu.Assembly.GetType("GameSettingsDeviceRender",true);
+            model=menu.GetField("_Instance",Static);
+            renderer=device.GetField("_instance",Static);
+            allowed=menu.GetField("AllowResolutionList",Instance);
+            list=device.GetMethod("GetResolutionList",Instance,null,Type.EmptyTypes,null);
+            var pair=list.ReturnType.GetGenericArguments()[0];
+            x=pair.GetField("X",Instance);
+            y=pair.GetField("Y",Instance);
+            if(model.FieldType!=menu || renderer.FieldType!=device || allowed.FieldType!=typeof(List<int>) ||
+               pair.FullName!="UnrealEngine.FIntPoint" || list.ReturnType!=typeof(List<>).MakeGenericType(pair) ||
+               x.FieldType!=typeof(int) || y.FieldType!=typeof(int))throw new InvalidOperationException();
+
+            var settings=pair.Assembly.GetType("UnrealEngine.UGameUserSettings",true);
+            var get=settings.GetMethod("GetGameUserSettings",Static,null,Type.EmptyTypes,null);
+            var mode=settings.GetMethod("GetFullscreenMode",Instance,null,Type.EmptyTypes,null);
+            var kind=mode.ReturnType.GetGenericArguments()[0];
+            if(get.ReturnType!=settings || kind.FullName!="UnrealEngine.EWindowMode" ||
+               mode.ReturnType.GetGenericTypeDefinition().FullName!="UnrealEngine.TEnumAsByte`1")throw new InvalidOperationException();
+            var value=E.Variable(settings);
+            windowed=E.Lambda<Func<bool>>(E.Block(new[]{value},E.Assign(value,E.Call(get)),
+                E.AndAlso(E.ReferenceNotEqual(value,E.Constant(null,settings)),
+                    E.Equal(E.Convert(E.Call(value,mode),kind),E.Constant(Enum.Parse(kind,"Windowed"),kind))))).Compile();
+        }
+
+        internal void Update(bool enabled) {
+            var target=enabled?model.GetValue(null):null;
+            var device=target==null?null:renderer.GetValue(null);
+            var current=target==null?null:(List<int>)allowed.GetValue(target);
+            bool active=device!=null && current!=null && windowed();
+            if(owner!=null) {
+                if(active && ReferenceEquals(target,owner) && ReferenceEquals(source,device) && ReferenceEquals(current,expanded))return;
+                if(ReferenceEquals(allowed.GetValue(owner),expanded))allowed.SetValue(owner,original);
+                owner=source=null;
+                original=expanded=null;
+                if(active)current=(List<int>)allowed.GetValue(target);
+            }
+            if(!active || (current.Count&1)!=0)return;
+            // ResolutionListView compares float aspect ratios. Keep the game's
+            // complete mode list, ordering and saved indexes under its control.
+            var entries=(IList)list.Invoke(device,null);
+            if(entries==null || entries.Count==0 || entries.Count>4096)return;
+            var ratios=new HashSet<float>();
+            for(int i=1;i<current.Count;i+=2)if(current[i]>0)ratios.Add((float)current[i-1]/current[i]);
+            var copy=new List<int>(current);
+            foreach(var pair in entries) {
+                int width=(int)x.GetValue(pair),height=(int)y.GetValue(pair);
+                if(width<=0 || height<=0 || !ratios.Add((float)width/height))continue;
+                copy.Add(width);copy.Add(height);
+            }
+            if(!ReferenceEquals(allowed.GetValue(target),current))return;
+            if(copy.Count==current.Count)copy=current;
+            else allowed.SetValue(target,copy);
+            owner=target;source=device;original=current;expanded=copy;
+        }
+    }
+
+    sealed class MovementPrompt {
+        readonly FieldInfo instance;
+        readonly MethodInfo has,add,remove;
+        readonly object[] change,companion;
+        object detached;
+
+        internal MovementPrompt() {
+            var assembly=menu.Assembly;
+            var system=assembly.GetType("CSharpScript.Game.Common.Event.EventSystem",true);
+            var battle=assembly.GetType("CSharpScript.Game.Module.BattleUi.BattleUiControl",true);
+            var name=assembly.GetType("EEventName",true);
+            instance=system.GetField("_instance",Static);
+            MethodInfo Operation(string op) {
+                var method=system.GetMethod(op,Instance,null,new[]{name,typeof(Delegate)},null);
+                if(method.ReturnType!=typeof(bool) || method.IsGenericMethod)throw new InvalidOperationException();
+                return method;
+            }
+            has=Operation("Has");add=Operation("Add");remove=Operation("Remove");
+            change=new object[]{Enum.Parse(name,"OnChangeWalkOrRun"),Delegate.CreateDelegate(typeof(Action<bool,bool,bool>),battle,"OnChangeWalkRun")};
+            // Both listeners are registered and retired together by BattleUiControl.
+            companion=new object[]{Enum.Parse(name,"OnUpdateSceneTeam"),Delegate.CreateDelegate(typeof(Action),battle,"OnFormationLoadCompleted")};
+        }
+
+        internal void Update(bool hide) {
+            if(!hide && detached==null)return;
+            var system=instance.GetValue(null);
+            if(!ReferenceEquals(system,detached))detached=null;
+            if(system==null || !(bool)has.Invoke(system,companion)){detached=null;return;}
+            if((bool)has.Invoke(system,change)) {
+                detached=null;
+                if(hide && (bool)remove.Invoke(system,change))detached=system;
+            } else if(!hide && detached!=null) {
+                if(!(bool)add.Invoke(system,change))throw new InvalidOperationException();
+                detached=null;
+            }
+        }
+    }
+}
+}

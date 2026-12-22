@@ -5,10 +5,28 @@
 #include <rats/overlay_exports.inl>
 #include <rats/ui_visibility.hpp>
 #include <rats/widget_menu.hpp>
+#include <rats/windowed.hpp>
 #include <cassert>
 #include <cstring>
 
 int main() {
+    {
+        using namespace rats::windowed;
+        const Size desktop{3440,1440};
+        const auto modes = Options(desktop, {desktop, {3840,1080}, {2560,1600}, {-1,1080}, {1920,1080}, desktop});
+        assert(modes.front() == desktop);
+        for (Size size : {desktop, Size{2560,1440}, Size{2560,1080}, Size{1920,1440}, Size{1920,1080}})
+            assert(std::count(modes.begin(), modes.end(), size) == 1);
+        for (size_t i = 1; i < modes.size(); ++i) {
+            const auto a = modes[i - 1], b = modes[i];
+            assert(b.Fits(desktop));
+            assert(a.width > b.width || (a.width == b.width && a.height > b.height));
+        }
+        assert(Options({}, {desktop}).empty());
+        const auto wide = Options({7680,4320}, {});
+        for (Size size : {Size{5120,2160}, Size{5120,1440}, Size{7680,2160}, Size{7680,4320}})
+            assert(std::count(wide.begin(), wide.end(), size) == 1);
+    }
     ImGui::CreateContext();
     auto& io = ImGui::GetIO();
     io.IniFilename = nullptr;

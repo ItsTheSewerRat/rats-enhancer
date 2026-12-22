@@ -25,10 +25,17 @@ bool OutlineVisibilityFilter(uintptr_t proxy,uintptr_t primitive,uintptr_t view,
   return !reinterpret_cast<bool (*)(uintptr_t)>(*reinterpret_cast<const uintptr_t*>(table+outline_material_slot))(material);
 }
 
-bool GraphicsBusy() {return std::any_of(console_graphics_settings.begin(),console_graphics_settings.end(),[](const auto& v){return v.owned;});}
 namespace browser = wuwa::console::browser;
 browser::Catalog cvar_browser;
-bool RuntimeNeeded() {return (cvar_browser.visible_until && GetTickCount64()<cvar_browser.visible_until) || std::any_of(console_graphics_settings.begin(),console_graphics_settings.end(),[](const auto& v){return !v.removed && (v.enabled || ((v.refresh || v.poll) && !v.failed));}) || disable_toon_outlines.load() || wuwa::outline_strength::requested.load()!=1.f || ui_enabled || CameraConfigNeeded() || CameraMotionNeeded() || FadeWorkNeeded() || GraphicsBusy();}
+bool RuntimeNeeded() {
+  if(ui_enabled || expand_windowed || presentation_request || presentation_failed ||
+     (cvar_browser.visible_until && GetTickCount64()<cvar_browser.visible_until) ||
+     disable_toon_outlines.load() || wuwa::outline_strength::requested.load()!=1.f ||
+     CameraConfigNeeded() || CameraMotionNeeded() || FadeWorkNeeded())return true;
+  return std::any_of(console_graphics_settings.begin(),console_graphics_settings.end(),[](const auto& v){
+    return v.owned || (!v.removed && (v.enabled || ((v.refresh || v.poll) && !v.failed)));
+  });
+}
 
 wuwa::console::Binding graphics_console;
 bool graphics_console_checked=false;

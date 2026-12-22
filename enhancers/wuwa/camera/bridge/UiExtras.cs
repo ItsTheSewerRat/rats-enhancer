@@ -35,6 +35,16 @@ namespace WuWaEnhancer {
       var value=E.Parameter(typeof(object));
       return E.Lambda<Func<object,IEnumerable>>(E.Convert(E.Property(E.Field(E.Convert(value,type),field),"Values"),typeof(IEnumerable)),value).Compile();
     }
+    internal static Func<object> ViewReader(Type manager,Type type,string name) {
+      var getView=manager.GetMethod("GetViewByName",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic);
+      var viewName=getView.GetParameters()[0].ParameterType;
+      var instance=manager.GetField("_instance",BindingFlags.Static|BindingFlags.NonPublic);
+      var named=viewName.GetField(name,BindingFlags.Static|BindingFlags.Public);
+      var owner=E.Variable(manager);
+      return E.Lambda<Func<object>>(E.Block(new[]{owner},E.Assign(owner,E.Field(null,instance)),
+          E.Condition(E.Equal(owner,E.Constant(null,manager)),E.Constant(null,typeof(object)),
+              E.Convert(E.TypeAs(E.Call(owner,getView,E.Constant(named.GetValue(null),viewName)),type),typeof(object))))).Compile();
+    }
     public static void Build(Type manager) {
       var assembly = manager.Assembly;
       var panel = assembly.GetType("CSharpScript.Game.Ui.UiPanelBase", true);

@@ -174,6 +174,7 @@ void LoadEnhancerProfile(int profile){
     LoadBackgroundCursor(profile);
     ConfigureCursorEarlyLoad(background_cursor_requested);
     camera_enabled=profile!=0;
+    disable_npc_fade=expand_windowed=hide_movement_prompt=false;
     camera_native_in_combat=camera_yield_scripted=false;
     if(!profile){
       ui_enabled=whole_ui_hidden=false;whole_ui_hotkey=0;hotkey_capture.Cancel();
@@ -224,6 +225,7 @@ void LoadEnhancerProfile(int profile){
     rats::config::Get(kConfigSection,"UI.HideAllHotkey",whole_ui_hotkey);
     if(!wuwa::hotkeys::Valid(whole_ui_hotkey))whole_ui_hotkey=0;
     rats::config::Get(kConfigSection,"UI.Enabled",ui_enabled);
+    expand_windowed=true;
     rats::config::Get(kConfigSection,"Camera.NativeDuringCombat",camera_native_in_combat);
     rats::config::Get(kConfigSection,"Camera.GameCameraInCombat",camera_yield_scripted);
     rats::config::Get(kConfigSection,"Camera.OrbitEnabled",camera_orbit_enabled);
