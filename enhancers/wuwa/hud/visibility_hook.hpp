@@ -35,10 +35,16 @@ inline bool PromptCreation(uintptr_t address) {
   if(!memory::Read(name.data,text.data(),name.count*sizeof(wchar_t)) || text[name.count-1]!=0)return false;
   const std::wstring_view label(text.data(),name.count-1);
   if(label==L"UiItem_HotKeyGroupVer" || label==L"PnlHotkey")return true;
-  for(const auto& rule:kStoryHudRules) {
-    const std::string_view path=rule.path;const auto leaf=path.substr(path.find_last_of('/')+1);
+  static constexpr auto leaves=[] {
+    std::array<std::string_view,kStoryHudRules.size()> names{};
+    for(size_t i=0;i<names.size();++i) {
+      const std::string_view path=kStoryHudRules[i].path;
+      names[i]=path.substr(path.find_last_of('/')+1);
+    }
+    return names;
+  }();
+  for(auto leaf:leaves)
     if(leaf.size()==label.size() && std::equal(leaf.begin(),leaf.end(),label.begin()))return true;
-  }
   return false;
 }
 inline bool PromptChild(uintptr_t address) {

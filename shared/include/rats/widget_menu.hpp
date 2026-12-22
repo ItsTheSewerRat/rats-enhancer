@@ -18,10 +18,12 @@ struct MenuRow {
     unsigned capabilities = Hover | GroupHover | AutoHide | Transparency;
     bool defaults = false, independent = true, available = false, hidden = false;
     const char* status = nullptr;
+    bool inheritable = true;
 };
 struct MenuState { int group = 0; std::string selection; char filter[128]{}; };
 
 inline bool Checkbox(const char* id, const char* text, bool* value) {
+    if (skin::current && skin::current->decoration) return skin::SettingCheckbox(id,value);
     ImGui::PushID(id); ImGui::BeginGroup();
     bool changed = rats::ui::skin::Checkbox("##value", value);
     ImGui::SameLine(0, ImGui::GetStyle().ItemInnerSpacing.x);
@@ -88,44 +90,79 @@ void DrawMenu(MenuState* state, const std::vector<const char*>& groups, std::vec
         for (size_t i = 0; i < groups.size(); ++i)
             if (skin::ComboOption(tr(groups[i]), state->group == static_cast<int>(i))) {
                 state->group = static_cast<int>(i); state->selection.clear();
+                if (skin::current && skin::current->decoration) state->filter[0]=0;
             }
         ImGui::EndCombo();
     }
-    ImGui::SetNextItemWidth(-1.f);
-    ImGui::InputTextWithHint("##widget_filter", tr("Filter elements"), state->filter, sizeof(state->filter));
+    const auto* decoration=skin::current ? skin::current->decoration : nullptr;
     const bool wide = ImGui::GetContentRegionAvail().x > ImGui::GetFontSize() * 30.f;
     int selected = -1;
     std::vector<size_t> order;
     for (bool defaults : {true, false}) for (size_t i = 0; i < rows->size(); ++i)
         if ((*rows)[i].group == state->group && (*rows)[i].defaults == defaults) order.push_back(i);
-    if (ImGui::BeginTable("##widget_elements", wide ? 2 : 1, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY,
+    const bool list=decoration && order.size()>1;
+    if (!decoration || list) {
+        ImGui::SetNextItemWidth(-1.f);
+        skin::SearchField("##widget_filter",tr("Filter elements"),state->filter,sizeof(state->filter));
+        if (*state->filter) {
+            std::erase_if(order, [&](size_t i) {
+                const auto* text=tr((*rows)[i].label);
+                const auto* end=text+std::strlen(text);
+                return std::search(text,end,state->filter,state->filter+std::strlen(state->filter),
+                    [](unsigned char a,unsigned char b) { return std::tolower(a)==std::tolower(b); })==end;
+            });
+        }
+    }
+    if (!order.empty() && (state->selection.empty() || (decoration && std::none_of(order.begin(),order.end(),
+            [&](size_t i) { return state->selection==(*rows)[i].id; }))))
+        state->selection=(*rows)[order.front()].id;
+    const bool scroll=list && order.size()>6;
+    if (scroll) {
+        ImGui::PushID(state->group);
+        ImGui::BeginChild("##widget_elements",{0,ImGui::GetFrameHeightWithSpacing()*6});
+    }
+    if (decoration || ImGui::BeginTable("##widget_elements", wide ? 2 : 1, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY,
         ImVec2(0, ImGui::GetTextLineHeightWithSpacing() * 8))) {
-        ImGui::TableSetupColumn(tr("Element"), ImGuiTableColumnFlags_WidthStretch);
-        if (wide) ImGui::TableSetupColumn(tr("Rule"), ImGuiTableColumnFlags_WidthStretch, .6f);
-        ImGui::TableHeadersRow();
+        if (!decoration) {
+            ImGui::TableSetupColumn(tr("Element"), ImGuiTableColumnFlags_WidthStretch);
+            if (wide) ImGui::TableSetupColumn(tr("Rule"), ImGuiTableColumnFlags_WidthStretch, .6f);
+            ImGui::TableHeadersRow();
+        }
         for (const auto i : order) {
             auto& row = (*rows)[i];
-            if (row.group != state->group) continue;
-            if (state->selection.empty()) state->selection = row.id;
-            if (state->selection == row.id) selected = static_cast<int>(i);
             const auto* text = tr(row.label);
-            if (*state->filter && std::search(text, text + std::strlen(text), state->filter, state->filter + std::strlen(state->filter),
-                [](unsigned char a, unsigned char b) { return std::tolower(a) == std::tolower(b); }) == text + std::strlen(text)) continue;
+            if (state->selection == row.id) selected = static_cast<int>(i);
+            const auto* mode=tr(row.rule.mode == 1 ? "Hidden" : row.rule.mode == 2 ? "Auto-hide" : "Game default");
+            const auto* inherited=row.defaults || row.independent ? "" : tr("(inherited)");
+            if (decoration) {
+                if (!list) continue;
+                ImGui::PushID(row.id);
+                std::string detail=mode;
+                if (*inherited) detail.append(" ").append(inherited);
+                if (decoration->choice(text,state->selection == row.id,detail.c_str())) {
+                    state->selection=row.id;
+                    selected=static_cast<int>(i);
+                }
+                ImGui::PopID();
+                continue;
+            }
             ImGui::PushID(row.id); ImGui::TableNextRow(); ImGui::TableNextColumn();
             if (ImGui::Selectable(text, state->selection == row.id, ImGuiSelectableFlags_SpanAllColumns)) {
                 state->selection = row.id; selected = static_cast<int>(i);
             }
             if (wide) ImGui::TableNextColumn();
-            ImGui::TextDisabled("%s%s%s", tr(row.rule.mode == 1 ? "Hidden" : row.rule.mode == 2 ? "Auto-hide" : "Game default"),
-                row.defaults || row.independent ? "" : " ", row.defaults || row.independent ? "" : tr("(inherited)"));
+            ImGui::TextDisabled("%s%s%s",mode,*inherited?" ":"",inherited);
             ImGui::PopID();
         }
-        ImGui::EndTable();
+        if (!decoration) ImGui::EndTable();
     }
+    if (scroll) { ImGui::EndChild(); ImGui::PopID(); }
     if (selected < 0) return;
     auto& row = (*rows)[selected];
-    ImGui::PushID(row.id); rats::ui::skin::SeparatorText(tr(row.label));
-    if (!row.defaults && Checkbox(label ? label("Override group settings") : tr("Override group settings"),
+    ImGui::PushID(row.id);
+    if (!list || scroll) skin::SeparatorText(tr(row.label));
+    else ImGui::Spacing();
+    if (row.inheritable && !row.defaults && Checkbox(label ? label("Override group settings") : tr("Override group settings"),
         tr("Override group settings"), &row.independent)) changed(selected, true);
     ImGui::BeginDisabled(!row.defaults && !row.independent);
     if (DrawRule(&row.rule, row.capabilities, translate, label)) changed(selected, false);

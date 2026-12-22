@@ -16,15 +16,20 @@ struct Binding {
 };
 using Bindings = std::vector<Binding>;
 
-// Keep the previous binding live until the user accepts a shared shortcut.
+// Games can opt into a non-blocking notice when a shortcut has other owners.
 // The host supplies its own action IDs (-1 is a valid whole-UI action).
 struct Capture {
-  int id = -2, frame = 0;
+  bool warn_only = false;
+  int id = -2, frame = 0, warning_id = -2;
   uint32_t pending = 0;
   std::vector<std::string> owners;
 
   bool Active() const { return id != -2; }
-  void Cancel() { *this = {}; }
+  void Cancel() {
+    id = warning_id = -2;
+    frame = pending = 0;
+    owners.clear();
+  }
   void Begin(int target, int start_frame) {
     Cancel();
     id = target;
@@ -38,10 +43,13 @@ struct Capture {
       if (binding.id == id) { Cancel(); return; }
       owners.push_back(binding.label);
     }
-    if (owners.empty()) {
-      save(id, chord);
-      Cancel();
-    } else pending = chord;
+    if (!owners.empty() && !warn_only) {
+      pending = chord;
+      return;
+    }
+    save(id, chord);
+    if (!owners.empty()) warning_id = id;
+    id = -2;
   }
   template<class Save>
   void Confirm(Save save) {

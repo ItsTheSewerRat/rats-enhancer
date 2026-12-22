@@ -3,6 +3,8 @@ constexpr const char* kPresetLibrarySection="wuwa-enhancer";
 constexpr const char* kProfileSections[]={"wuwa-enhancer-off",kPresetLibrarySection,"wuwa-enhancer-preset2","wuwa-enhancer-preset3"};
 int enhancer_profile=1;
 const char* kConfigSection=kPresetLibrarySection;
+namespace skin = rats::ui::skin;
+#include "appearance.inl"
 bool background_cursor_requested=false;
 // ReShade normally loads addons at graphics-device creation, after WuWa's splash.
 void ConfigureCursorEarlyLoad(bool requested){
@@ -158,11 +160,21 @@ void ResetGraphicsControl(size_t index) {
 }
 #include "cvar_editor.inl"
 
+void InitPresetLibrary(reshade::api::effect_runtime*) {
+  static std::once_flag load;
+  std::call_once(load,[]{
+    rats::config::Get(kPresetLibrarySection,auto_key,auto_presets);
+    alteria::Refresh(auto_presets);
+  });
+}
+
 void LoadEnhancerProfile(int profile){
     ++shortcut_revision;
     enhancer_profile=profile;kConfigSection=kProfileSections[profile];
     LoadBackgroundCursor(profile);
     ConfigureCursorEarlyLoad(background_cursor_requested);
+    camera_enabled=profile!=0;
+    disable_npc_fade=expand_windowed=hide_movement_prompt=false;
     camera_native_in_combat=camera_yield_scripted=false;
     if(!profile){
       ui_enabled=whole_ui_hidden=false;whole_ui_hotkey=0;hotkey_capture.Cancel();
@@ -213,6 +225,9 @@ void LoadEnhancerProfile(int profile){
     rats::config::Get(kConfigSection,"UI.HideAllHotkey",whole_ui_hotkey);
     if(!wuwa::hotkeys::Valid(whole_ui_hotkey))whole_ui_hotkey=0;
     rats::config::Get(kConfigSection,"UI.Enabled",ui_enabled);
+    expand_windowed=true;
+    rats::config::Get(kConfigSection,"UI.HideMovementPrompt",hide_movement_prompt);
+    rats::config::Get(kConfigSection,"Camera.DisableNpcFade",disable_npc_fade);
     rats::config::Get(kConfigSection,"Camera.NativeDuringCombat",camera_native_in_combat);
     rats::config::Get(kConfigSection,"Camera.GameCameraInCombat",camera_yield_scripted);
     rats::config::Get(kConfigSection,"Camera.OrbitEnabled",camera_orbit_enabled);
@@ -239,6 +254,10 @@ void LoadEnhancerProfile(int profile){
     rats::config::Get(kConfigSection,"Camera.FovOverrides",camera_fov_enabled);
     rats::config::Get(kConfigSection,"Camera.NormalFov",camera_normal_fov);
     camera_normal_fov=std::isfinite(camera_normal_fov)?std::clamp(camera_normal_fov,0.f,120.f):0;
+    // Older profiles lack a master switch. Preserve their active camera overrides.
+    camera_enabled=camera_native_in_combat || camera_yield_scripted || camera_config_enabled ||
+        camera_motion_enabled || camera_orbit_enabled || camera_prevent_automatic || camera_disable_skill || camera_fov_enabled;
+    rats::config::Get(kConfigSection,"Camera.Enabled",camera_enabled);
     rats::config::Set(kConfigSection,"UI.Enabled",ui_enabled);
     for(size_t i=0;i<kConsoleGraphicsControlBase;++i) {
       auto& control=graphics_controls[i];
@@ -267,7 +286,7 @@ void LoadEnhancerProfile(int profile){
     char key[128]{};size_t length=sizeof(key);
     rats::config::Get(kConfigSection,"Preset.Current",key,&length);
     current_preset_key=key;++cvar_setup_revision;
-    if(camera_config_enabled && !camera_config_event)render_refresh_needed=true;
+    if(camera_enabled && camera_config_enabled && !camera_config_event)render_refresh_needed=true;
     for(size_t i=0;i<3;++i){
       constexpr int defaults[]={120,240,60};int value=defaults[i];bool enabled=false;
       rats::config::Get(kConfigSection,kFpsLimitKeys[i],value);
@@ -284,6 +303,7 @@ void LoadEnhancerProfile(int profile){
 void InitializeSettings(){
   if(settings_initialized)return;
   const std::lock_guard command_lock(probe::callback_mutex);
+  hotkey_capture.warn_only=true;
     for(const auto& rule:kNamedHudRules) {
       if(std::string_view(rule.asset)=="SP_FightIconTime" || std::string_view(rule.asset)=="SP_IconAim" || std::string_view(rule.asset)=="SP_IconLock")continue;
       auto existing=std::find_if(hud_controls.begin(),hud_controls.end(),[&](const auto& group){return group.label==rule.label;});
@@ -300,11 +320,18 @@ void InitializeSettings(){
     hud_controls.push_back({"Activity shortcut",{"@ui-action:16"}});
     hud_controls.push_back({"Other controller prompts",{"@ui-action:11"}});
     hud_controls.push_back({"Quest markers",{"@ui-action:10"}});
+    hud_controls.push_back({"Video skip button",{"@ui-action:22"}});
     for(const auto& rule:kStoryHudRules) {
       auto existing=std::find_if(hud_controls.begin(),hud_controls.end(),[&](const auto& group){return group.label==rule.label;});
       if(existing==hud_controls.end())hud_controls.push_back({rule.label,{std::string(kStoryHudRoot)+rule.path}});
       else existing->paths.push_back(std::string(kStoryHudRoot)+rule.path);
     }
+  default_controls.fill(-1);
+  for(size_t i=0;i<hud_controls.size();++i) {
+    auto& item=hud_controls[i];
+    item.category=HudMenuGroup(item);
+    if(item.label==kDefaultControls[item.category])default_controls[item.category]=static_cast<int>(i);
+  }
   int profile=1;
   rats::config::Get(kPresetLibrarySection,"Enhancer.Preset",profile);
   LoadEnhancerProfile(std::clamp(profile,0,3));
@@ -312,6 +339,7 @@ void InitializeSettings(){
 }
 
 #include "cpu_timing.inl"
+#include "camera.inl"
 
 void Draw(reshade::api::effect_runtime* runtime) {
   wuwa::cpu_timing::Scope timing(wuwa::cpu_timing::Feature::Overlay);
@@ -340,14 +368,21 @@ void Draw(reshade::api::effect_runtime* runtime) {
   }
 
   ImGui::PushFont(nullptr,ImGui::GetStyle().FontSizeBase);
+  if(!appearance::owner.load())appearance::Init(runtime);
+  const auto theme=appearance::Prepare(runtime);
+  const skin::Scope appearance_scope(appearance::active && appearance::owner.load()==runtime?&theme:nullptr);
   rats::ui::Frame frame;
   const auto matches=[&](const std::string& name){return i18n::Matches(name,search);};
   constexpr const char* profile_names[]={"Off","Preset #1","Preset #2","Preset #3"};
   int selected_profile=enhancer_profile;
-  if(ImGui::SliderInt(i18n::Label("Preset"),&selected_profile,0,3,i18n::Tr(profile_names[enhancer_profile]),ImGuiSliderFlags_NoInput)){
-    const std::lock_guard snapshot_lock(snapshot_mutex);
-    const std::lock_guard command_lock(probe::callback_mutex);
-    LoadEnhancerProfile(selected_profile);
+  skin::SettingLabel(i18n::Tr("Preset"),skin::current ? 8.f : 12.f);
+  if(skin::SliderInt("###Preset",&selected_profile,0,3,i18n::Tr(profile_names[enhancer_profile]),ImGuiSliderFlags_NoInput)){
+    {
+      const std::lock_guard snapshot_lock(snapshot_mutex);
+      const std::lock_guard command_lock(probe::callback_mutex);
+      LoadEnhancerProfile(selected_profile);
+    }
+    if(appearance::active!=(appearance::enabled && selected_profile!=0))appearance::Configure();
     rats::config::Set(kPresetLibrarySection,"Enhancer.Preset",selected_profile);
   }
   rats::ui::SystemExtensions extra;
@@ -359,11 +394,14 @@ void Draw(reshade::api::effect_runtime* runtime) {
   extra.runtime_search = "Frame generation shutdown fix LGUI HDR compositing precompilation UI visibility hooks RenoDX Wuthering Waves";
   extra.credit_search = "spiwar wuwano Alfred pennyone4444 Chinese translation";
   extra.after_runtime_search = "Performance CPU timings measure capture";
-  extra.after_runtime = [] { ImGui::SeparatorText(i18n::Tr("Performance")); DrawCpuTimings(); };
+  extra.after_runtime = [] { skin::SeparatorText(i18n::Tr("Performance")); DrawCpuTimings(); };
   if (!enhancer_profile) {
     int system_page = 0;
-    const rats::ui::Page tabs[] = {{i18n::Label("System & About"), 0xA6B1C2}};
-    rats::ui::Navigation(system_page, search, tabs, i18n::Tr("Search this page..."), i18n::Label("Clear search"));
+    const rats::ui::Page tabs[] = {{i18n::Label("System & About"), 0xA6B1C2,true,skin::Glyph::Compass}};
+    if (skin::current) {
+      ImGui::SetNextItemWidth(-1.f);
+      skin::SearchField("##search",i18n::Tr("Search this page..."),search,sizeof(search));
+    } else rats::ui::Navigation(system_page, search, tabs, i18n::Tr("Search this page..."), i18n::Label("Clear search"));
     extra.after_runtime = nullptr;
     if (!rats::ui::SystemPage(runtime, search, extra))
       ImGui::TextDisabled("%s", i18n::Tr("No matching information"));
@@ -371,12 +409,14 @@ void Draw(reshade::api::effect_runtime* runtime) {
     return;
   }
   const rats::ui::Page pages[] = {
-    {i18n::Label("System & About"),0xA6B1C2}, {i18n::Label("UI"),0x4EA8DE},
-    {i18n::Label("Graphics"),0x77B99A}, {i18n::Label("FPS"),0xD8B46A},
-    {i18n::Label("CVars"),0xAE91D5}, {i18n::Label("Camera"),0x71B8C2},
-    {i18n::Label("Input"),0xBD987C}
+    {i18n::Label("System & About"),0xA6B1C2,true,skin::Glyph::Compass}, {i18n::Label("UI"),0x4EA8DE,true,skin::Glyph::Eye},
+    {i18n::Label("Graphics"),0x77B99A,true,skin::Glyph::Display}, {i18n::Label("FPS"),0xD8B46A,true,skin::Glyph::Sound},
+    {i18n::Label("CVars"),0xAE91D5,true,skin::Glyph::Sliders}, {i18n::Label("Camera"),0x71B8C2,true,skin::Glyph::Camera},
+    {i18n::Label("Input"),0xBD987C,true,skin::Glyph::Input}
   };
-  rats::ui::Navigation(page,search,pages,i18n::Tr("Search all settings..."),i18n::Label("Clear search"));
+  const bool settings_child=skin::current && settings::Pages(page,search,pages);
+  if(!skin::current)
+    rats::ui::Navigation(page,search,pages,i18n::Tr("Search all settings..."),i18n::Label("Clear search"));
   if(page==1 || search[0])ui_menu_binding_until.store(GetTickCount64()+500);
 
   bool found_section=false;
@@ -384,11 +424,11 @@ void Draw(reshade::api::effect_runtime* runtime) {
     if(search[0]) {if(!found)return false;ImGui::SetNextItemOpen(true,ImGuiCond_Always);}
     else if(page!=section_page)return false;
     found_section=true;
-    ImGui::SeparatorText(i18n::Tr(name));
+    skin::SeparatorText(i18n::Tr(name));
     return true;
   };
   if(section("Mouse",6,matches("Input Mouse Keep cursor free when unfocused"))){
-    if(ImGui::Checkbox(i18n::Label("Keep cursor free when unfocused"),&background_cursor_requested)){
+    if(skin::SettingCheckbox(i18n::Label("Keep cursor free when unfocused"),&background_cursor_requested)){
       wuwa::background_cursor::Set(background_cursor_requested);
       ConfigureCursorEarlyLoad(background_cursor_requested);
       rats::config::Set(kConfigSection,"System.BackgroundCursor",background_cursor_requested);
@@ -404,7 +444,7 @@ void Draw(reshade::api::effect_runtime* runtime) {
       bool enabled=false,failed=false;
       {const std::lock_guard lock(probe::callback_mutex);enabled=graphics_controls[kConsoleGraphicsControlBase].enabled;failed=console_graphics_settings[0].failed;}
       BeginGraphicsRow(kConsoleGraphicsControlBase);
-      if(ImGui::Checkbox(i18n::Label("Unlock FPS"),&enabled)){const std::lock_guard lock(probe::callback_mutex);graphics_controls[kConsoleGraphicsControlBase].enabled=enabled;ApplyGraphicsControl(kConsoleGraphicsControlBase);}
+      if(skin::SettingCheckbox(i18n::Label("Unlock FPS"),&enabled)){const std::lock_guard lock(probe::callback_mutex);graphics_controls[kConsoleGraphicsControlBase].enabled=enabled;ApplyGraphicsControl(kConsoleGraphicsControlBase);}
       DrawGraphicsHotkey(kConsoleGraphicsControlBase);
       if(failed)ImGui::TextUnformatted(i18n::Tr("Unavailable for this session."));
     }
@@ -419,9 +459,9 @@ void Draw(reshade::api::effect_runtime* runtime) {
       ImGui::TableNextRow();ImGui::TableNextColumn();
       bool enabled=wuwa::fps::enabled[i].load();int value=wuwa::fps::limits[i].load();uint32_t chord=0;
       {const std::lock_guard lock(probe::callback_mutex);chord=fps_hotkeys[i];}
-      bool changed=ImGui::Checkbox("##enabled",&enabled);ImGui::SameLine();
-      ImGui::SetNextItemWidth(std::max(1.f,ImGui::GetContentRegionAvail().x-ImGui::CalcTextSize(i18n::Tr(names[i])).x-ImGui::GetStyle().ItemInnerSpacing.x));
-      changed|=ImGui::SliderInt(i18n::Label(names[i]),&value,0,i==2?120:480,i18n::Tr(value?"%d FPS":"Off"),ImGuiSliderFlags_AlwaysClamp);
+      bool changed=skin::Checkbox("##enabled",&enabled);ImGui::SameLine();
+      skin::SettingLabel(i18n::Tr(names[i]),9.f);
+      changed|=skin::SliderInt(("###"+std::string(names[i])).c_str(),&value,0,i==2?120:480,i18n::Tr(value?"%d FPS":"Off"),ImGuiSliderFlags_AlwaysClamp);
       ImGui::SetItemTooltip(i18n::Tr("%s"),i18n::Tr(i==0?"Limit without active frame generation.":i==1?"Limit total FPS, including DLSS-generated frames.":"Limit while the game is in the background."));
       ImGui::TableNextColumn();if(DrawResetCircle("Reset value.")){value=defaults[i];changed=true;}
       if(changed){
@@ -439,234 +479,9 @@ void Draw(reshade::api::effect_runtime* runtime) {
     }
   }
   if(section("CVars",4,true)) {
-    DrawCVarEditor(search);
+    DrawCVarPage(search);
   }
-  if(section("Characters",5,matches("Character camera transparency fade"))) {
-    bool enabled=false,failed=false;
-    {const std::lock_guard lock(probe::callback_mutex);enabled=graphics_controls[0].enabled;failed=camera_motion_binding.fade_checked && (!camera_motion_binding.fade_control || fade_result<0);}
-    BeginGraphicsRow(0);
-    if(ImGui::Checkbox(i18n::Label("Disable camera fade"),&enabled)){const std::lock_guard lock(probe::callback_mutex);graphics_controls[0].enabled=enabled;ApplyGraphicsControl(0);}
-    ImGui::SetItemTooltip("%s",i18n::Tr("Keep characters visible when the camera gets close."));
-    DrawGraphicsHotkey(0);
-    if(enabled && failed)ImGui::TextDisabled("%s",i18n::Tr("Unavailable for this session."));
-  }
-  if(page==5 || search[0]) {
-    struct CameraView {
-      decltype(camera_native_in_combat) camera_native_in_combat;
-      decltype(camera_yield_scripted) camera_yield_scripted;
-      decltype(camera_config_enabled) camera_config_enabled;
-      decltype(camera_near) camera_near;
-      decltype(camera_far) camera_far;
-      decltype(camera_near_height) camera_near_height;
-      decltype(camera_far_height) camera_far_height;
-      decltype(camera_orbit_enabled) camera_orbit_enabled;
-      decltype(camera_motion_enabled) camera_motion_enabled;
-      decltype(camera_near_orbit) camera_near_orbit;
-      decltype(camera_far_orbit) camera_far_orbit;
-      decltype(camera_near_angle) camera_near_angle;
-      decltype(camera_far_angle) camera_far_angle;
-      decltype(camera_prevent_automatic) camera_prevent_automatic;
-      decltype(camera_disable_skill) camera_disable_skill;
-      decltype(camera_fov_enabled) camera_fov_enabled;
-      decltype(camera_normal_fov) camera_normal_fov;
-      decltype(camera_config_event) camera_config_event;
-      decltype(camera_config_original) camera_config_original;
-      decltype(camera_config_failed) camera_config_failed;
-      decltype(camera_motion_failed) camera_motion_failed;
-      std::string camera_status;
-    } before;
-    {const std::lock_guard lock(probe::callback_mutex);
-      before.camera_native_in_combat=camera_native_in_combat;
-      before.camera_yield_scripted=camera_yield_scripted;
-      before.camera_config_enabled=camera_config_enabled;
-      before.camera_near=camera_near;
-      before.camera_far=camera_far;
-      before.camera_near_height=camera_near_height;
-      before.camera_far_height=camera_far_height;
-      before.camera_orbit_enabled=camera_orbit_enabled;
-      before.camera_motion_enabled=camera_motion_enabled;
-      before.camera_near_orbit=camera_near_orbit;
-      before.camera_far_orbit=camera_far_orbit;
-      before.camera_near_angle=camera_near_angle;
-      before.camera_far_angle=camera_far_angle;
-      before.camera_prevent_automatic=camera_prevent_automatic;
-      before.camera_disable_skill=camera_disable_skill;
-      before.camera_fov_enabled=camera_fov_enabled;
-      before.camera_normal_fov=camera_normal_fov;
-      before.camera_config_event=camera_config_event;
-      before.camera_config_original=camera_config_original;
-      before.camera_config_failed=camera_config_failed;
-      before.camera_motion_failed=camera_motion_failed;
-      before.camera_status=camera_motion_binding.status;
-    }
-    auto edited=before;
-    bool config_dirty=false,motion_dirty=false,refresh=false;
-    {
-      auto& camera_native_in_combat=edited.camera_native_in_combat;
-      auto& camera_yield_scripted=edited.camera_yield_scripted;
-      auto& camera_config_enabled=edited.camera_config_enabled;
-      auto& camera_near=edited.camera_near;
-      auto& camera_far=edited.camera_far;
-      auto& camera_near_height=edited.camera_near_height;
-      auto& camera_far_height=edited.camera_far_height;
-      auto& camera_orbit_enabled=edited.camera_orbit_enabled;
-      auto& camera_motion_enabled=edited.camera_motion_enabled;
-      auto& camera_near_orbit=edited.camera_near_orbit;
-      auto& camera_far_orbit=edited.camera_far_orbit;
-      auto& camera_near_angle=edited.camera_near_angle;
-      auto& camera_far_angle=edited.camera_far_angle;
-      auto& camera_prevent_automatic=edited.camera_prevent_automatic;
-      auto& camera_disable_skill=edited.camera_disable_skill;
-      auto& camera_fov_enabled=edited.camera_fov_enabled;
-      auto& camera_normal_fov=edited.camera_normal_fov;
-      auto& camera_config_event=edited.camera_config_event;
-      auto& camera_config_original=edited.camera_config_original;
-      auto& camera_config_failed=edited.camera_config_failed;
-      auto& camera_motion_failed=edited.camera_motion_failed;
-      const auto& camera_status=edited.camera_status;
-  if(section("Camera handoff",5,matches("Use game camera in combat let scripted cameras take over boss fights ultimates"))) {
-    if(ImGui::Checkbox(i18n::Label("Use game camera in combat"),&camera_native_in_combat))
-      rats::config::Set(kConfigSection,"Camera.NativeDuringCombat",camera_native_in_combat);
-    ImGui::SetItemTooltip("%s",i18n::Tr("Resume your camera settings when combat ends."));
-    if(ImGui::Checkbox(i18n::Label("Let scripted cameras take over"),&camera_yield_scripted)) {
-      motion_dirty=true;
-      rats::config::Set(kConfigSection,"Camera.GameCameraInCombat",camera_yield_scripted);
-    }
-    ImGui::SetItemTooltip("%s",i18n::Tr("Pause camera overrides during scripted shots. Resume them when gameplay framing returns."));
-  }
-  if(section("Zoom and position",5,matches("camera zoom distance near far height offset"))) {
-    bool changed=ImGui::Checkbox(i18n::Label("Camera overrides"),&camera_config_enabled);
-    if(ImGui::BeginTable("Camera values",2,ImGuiTableFlags_SizingStretchProp)) {
-      ImGui::TableSetupColumn(i18n::Label("Value"),ImGuiTableColumnFlags_WidthStretch);
-      ImGui::TableSetupColumn(i18n::Label("Reset"),ImGuiTableColumnFlags_WidthFixed,ImGui::GetFrameHeight());
-      const std::array<const char*,4> labels={"Near zoom","Far zoom","Near height offset","Far height offset"};
-      const std::array<float*,4> values={&camera_near,&camera_far,&camera_near_height,&camera_far_height};
-      constexpr std::array<size_t,4> native_indices={0,1,4,5};
-      for(size_t i=0;i<values.size();++i) {
-        ImGui::PushID(static_cast<int>(i));ImGui::TableNextRow();ImGui::TableNextColumn();
-        ImGui::BeginDisabled(!camera_config_enabled);
-        ImGui::SetNextItemWidth(std::max(80.f,ImGui::GetContentRegionAvail().x-ImGui::CalcTextSize(i18n::Tr(labels[i])).x-ImGui::GetStyle().ItemInnerSpacing.x));
-        float displayed=*values[i]*100.f;
-        if(i>=2 && (displayed<-100.f || displayed>100.f)) {
-          displayed=std::clamp(displayed,-100.f,100.f);*values[i]=displayed/100.f;changed=true;
-        }
-        if(ImGui::SliderFloat(i18n::Label(labels[i]),&displayed,i==0?20.f:i==1?(camera_near+0.1f)*100.f:-100.f,
-            i==0?std::min(600.f,(camera_far-0.1f)*100.f):i==1?3000.f:100.f,i18n::Tr("%.0f"))) {
-          *values[i]=displayed/100.f;changed=true;
-        }
-        ImGui::EndDisabled();ImGui::TableNextColumn();
-        ImGui::BeginDisabled(!camera_config_event);
-        if(DrawResetCircle("Reset")) {
-          *values[i]=camera_config_original[native_indices[i]]/100.f;
-          // Restore the paired endpoint too only when required to keep a valid range.
-          if(i==0 && camera_near>=camera_far)camera_far=camera_config_original[1]/100.f;
-          if(i==1 && camera_far<=camera_near)camera_near=camera_config_original[0]/100.f;
-          changed=true;
-        }
-        ImGui::EndDisabled();ImGui::PopID();
-      }
-      ImGui::EndTable();
-    }
-    if(changed) {
-      config_dirty=true;camera_config_failed=false;motion_dirty=true;
-      rats::config::Set(kConfigSection,"Camera.NativeOverrides",camera_config_enabled);
-      rats::config::Set(kConfigSection,"Camera.NearDistance",camera_near);
-      rats::config::Set(kConfigSection,"Camera.FarDistance",camera_far);
-      rats::config::Set(kConfigSection,"Camera.NearHeight",camera_near_height);
-      rats::config::Set(kConfigSection,"Camera.FarHeight",camera_far_height);
-      if(camera_config_enabled && !camera_config_event)refresh=true;
-    }
-    if(camera_config_enabled && (!camera_config_event || camera_config_failed))ImGui::TextDisabled("%s",i18n::Tr("Unavailable for this session."));
-  }
-  for(bool orbit:{true,false}) {
-    if(!section(orbit?"Angle":"Tilt",5,matches(orbit?"camera near far angle orbit":"camera near far tilt pitch")))continue;
-    ImGui::PushID(orbit?"Orbit":"Tilt");
-    bool* enabled=orbit?&camera_orbit_enabled:&camera_motion_enabled;
-    bool changed=ImGui::Checkbox(i18n::Label(orbit?"Enable angle":"Enable tilt"),enabled);
-    if(ImGui::BeginTable("Camera motion values",2,ImGuiTableFlags_SizingStretchProp)) {
-      ImGui::TableSetupColumn(i18n::Label("Value"),ImGuiTableColumnFlags_WidthStretch);
-      ImGui::TableSetupColumn(i18n::Label("Reset"),ImGuiTableColumnFlags_WidthFixed,ImGui::GetFrameHeight());
-      const std::array<const char*,2> labels={orbit?"Near angle":"Near tilt",orbit?"Far angle":"Far tilt"};
-      const std::array<float*,2> values={orbit?&camera_near_orbit:&camera_near_angle,orbit?&camera_far_orbit:&camera_far_angle};
-      for(size_t i=0;i<values.size();++i) {
-        ImGui::PushID(static_cast<int>(i));ImGui::TableNextRow();ImGui::TableNextColumn();
-        ImGui::BeginDisabled(!*enabled);
-        ImGui::SetNextItemWidth(std::max(80.f,ImGui::GetContentRegionAvail().x-ImGui::CalcTextSize(i18n::Tr(labels[i])).x-ImGui::GetStyle().ItemInnerSpacing.x));
-        changed|=ImGui::SliderFloat(i18n::Label(labels[i]),values[i],-45.f,45.f,i18n::Tr("%.1f"));
-        ImGui::SetItemTooltip("%s",i18n::Tr(orbit?(i==0?"Camera angle when zoomed in.":"Camera angle when zoomed out."):(i==0?"Tilt when zoomed in.":"Tilt when zoomed out.")));
-        ImGui::EndDisabled();ImGui::TableNextColumn();
-        if(DrawResetCircle("Reset")){*values[i]=0;changed=true;}
-        ImGui::PopID();
-      }
-      ImGui::EndTable();
-    }
-    if(changed) {
-      motion_dirty=true;
-      rats::config::Set(kConfigSection,orbit?"Camera.OrbitEnabled":"Camera.MotionOverrides",*enabled);
-      rats::config::Set(kConfigSection,orbit?"Camera.NearOrbit":"Camera.NearAngle",orbit?camera_near_orbit:camera_near_angle);
-      rats::config::Set(kConfigSection,orbit?"Camera.FarOrbit":"Camera.FarAngle",orbit?camera_far_orbit:camera_far_angle);
-    }
-    ImGui::PopID();
-    if((camera_config_enabled || camera_orbit_enabled || camera_motion_enabled || camera_prevent_automatic || camera_disable_skill || camera_fov_enabled) && camera_motion_failed)ImGui::TextWrapped(i18n::Tr("Unavailable: %s"),i18n::Tr(camera_status.c_str()));
-  }
-  if(section("Automatic zoom",5,matches("camera prevent automatic zoom running sprint skills"))) {
-    if(ImGui::Checkbox(i18n::Label("Prevent automatic zoom"),&camera_prevent_automatic)) {
-      motion_dirty=true;
-      rats::config::Set(kConfigSection,"Camera.PreventAutomaticZoom",camera_prevent_automatic);
-    }
-    ImGui::SetItemTooltip("%s",i18n::Tr("Keep your selected zoom."));
-    ImGui::BeginDisabled(camera_yield_scripted);
-    if(ImGui::Checkbox(i18n::Label("Disable skill camera animations"),&camera_disable_skill)) {
-      motion_dirty=true;
-      rats::config::Set(kConfigSection,"Camera.DisableSkillCamera",camera_disable_skill);
-    }
-    ImGui::EndDisabled();
-    if(camera_yield_scripted) {
-      if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))ImGui::SetTooltip("%s",i18n::Tr("Scripted cameras take priority."));
-    } else ImGui::SetItemTooltip("%s",i18n::Tr("Disable skill and ultimate camera animations."));
-  }
-  if(section("Field of view",5,matches("camera FOV"))) {
-    bool changed=ImGui::Checkbox(i18n::Label("Override FOV"),&camera_fov_enabled);
-    ImGui::BeginDisabled(!camera_fov_enabled);
-    ImGui::SetNextItemWidth(std::max(80.f,ImGui::GetContentRegionAvail().x-ImGui::CalcTextSize(i18n::Tr("FOV")).x-ImGui::GetFrameHeight()-ImGui::GetStyle().ItemSpacing.x*2));
-    changed|=ImGui::SliderFloat(i18n::Label("FOV"),&camera_normal_fov,0.f,120.f,i18n::Tr(camera_normal_fov==0?"Game default":"%.0f"));
-    if(camera_normal_fov>0 && camera_normal_fov<5)camera_normal_fov=5;
-    ImGui::SetItemTooltip("%s",i18n::Tr("Set the field of view. Zero uses the game default."));
-    ImGui::EndDisabled();ImGui::SameLine();
-    ImGui::PushID("Camera FOV");
-    if(DrawResetCircle("Reset")){camera_normal_fov=0;changed=true;}
-    ImGui::PopID();
-    if(changed) {
-      motion_dirty=true;
-      rats::config::Set(kConfigSection,"Camera.FovOverrides",camera_fov_enabled);
-      rats::config::Set(kConfigSection,"Camera.NormalFov",camera_normal_fov);
-    }
-  }
-    }
-    if(config_dirty || motion_dirty || before.camera_native_in_combat!=edited.camera_native_in_combat) {
-      const std::lock_guard lock(probe::callback_mutex);
-      if(edited.camera_native_in_combat!=before.camera_native_in_combat)camera_native_in_combat=edited.camera_native_in_combat;
-      if(edited.camera_yield_scripted!=before.camera_yield_scripted)camera_yield_scripted=edited.camera_yield_scripted;
-      if(edited.camera_config_enabled!=before.camera_config_enabled)camera_config_enabled=edited.camera_config_enabled;
-      if(edited.camera_near!=before.camera_near)camera_near=edited.camera_near;
-      if(edited.camera_far!=before.camera_far)camera_far=edited.camera_far;
-      if(edited.camera_near_height!=before.camera_near_height)camera_near_height=edited.camera_near_height;
-      if(edited.camera_far_height!=before.camera_far_height)camera_far_height=edited.camera_far_height;
-      if(edited.camera_orbit_enabled!=before.camera_orbit_enabled)camera_orbit_enabled=edited.camera_orbit_enabled;
-      if(edited.camera_motion_enabled!=before.camera_motion_enabled)camera_motion_enabled=edited.camera_motion_enabled;
-      if(edited.camera_near_orbit!=before.camera_near_orbit)camera_near_orbit=edited.camera_near_orbit;
-      if(edited.camera_far_orbit!=before.camera_far_orbit)camera_far_orbit=edited.camera_far_orbit;
-      if(edited.camera_near_angle!=before.camera_near_angle)camera_near_angle=edited.camera_near_angle;
-      if(edited.camera_far_angle!=before.camera_far_angle)camera_far_angle=edited.camera_far_angle;
-      if(edited.camera_prevent_automatic!=before.camera_prevent_automatic)camera_prevent_automatic=edited.camera_prevent_automatic;
-      if(edited.camera_disable_skill!=before.camera_disable_skill)camera_disable_skill=edited.camera_disable_skill;
-      if(edited.camera_fov_enabled!=before.camera_fov_enabled)camera_fov_enabled=edited.camera_fov_enabled;
-      if(edited.camera_normal_fov!=before.camera_normal_fov)camera_normal_fov=edited.camera_normal_fov;
-      if(config_dirty){camera_config_dirty=true;camera_config_failed=false;}
-      if(motion_dirty)camera_motion_dirty=true;
-      if(refresh)render_refresh_needed=true;
-    }
-  }
+  if(page==5 || search[0])found_section|=DrawCameraControls(search);
   if(section("Outlines",2,matches("toon character outlines strength width"))) {
     bool disabled=false,enabled=false,failed=false,installed=false;
     float strength=100;std::string status;
@@ -675,16 +490,16 @@ void Draw(reshade::api::effect_runtime* runtime) {
       failed=outline_hook_failed;installed=outline_hook_installed;status=outline_strength_error;
     }
     BeginGraphicsRow(1);
-    if(ImGui::Checkbox(i18n::Label("Disable toon outlines"),&disabled)){const std::lock_guard lock(probe::callback_mutex);graphics_controls[1].enabled=disabled;ApplyGraphicsControl(1);}
+    if(skin::SettingCheckbox(i18n::Label("Disable toon outlines"),&disabled)){const std::lock_guard lock(probe::callback_mutex);graphics_controls[1].enabled=disabled;ApplyGraphicsControl(1);}
     ImGui::SetItemTooltip("%s",i18n::Tr("Hide toon outlines."));
     DrawGraphicsHotkey(1);
     if(failed)ImGui::TextUnformatted(i18n::Tr("Unavailable for this session."));
     else if(disabled && !installed)ImGui::TextDisabled("%s",i18n::Tr("Applying..."));
     BeginGraphicsRow(2);
-    bool changed=ImGui::Checkbox("##enabled",&enabled);
+    bool changed=skin::Checkbox("##enabled",&enabled);
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(std::max(80.f,ImGui::GetContentRegionAvail().x*.52f));
-    changed|=ImGui::SliderFloat(i18n::Label("Outline strength"),&strength,0.f,200.f,i18n::Tr("%.0f%%"));
+    skin::SettingLabel(i18n::Tr("Outline strength"),9.f);
+    changed|=skin::SliderFloat("###Outline strength",&strength,0.f,200.f,i18n::Tr("%.0f%%"));
     ImGui::SetItemTooltip(i18n::Tr("Adjust toon outline width. %d%% is the game default."),100);
     if(changed){const std::lock_guard lock(probe::callback_mutex);graphics_controls[2].enabled=enabled;graphics_controls[2].value=strength;ApplyGraphicsControl(2);}
     DrawGraphicsHotkey(2);
@@ -692,11 +507,17 @@ void Draw(reshade::api::effect_runtime* runtime) {
     else if(enabled && strength!=100.f && !wuwa::outline_strength::installed.load())ImGui::TextDisabled("%s",i18n::Tr("Applying..."));
 
   }
-  bool any=matches("Hide UI Hotkey");
+  bool any=matches("Hide UI Hotkey Hide walk/run notification movement prompt") || matches("Walk/run notification") || matches("System HUD");
   for(const auto& group:hud_controls)any|=matches("UI Visibility Auto-Hide "+group.label);
+  if((page==1 && !search[0]) || (search[0] && (matches("Overlay appearance") || matches("Use WuWa theme") ||
+     matches("Header artwork") || matches("Asset browser")))){
+    found_section=true;
+    if(search[0])ImGui::SetNextItemOpen(true,ImGuiCond_Always);
+    appearance::Draw();
+  }
   if(section("UI Visibility",1,any)) {
     rats::ui::VisibilityMenu controls;
-    controls.control_tint=pages[1].tint;
+    controls.control_tint=skin::current ? 0 : pages[1].tint;
     {const std::lock_guard lock(probe::callback_mutex);
       controls.enabled=ui_enabled;controls.hidden=whole_ui_hidden;
       if(whole_ui_hidden && camera_motion_binding.ui_roots_checked && !camera_motion_binding.ui_roots)
@@ -714,9 +535,11 @@ void Draw(reshade::api::effect_runtime* runtime) {
     controls.draw_widgets=DrawHudEditor;
     controls.reset=[](){const std::lock_guard lock(probe::callback_mutex);
       for(auto& item:hud_controls){item.configured={};item.override_group=false;item.hotkey=0;item.hotkey_override=-1;SaveUiRule(item);}
+      hide_movement_prompt=false;rats::config::Set(kConfigSection,"UI.HideMovementPrompt",false);
       whole_ui_hidden=false;whole_ui_hotkey=0;hotkey_capture.Cancel();SaveWholeUiSettings();QueueInheritance();};
     rats::ui::DrawVisibilityMenu(controls);
   }
   if(!found_section)ImGui::TextWrapped("%s",i18n::Tr("No matching settings. Try minimap, party or UI."));
+  if(settings_child)ImGui::EndChild();
   ImGui::PopFont();
 }

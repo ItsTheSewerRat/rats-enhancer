@@ -21,8 +21,9 @@ struct Binding {
   using Invoke = void*(*)(void*,void*,void**,void**);
   void* domain=nullptr;void* configure=nullptr;void* game_image=nullptr;
   std::array<void*,6> methods{};
-  using FadeControl=int(*)(int);
-  FadeControl fade_control=nullptr;
+  using Control=int(*)(int);
+  Control fade_control=nullptr;
+  int(*presentation)(int,const char*,HWND)=nullptr;
   bool fade_checked=false;
   unsigned allocation_attempts=0;bool waiting_allocation=false;
   std::array<void*,6> originals{},targets{};
@@ -122,6 +123,14 @@ inline Binding Bind(Binding result={}) {
   }
   if(!result.fade_checked) {
     result.fade_checked=true;
+    auto* menu=mono_class_from_name(result.game_image,"","MenuModel");
+    auto* settings=mono_class_from_name(mono_assembly_get_image(assembly),"WuWaEnhancer","Presentation");
+    auto* setup=settings?mono_class_get_method_from_name(settings,"BuildWithModes",1):nullptr;
+    if(menu && setup) {
+      void* exception=nullptr;void* args[]={mono_type_get_object(domain,mono_class_get_type(menu))};
+      auto* boxed=mono_runtime_invoke(setup,nullptr,args,&exception);
+      if(boxed && !exception)std::memcpy(&result.presentation,mono_object_unbox(boxed),sizeof(result.presentation));
+    }
     auto* model=mono_class_from_name(result.game_image,"CSharpScript.Game.Camera","CameraModel");
     auto* fade=mono_class_from_name(mono_assembly_get_image(assembly),"WuWaEnhancer","GameplayFade");
     auto* build=fade?mono_class_get_method_from_name(fade,"Build",1):nullptr;

@@ -60,7 +60,7 @@ void PumpRuntime() {
         ui_snapshot.camera_config.pawn_field=result.snapshot.camera_config.pawn_field;
         if(camera_config.asset.address && camera_config.asset.address==ui_snapshot.camera_config.asset.address
             && camera_config.pawn_field!=result.snapshot.camera_config.pawn_field) {
-          camera_config.pawn_field=result.snapshot.camera_config.pawn_field;camera_config_pawn=0;camera_config_dirty=camera_config_enabled;
+          camera_config.pawn_field=result.snapshot.camera_config.pawn_field;camera_config_pawn=0;camera_config_dirty=CameraConfigNeeded();
         }
         combat_binding_refresh_needed=false;combat_valid=false;combat_sample_ms=signal_sample_ms=0;
         gameplay_retry_ms=250;
@@ -101,10 +101,18 @@ void PumpRuntime() {
     const std::unique_lock lock(probe::callback_mutex,std::try_to_lock);
     if(!lock.owns_lock())return;
     if(!ui_enabled) {
-      if(!RuntimeNeeded() && !runtime_ready && !probe::installed_slot && !wuwa::canvas_hook::installed)return;
+      const bool needed=RuntimeNeeded();
+      if(!needed && !runtime_ready && !probe::installed_slot && !wuwa::canvas_hook::installed)return;
       inheritance_pending=false;
-      for(auto& group:hud_controls){group.automatic.mode=0;group.automatic.transparency=0;RequestHud(&group,false);}
-      if(!RuntimeNeeded()) {
+      bool changed=false;
+      for(auto& group:hud_controls) {
+        changed|=group.requested;
+        group.automatic.mode=0;
+        group.automatic.transparency=0;
+        RequestHud(&group,false);
+      }
+      if(changed)PublishHiddenTargets();
+      if(!needed) {
         if(!HudBusy() && !WholeUiBusy()) {StopCanvas();probe::Stop();runtime_ready=false;}
         return;
       }
@@ -156,8 +164,9 @@ void PumpRuntime() {
     else if(!hierarchy_wait_started)hierarchy_wait_started=now;
     const bool hierarchy_fallback=ui_work && mapping_refresh_needed
         && (story_discovery_pending || !native_hierarchy || now-hierarchy_wait_started>=500);
-    const bool needs_combat=(camera_native_in_combat && CameraMotionNeeded()) || (ui_enabled && std::any_of(hud_controls.begin(),hud_controls.end(),[](const auto& group){return group.automatic.mode==2 && group.automatic.reveal_combat;}));
-    gameplay_only=runtime_ready && !metadata_refresh_needed && needs_combat && combat_binding_refresh_needed && now>=next_gameplay_discovery_ms;
+    gameplay_only=runtime_ready && !metadata_refresh_needed && combat_binding_refresh_needed && now>=next_gameplay_discovery_ms
+        && ((camera_native_in_combat && CameraMotionNeeded()) || (ui_enabled && std::any_of(hud_controls.begin(),hud_controls.end(),
+            [](const auto& group){return group.automatic.mode==2 && group.automatic.reveal_combat;})));
     need_discovery=gameplay_only || ((!runtime_ready || (hierarchy_fallback && !canvas_hierarchy_candidate) || metadata_refresh_needed) && now>=next_discovery_ms);
   }
   if(!need_discovery || discovery.valid())return;

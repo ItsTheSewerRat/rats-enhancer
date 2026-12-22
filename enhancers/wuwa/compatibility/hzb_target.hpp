@@ -16,15 +16,30 @@ namespace a=reshade::api;
 struct __declspec(uuid("CE3E098B-5FB0-4D1D-8A2C-90C00DAA3CE3")) Device {
   std::mutex mutex;
   std::unordered_set<uint64_t> pipelines;
-  std::atomic<uint64_t> pipeline_generation{1};
+  // Share membership across command lists. Each bucket holds an exact handle
+  // or a collision marker. Only colliding buckets need the full set on bind.
+  static constexpr uint64_t collision=UINT64_MAX;
+  std::array<std::atomic<uint64_t>,64> buckets{};
+  static size_t Bucket(uint64_t handle) {
+    auto key=handle>>4;
+    key^=key>>17;
+    return (key*0x9e3779b97f4a7c15ull)>>58;
+  }
+  void Publish(uint64_t handle) { // Called under mutex on membership changes only.
+    const auto index=Bucket(handle);
+    uint64_t value=0;
+    for(auto candidate:pipelines)if(Bucket(candidate)==index) {
+      if(value){value=collision;break;}
+      value=candidate;
+    }
+    buckets[index].store(value);
+  }
   std::unordered_map<uint64_t,a::resource_view> targets;
 };
 struct __declspec(uuid("C1CDF147-B02F-4939-8E1D-6855BE5E235D")) Command {
   Device* device=nullptr; // Device private data outlives its command lists.
   bool hzb=false,render_pass=false;
   a::resource_view target{},depth{};
-  struct Pipeline {uint64_t handle=0,generation=0;bool hzb=false;};
-  std::array<Pipeline,64> pipelines{};
 };
 inline bool IsTestShader(const a::shader_desc& shader) {
   if(!shader.code || shader.code_size<32 || shader.code_size>1024*1024)return false;
@@ -62,34 +77,33 @@ inline void Reset(a::command_list* command) {
 }
 inline void InitPipeline(a::device* device,a::pipeline_layout,uint32_t count,const a::pipeline_subobject* sub,a::pipeline pipeline) {
   auto* data=device->get_private_data<Device>();if(!data)return;
-  bool shader=false,target=false,single_sample=false;
+  const a::shader_desc* shader=nullptr;
+  bool target=false,single_sample=false;
   for(uint32_t i=0;i<count;++i){
     if(!sub[i].data || !sub[i].count)continue;
-    if(sub[i].type==a::pipeline_subobject_type::pixel_shader)shader=IsTestShader(*static_cast<const a::shader_desc*>(sub[i].data));
+    if(sub[i].type==a::pipeline_subobject_type::pixel_shader)shader=static_cast<const a::shader_desc*>(sub[i].data);
     if(sub[i].type==a::pipeline_subobject_type::render_target_formats)target=sub[i].count==1 && *static_cast<const a::format*>(sub[i].data)==a::format::b8g8r8a8_unorm;
     if(sub[i].type==a::pipeline_subobject_type::sample_count)single_sample=*static_cast<const uint32_t*>(sub[i].data)==1;
   }
-  if(shader && target && single_sample){std::lock_guard lock(data->mutex);if(data->pipelines.insert(pipeline.handle).second)data->pipeline_generation.fetch_add(1);}
+  // Check cheap descriptor fields before searching the DXIL payload.
+  if(pipeline.handle && target && single_sample && shader && IsTestShader(*shader)) {
+    std::lock_guard lock(data->mutex);
+    if(data->pipelines.insert(pipeline.handle).second)data->Publish(pipeline.handle);
+  }
 }
 inline void DestroyPipeline(a::device* device,a::pipeline pipeline) {
-  if(auto* data=device->get_private_data<Device>()){std::lock_guard lock(data->mutex);if(data->pipelines.erase(pipeline.handle))data->pipeline_generation.fetch_add(1);}
+  if(auto* data=device->get_private_data<Device>()){std::lock_guard lock(data->mutex);if(data->pipelines.erase(pipeline.handle))data->Publish(pipeline.handle);}
 }
 inline void BindPipeline(a::command_list* command,a::pipeline_stage stages,a::pipeline pipeline) {
   if(!(uint32_t(stages)&uint32_t(a::pipeline_stage::pixel_shader)))return;
   auto* state=command->get_private_data<Command>();if(!state)return;
   cpu_timing::Scope timing(cpu_timing::Feature::HZB);
   auto* data=state->device;
-  // Pipeline membership changes rarely. Keep lookup results on the command
-  // list, including misses, and invalidate them on matching-pipeline reuse.
-  // D3D12 PSO addresses are heavily aligned; low bits alone collide constantly.
-  auto key=pipeline.handle>>4;key^=key>>17;key*=0x9e3779b97f4a7c15ull;
-  auto& cached=state->pipelines[(key>>58)%state->pipelines.size()];
-  const auto generation=data->pipeline_generation.load();
-  if(cached.handle!=pipeline.handle || cached.generation!=generation) {
+  const auto cached=data->buckets[Device::Bucket(pipeline.handle)].load();
+  if(cached==Device::collision) {
     std::lock_guard lock(data->mutex);
-    cached={pipeline.handle,data->pipeline_generation.load(),data->pipelines.contains(pipeline.handle)};
-  }
-  state->hzb=cached.hzb;
+    state->hzb=data->pipelines.contains(pipeline.handle);
+  } else state->hzb=cached && cached==pipeline.handle;
 }
 inline void Targets(a::command_list* command,uint32_t count,const a::resource_view* targets,a::resource_view depth) {
   if(auto* state=command->get_private_data<Command>()){state->target=count==1?targets[0]:a::resource_view{};state->depth=depth;}

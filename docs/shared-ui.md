@@ -93,7 +93,7 @@ Arguments are runtime, identifier, ImGui label, width in pixels (zero uses avail
 | `reset`, `configure`, `delete` | Clickable square action icons. The label is the ImGui ID. Your addon handles clicks. |
 | `section` | Section heading using the supplied label |
 | `row`, `hover_row`, `banner` | Decorative background occupying one frame height |
-| `halo`, `arrow`, `compass`, `eye`, `camera`, `dialogue`, `sound`, `sliders` | Square icon occupying one frame height |
+| `halo`, `arrow`, `compass`, `eye`, `camera`, `dialogue`, `sound`, `sliders`, `input` | Square icon occupying one frame height |
 
 ### Building your own layout
 

@@ -40,7 +40,8 @@ void StartCameraMotion(reshade::api::device*) {
     return CameraMotionResult{std::move(binding)};
   });
 }
-bool CameraMotionNeeded(){return camera_orbit_enabled || camera_motion_enabled || camera_prevent_automatic || camera_fov_enabled || camera_disable_skill || camera_config_enabled;}
+bool CameraMotionNeeded(){return camera_enabled && (camera_orbit_enabled || camera_motion_enabled || camera_prevent_automatic
+    || camera_fov_enabled || (camera_disable_skill && !camera_yield_scripted) || camera_config_enabled);}
 void PumpCameraMotion() {
   wuwa::cpu_timing::Scope timing(wuwa::cpu_timing::Feature::Camera);
   if(camera_motion_pending.valid()) {
@@ -56,7 +57,7 @@ void PumpCameraMotion() {
   if(!camera_motion_dirty || !settings_initialized || !runtime_game_thread || ui_snapshot.local_players.empty())return;
   DWORD thread=0;if(!Read(runtime_game_thread,&thread,sizeof(thread)) || !thread)return;
   camera_motion_dirty=false;
-  const bool active=!camera_combat_suspended;
+  const bool active=camera_enabled && !camera_combat_suspended;
   camera_motion_pending=std::async(std::launch::async,[binding=camera_motion_binding,enabled=active && camera_motion_enabled,
       disable_skill=active && camera_disable_skill && !camera_yield_scripted,prevent=active && camera_prevent_automatic,fov=active && camera_fov_enabled,normal_fov=camera_normal_fov,
       orbit=active && camera_orbit_enabled,near_orbit=camera_near_orbit,far_orbit=camera_far_orbit,near_angle=camera_near_angle,far_angle=camera_far_angle,limits=active && camera_config_enabled,min_zoom=camera_near*100,max_zoom=camera_far*100,takeover=camera_yield_scripted && CameraMotionNeeded()?&camera_takeover:nullptr,keep_hooks=!active && CameraMotionNeeded(),thread]() mutable {
