@@ -120,6 +120,37 @@ int main() {
         assert(menu.Apply(0, 1960, true, &state) && state.Gamepad.sThumbLX == -32767);
     }
     {
+        // City Property must send exactly one of stick Left and native Left.
+        // Changing LT or opening another panel cannot reroute a held press.
+        silverpalace::dpad::MenuInput menu;
+        constexpr WORD left = XINPUT_GAMEPAD_DPAD_LEFT;
+        const auto read = [&](WORD key, BYTE trigger) {
+            XINPUT_STATE state{};
+            state.Gamepad.wButtons = key;
+            state.Gamepad.bLeftTrigger = trigger;
+            menu.Apply(0, 1000, true, &state);
+            assert(state.Gamepad.bLeftTrigger == trigger);
+            return state.Gamepad;
+        };
+        menu.Publish(1200, silverpalace::dpad::MenuInput::city_property);
+        auto pad = read(left, 255);
+        assert(pad.wButtons == left && !pad.sThumbLX);
+        assert(read(left, 0).wButtons == left);
+        menu.Publish(1200, 0);
+        assert(read(left, 0).wButtons == left);
+        read(0, 0);
+        assert(read(left, 255).sThumbLX == -32767);
+        read(0, 0);
+        menu.Publish(1200, silverpalace::dpad::MenuInput::city_property | left);
+        pad = read(left, XINPUT_GAMEPAD_TRIGGER_THRESHOLD);
+        assert(!pad.wButtons && pad.sThumbLX == -32767);
+        assert(read(left, 255).sThumbLX == -32767);
+        read(0, 255);
+        assert(read(left, 255).wButtons == left);
+        read(0, 0);
+        assert(read(XINPUT_GAMEPAD_DPAD_RIGHT, 255).sThumbLX == 32767);
+    }
+    {
         silverpalace::ControllerInput pads;
         unsigned calls = 0;
         WORD buttons = 1;

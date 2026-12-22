@@ -8,6 +8,7 @@
 #include "menu/artwork.hpp"
 #include "menu/launcher.hpp"
 #include <rats/config.hpp>
+#include <rats/windowed.hpp>
 #include <rats/ui_visibility.hpp>
 #include <rats/widget_menu.hpp>
 #include <rats/inline_hook.hpp>
@@ -62,6 +63,7 @@
 
 namespace silverpalace {
 namespace {
+constexpr char kConfigSection[] = "silverpalace-enhancer";
 namespace hotkeys = rats::cvars::hotkeys;
 namespace i18n {
 const char* Tr(const char* text) { return text; }

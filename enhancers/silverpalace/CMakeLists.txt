@@ -17,7 +17,7 @@ set_source_files_properties("${mixer_rc}" PROPERTIES OBJECT_DEPENDS "${mixer_fil
 set(dialogue_rc "${CMAKE_CURRENT_BINARY_DIR}/dialogue.rc")
 configure_file(dialogue/dialogue.rc.in "${dialogue_rc}" @ONLY)
 set_source_files_properties("${dialogue_rc}" PROPERTIES OBJECT_DEPENDS
-  "${CMAKE_CURRENT_SOURCE_DIR}/dialogue/autoplay.lua;${CMAKE_CURRENT_SOURCE_DIR}/camera/gameplay.lua;${CMAKE_CURRENT_SOURCE_DIR}/camera/outlines.lua;${CMAKE_CURRENT_SOURCE_DIR}/ui/fonts.lua;${CMAKE_CURRENT_SOURCE_DIR}/ui/dpad.lua")
+  "${CMAKE_CURRENT_SOURCE_DIR}/dialogue/autoplay.lua;${CMAKE_CURRENT_SOURCE_DIR}/camera/gameplay.lua;${CMAKE_CURRENT_SOURCE_DIR}/camera/outlines.lua;${CMAKE_CURRENT_SOURCE_DIR}/ui/fonts.lua;${CMAKE_CURRENT_SOURCE_DIR}/ui/dpad.lua;${CMAKE_CURRENT_SOURCE_DIR}/ui/resolutions.lua")
 rats_add_enhancer(silverpalace addon.cpp cvars/alteria.cpp hdr/hud_target.cpp "${mixer_rc}" "${dialogue_rc}")
 add_dependencies(silverpalace silverpalace-mixer-data)
 add_library(silverpalace-zlib STATIC zlib.cpp)
@@ -40,7 +40,7 @@ target_compile_options(silverpalace PRIVATE /W4 /WX /utf-8)
 if(BUILD_TESTING)
   find_program(SILVERPALACE_LUA54 NAMES lua54 lua5.4 HINTS "${CMAKE_BINARY_DIR}/lua-test-tools")
   if(SILVERPALACE_LUA54)
-    foreach(script choices dynamic gameplay outlines fonts dpad)
+    foreach(script choices dynamic gameplay outlines fonts dpad resolutions)
       add_test(NAME silverpalace-${script} COMMAND "${SILVERPALACE_LUA54}" "tests/${script}_test.lua"
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
     endforeach()

@@ -7,6 +7,7 @@ if rawget(ticker, "__silverPalaceGameplay") == ticker.FastTickProxy then return 
 
 local current, retry, failure, shadowMode = nil, 0, 0, 2
 local BODY, FULL = 1, 2
+local VIEW, WORLD, INSET = "view", "world", "inset"
 
 local function valid(obj)
   return obj ~= nil and UE.UKismetSystemLibrary.IsValid(obj)
@@ -259,11 +260,11 @@ end
 
 -- A new component never participates in collision, gameplay or captures.
 -- Keep it invisible until every part is ready to switch in the same tick.
-local function spawn(s, class, source, shadow, parent)
+local function spawn(s, class, source, role, parent)
   local part = s.actor:AddComponentByClass(class.StaticClass(), true, UE.FTransform(), false)
   assert(valid(part) and part:GetOwner() == s.actor)
   s.copies[#s.copies+1] = part
-  s.created[part] = {defaultGroup=part.ShadowGroupId, shadow=shadow}
+  s.created[part] = {defaultGroup=part.ShadowGroupId, role=role}
   part:SetVisibility(false, false)
   part:SetGenerateOverlapEvents(false)
   part:SetCollisionEnabled(UE.ECollisionEnabled.NoCollision)
@@ -271,21 +272,15 @@ local function spawn(s, class, source, shadow, parent)
   -- view mesh. This only touches components created for first person.
   local dither = UE.EDitherByCameraOption
   if dither and dither.ForceOff then part:SetDitherByCameraOption(dither.ForceOff) end
-  part:SetCastShadow(shadow)
-  part:SetVisibleInRayTracing(shadow)
-  if shadow then
-    -- Keep normal pass eligibility. The hidden-shadow path needs a
-    -- registered, visible primitive whose game visibility is off.
-    -- Keep the shadow mesh in the lighting scene even when the primary
-    -- view can't draw it.
+  part:SetCastShadow(role == WORLD)
+  part:SetVisibleInRayTracing(role == WORLD)
+  if role == WORLD then
     if source.bAffectDynamicIndirectLighting ~= false then
       part:SetAffectDynamicIndirectLighting(true)
       part:SetAffectIndirectLightingWhileHidden(true)
     end
-    part:SetCastHiddenShadow(true)
-    part:SetHiddenInGame(true, false)
-    assert(part.CastShadow and part.bCastHiddenShadow and part.bHiddenInGame)
   else
+    if role == INSET then part:SetAffectDynamicIndirectLighting(false) end
     part:SetHiddenInSceneCapture(true)
     part:SetHiddenInReflectionAndSkyLightCapture(true)
   end
@@ -315,7 +310,17 @@ local function channelsDiffer(src, dst)
       or src.bChannel2 ~= dst.bChannel2)
 end
 
-local function appearance(copy, source, static, torso, garment)
+-- Keep the complete silhouette in the lighting scene even when the
+-- player is looking through the head. Suppress color and depth writes
+-- without depending on directional lights drawing hidden primitives.
+local function shadowOnly(copy)
+  return not copy.bHiddenInGame and copy.bRenderInMainPass == false
+      and copy.bRenderInDepthPass == false and not copy.bRenderCustomDepth
+end
+
+local function appearance(copy, source, static, garment)
+  local role = current.created[copy].role
+  local torso = role == VIEW
   local count = source:GetNumMaterials()
   for i = 0, count - 1 do
     local material = source:GetMaterial(i)
@@ -334,25 +339,18 @@ local function appearance(copy, source, static, torso, garment)
   if channelsDiffer(src, copy.LightingChannels) then
     copy:SetLightingChannels(src.bChannel0, src.bChannel1, src.bChannel2)
   end
-  -- The complete hidden body always leads the world shadow group.
-  -- Only the hidden copies cast. The visible pose only receives.
+  -- The complete body always leads the world group. Moving the visible
+  -- torso into it can lose the entire group until first person restarts.
   local body = current.body
-  local bodyGroup = body.ShadowGroupId
-  if bodyGroup == current.created[current.pose].defaultGroup and current.source ~= body then
-    bodyGroup = current.source.ShadowGroupId
-  end
+  local worldRoot = body.ShadowGroupId == current.created[current.pose].defaultGroup and current.source or body
+  local bodyGroup = worldRoot.ShadowGroupId
   local group = source.ShadowGroupId
   local inset = source.bCastInsetShadow
   local excluded = source.bExcludeFromLightAttachmentGroup == true
-  local root = source.bShadowGroupRoot == true and not torso
-  if garment and not torso then
-    -- The trimmed body and any separate clothing panels share this inset.
-    group, excluded, inset, root = current.viewGroup, false, true, source == body
-  elseif torso then
-    -- Off keeps the same toon lighting as Body and clothing. Only
-    -- BODY supplies filtered casters to this otherwise empty view group.
-    group = shadowMode == FULL and current.shadowGroup or current.viewGroup
-    excluded, inset, root = false, true, false
+  local root = source.bShadowGroupRoot == true
+  if role ~= WORLD then
+    group, excluded, inset = current.viewGroup, false, true
+    root = role == INSET and source == body
   else
     if source == body or (not excluded and not source.bShadowGroupRoot
         and group == current.created[copy].defaultGroup) then
@@ -361,8 +359,27 @@ local function appearance(copy, source, static, torso, garment)
     if group == bodyGroup and (source == body or not excluded) then
       group = current.shadowGroup
       root = source == body
-      inset = true
+      inset = worldRoot.bCastInsetShadow ~= false
     end
+  end
+  if not torso then
+    if not shadowOnly(copy) then
+      copy:SetRenderInMainPass(false)
+      copy:SetRenderInDepthPass(false)
+      if copy.bRenderCustomDepth then copy:SetRenderCustomDepth(false) end
+      if copy.bHiddenInGame then copy:SetHiddenInGame(false, false) end
+      assert(shadowOnly(copy))
+    end
+    -- A trimmed copy must never project a second, headless silhouette.
+    -- Leave it inert if this build refuses the self-only flag.
+    if role == INSET and copy.bSelfShadowOnly == false then
+      pcall(function() copy.bSelfShadowOnly = true end)
+    end
+    local cast = role == WORLD or copy.bSelfShadowOnly == true
+    if copy.CastShadow ~= cast then copy:SetCastShadow(cast) end
+    if not copy.bCastHiddenShadow then copy:SetCastHiddenShadow(true) end
+    if copy.bNeverCullShadow == false then pcall(function() copy.bNeverCullShadow = true end) end
+    if copy.bCastDynamicShadow == false then pcall(function() copy.bCastDynamicShadow = true end) end
   end
   if copy.bShadowGroupRoot and not root then copy:SetShadowGroupRoot(false) end
   if copy.bExcludeFromLightAttachmentGroup ~= excluded then copy:SetExcludeFromLightAttachmentGroup(excluded) end
@@ -427,17 +444,24 @@ local function leader(part)
   return valid(parent) and parent or part
 end
 
-local function follower(s, source, asset, shadow, garment)
+local function follower(s, source, item, role, garment)
+  if item.static then
+    local copy = spawn(s, UE.UStaticMeshComponent, source, role)
+    copy:SetStaticMesh(item.asset)
+    assert(copy.StaticMesh == item.asset)
+    appearance(copy, source, true)
+    return copy
+  end
   -- Silver Palace's native leader path assumes a skeletal animation
   -- component. A poseable view mesh here can crash outside Lua's pcall.
   local parent = leader(source)
   assert(valid(parent) and not s.created[parent] and parent:IsA(UE.USkeletalMeshComponent.StaticClass())
     and valid(parent:GetSkinnedAsset()))
-  local copy = spawn(s, UE.USkeletalMeshComponent, source, shadow)
-  copy:SetSkinnedAssetAndUpdate(asset, true)
-  assert(copy:GetSkinnedAsset() == asset)
+  local copy = spawn(s, UE.USkeletalMeshComponent, source, role)
+  copy:SetSkinnedAssetAndUpdate(item.asset, true)
+  assert(copy:GetSkinnedAsset() == item.asset)
   copy:SetLeaderPoseComponent(parent, true, false)
-  appearance(copy, source, false, not shadow, garment)
+  appearance(copy, source, false, garment)
   return copy
 end
 
@@ -474,7 +498,7 @@ end
 local function poseableBody(s, shadow)
   -- The camera resolves the single poseable child of MainBody. Attach
   -- the inset one level below it without making the view an animation leader.
-  local copy = spawn(s, UE.UPoseableMeshComponent, s.body, shadow, shadow and s.pose)
+  local copy = spawn(s, UE.UPoseableMeshComponent, s.body, shadow and INSET or VIEW, shadow and s.pose)
   fullRate(copy, {})
   copy:AddTickPrerequisiteComponent(s.source)
   copy:SetSkinnedAssetAndUpdate(s.asset, true)
@@ -487,7 +511,7 @@ end
 -- bone cut and animation sample as the view, even between equipment checks.
 -- Never use the poseable mesh as a native skeletal animation leader.
 local function pose(s)
-  local view, inset = s.pose, s.parts[s.body].inset
+  local view, inset = s.pose, s.trimmed
   assert(valid(view) and (not inset or valid(inset)))
   -- CopyPose requires matching assets. A modular body can use a
   -- different mesh from the skeletal component driving it.
@@ -518,12 +542,12 @@ local function syncParts(s, parts)
   for source, prev in pairs(s.parts) do
     local item = parts[source]
     local shadow, inset = prev.shadow, prev.inset
-    local reuse = item and item.asset == prev.asset and valid(shadow) and shadow.bHiddenInGame
-        and shadow.bCastHiddenShadow and shadow.CastShadow
+    local reuse = item and item.asset == prev.asset and valid(shadow) and shadowOnly(shadow)
+        and shadow.bCastHiddenShadow and shadow.CastShadow and not shadow.bSelfShadowOnly
     if reuse then
       item.shadow, item.garment, item.panel = shadow, prev.garment, prev.panel
       item.filter = prev.filter
-      if shadowMode == BODY and valid(inset) and inset.bHiddenInGame and inset.bCastHiddenShadow and inset.CastShadow then
+      if shadowMode == s.insetMode and valid(inset) and shadowOnly(inset) then
         item.inset = inset
       end
     elseif not item then
@@ -541,7 +565,7 @@ local function syncParts(s, parts)
     end
   end
   local count = 0
-  for source, item in pairs(parts) do
+  local function syncPart(source, item)
     failure = -5
     if not item.shadow and not item.static and source ~= s.body then
       -- A hair mesh can carry both sides of a moving coat. Keep its
@@ -559,25 +583,28 @@ local function syncParts(s, parts)
     -- Never filter sections on the world caster, including mixed
     -- meshes whose headgear and clothing share a single component.
     if item.shadow then
-      appearance(item.shadow, source, item.static, false)
-    elseif item.static then
-      item.shadow = spawn(s, UE.UStaticMeshComponent, source, true)
-      item.shadow:SetStaticMesh(item.asset)
-      assert(item.shadow.StaticMesh == item.asset)
-      appearance(item.shadow, source, true, false)
+      appearance(item.shadow, source, item.static)
     else
-      item.shadow = follower(s, source, item.asset, true)
+      item.shadow = follower(s, source, item, WORLD)
     end
     if item.garment then
       if valid(item.panel) then
-        appearance(item.panel, source, false, true, item.garment)
+        appearance(item.panel, source, false, item.garment)
       else
-        item.panel = follower(s, source, item.asset, false, item.garment)
+        item.panel = follower(s, source, item, VIEW, item.garment)
         item.panel.bUseAttachParentBound = true
       end
       if not item.panel:IsVisible() then item.panel:SetVisibility(true, false) end
     end
-    if shadowMode == BODY and (source == s.body or item.garment) then
+    if shadowMode == FULL then
+      -- A full inset uses the original skeleton and every source section.
+      -- It never becomes a second poseable child of the camera's driver.
+      if item.inset then
+        appearance(item.inset, source, item.static)
+      else
+        item.inset = follower(s, source, item, INSET)
+      end
+    elseif shadowMode == BODY and (source == s.body or item.garment) then
       -- Keep the unfiltered ground caster untouched. Reuse the clothing
       -- mask for mixed hair/coat meshes and exclude named head slots on the body.
       if not item.filter then
@@ -594,13 +621,15 @@ local function syncParts(s, parts)
       end
       if not item.inset and source == s.body then item.inset = poseableBody(s, true) end
       if item.inset then
-        appearance(item.inset, source, false, false, item.filter)
+        appearance(item.inset, source, false, item.filter)
       else
         -- A separate garment panel already follows this skeletal leader.
-        item.inset = follower(s, source, item.asset, true, item.filter)
+        item.inset = follower(s, source, item, INSET, item.filter)
         item.inset.bUseAttachParentBound = true
       end
-      if source ~= s.body and not item.inset:IsVisible() then item.inset:SetVisibility(true, false) end
+    end
+    if item.inset and (shadowMode == FULL or source ~= s.body) and not item.inset:IsVisible() then
+      item.inset:SetVisibility(true, false)
     end
     failure = -6
     if not find(hidden, source) then
@@ -618,7 +647,14 @@ local function syncParts(s, parts)
     if not item.shadow:IsVisible() then item.shadow:SetVisibility(true, false) end
     count = count + 1
   end
-  appearance(s.pose, s.body, false, true)
+  -- Register the group roots before attaching face, hair and equipment.
+  syncPart(s.body, parts[s.body])
+  for source, item in pairs(parts) do
+    if source ~= s.body then syncPart(source, item) end
+  end
+  appearance(s.pose, s.body, false)
+  s.insetMode = shadowMode
+  s.trimmed = shadowMode == BODY and parts[s.body].inset or nil
   s.parts, s.count = parts, count
 end
 
@@ -660,7 +696,7 @@ local function refresh(name, controllerName, riding)
     fullRate(s.source, s.timing)
     if s.parked then
       for _,copy in ipairs(s.copies) do
-        if valid(copy) and s.created[copy].shadow then copy:SetCastShadow(true) end
+        if valid(copy) and s.created[copy].role == WORLD then copy:SetCastShadow(true) end
       end
       s.parked = nil
     end
@@ -707,7 +743,7 @@ local function sync(name, controllerName, dt, riding)
   refresh(name, controllerName, riding)
   failure = -4
   pose(current)
-  showBody(current.parts[current.body].inset, current.cut)
+  showBody(current.trimmed, current.cut)
   showBody(current.pose, current.cut)
   current.cooldown = 0.25
 end
@@ -738,7 +774,7 @@ local function park(dt)
     for _,copy in ipairs(s.copies) do
       if valid(copy) then
         copy:SetVisibility(false, false)
-        if s.created[copy].shadow then copy:SetCastShadow(false) end
+        if copy.CastShadow then copy:SetCastShadow(false) end
       end
     end
   else

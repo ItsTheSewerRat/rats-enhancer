@@ -2732,7 +2732,58 @@ void CheckFontNames() {
     check(1,"EB Garamond","SPUIFace_EN_Serif");
 }
 
+void CheckManagerOwners(bool preserved) {
+    // Only the intermediate owner has a separate method table. The manager,
+    // its reflected class, the transient package and all widgets stay native.
+    Fixture f(preserved);
+    const auto address = Fixture::Address;
+    const auto outer = preserved ? 40 : 32;
+    const auto owner_slot = Fixture::base + 0x20000 + 142 * sizeof(capture::Slot);
+    f.Object(141, "GameEngine", 14, 140);
+    f.Object(142, "GameInstance", 14, 141);
+    f.Object(144, "UIManager", 11, 142);
+    f.Put(Fixture::base + 0x18c, f.cursor);
+    active = &f;
+    const auto scan = [&] {
+        const auto before = f.data;
+        capture::Session session(Read, {{Fixture::base + 0x100, 0x100}}, Fixture::base, f.data.size(), true);
+        for (int i = 0; i < 1000 && !session.Done(); ++i) session.Step();
+        assert(session.Done() && f.data == before);
+        return session;
+    };
+    assert(scan().MainWidget());
+    // This address is deliberately outside the readable fixture.
+    constexpr uintptr_t external = 0x25000000;
+    f.Put(address(142), external);
+    auto session = scan();
+    assert(session.MainWidget() && session.RefreshMainWidget());
+    assert(session.MainWidget()->manager.address == address(144));
+    assert(session.MainWidget()->widget.address == address(145));
+    assert(silverpalace::ui_hide::Target(Read, *session.MainWidget()).OwnsRoot());
+    const auto good = f.data;
+    const auto reject = [&](uintptr_t at, auto value) {
+        f.Put(at, value);
+        assert(!scan().MainWidget());
+        assert(!session.RefreshMainWidget());
+        f.data = good;
+    };
+    reject(owner_slot, address(141));
+    reject(owner_slot + 8, 1u << 29);
+    reject(address(142), uintptr_t{0});
+    reject(address(142) + 8, uint32_t{0x8000});
+    reject(address(142) + 16, address(148));
+    reject(address(142) + outer, address(142));
+    reject(address(141) + outer, address(144));
+    reject(address(141) + outer, address(3));
+    reject(address(140), external);
+    reject(address(144), external);
+    reject(address(145), external);
+    assert(session.RefreshMainWidget());
+}
+
 int main() {
+    CheckManagerOwners(false);
+    CheckManagerOwners(true);
     CheckTextLayout();
     CheckFontNames();
     CheckResidentFont(false);

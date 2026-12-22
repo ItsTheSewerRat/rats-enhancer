@@ -22,7 +22,13 @@ namespace silverpalace::ui_capture {
 using ReadMemory = bool (*)(uintptr_t, void*, size_t);
 struct Range { uintptr_t address; size_t size; };
 struct ObjectArray { uintptr_t chunks, preallocated; int32_t capacity, count, max_chunks, num_chunks; };
-struct Slot { uintptr_t object; uint32_t flags; int32_t cluster, serial; uint32_t padding; };
+struct Slot {
+    uintptr_t object;
+    uint32_t flags;
+    int32_t cluster, serial;
+    uint32_t padding;
+    bool Reachable() const { return !(flags & ((1u << 28) | (1u << 29))); }
+};
 struct Object {
     uintptr_t table = 0, type = 0, outer = 0;
     uint32_t flags = 0, name = 0, number = 0;
@@ -645,6 +651,7 @@ private:
     std::map<std::string, uintptr_t> native_;
     std::map<uintptr_t, std::map<std::string, Property>> properties_;
     uintptr_t manager_type_ = 0;
+    const char* manager_issue_ = nullptr;
     std::unordered_map<uintptr_t, bool> ui_types_;
     std::vector<std::string> lines_;
     unsigned managers_ = 0, widgets_ = 0, changed_ = 0, tree_links_ = 0;
@@ -666,7 +673,7 @@ private:
         status_ = message;
         stage_ = Stage::Done;
     }
-    bool RawObject(uintptr_t address, Object* object) {
+    bool ReadHeader(uintptr_t address, Object* object) {
         std::array<unsigned char, 48> bytes{};
         if (!Pointer(address) || !Read(address, bytes.data(), case_names_ ? 48 : 40)) return false;
         object->table = At<uintptr_t>(bytes.data(), 0);
@@ -676,16 +683,21 @@ private:
         object->name = At<uint32_t>(bytes.data(), case_names_ ? 28 : 24);
         object->number = At<uint32_t>(bytes.data(), case_names_ ? 32 : 28);
         object->outer = At<uintptr_t>(bytes.data(), case_names_ ? 40 : 32);
-        return InImage(object->table) && Pointer(object->type) && object->index >= 0 && object->index < array_.count
+        return Pointer(object->type) && object->index >= 0 && object->index < array_.count
             && !(object->flags & (0x8000 | 0x10000));
     }
+    bool RawObject(uintptr_t address, Object* object) {
+        return ReadHeader(address, object) && InImage(object->table);
+    }
     bool ReadSlot(int32_t index, const Slot& slot, Object* object) {
-        return !(slot.flags & ((1u << 28) | (1u << 29))) && RawObject(slot.object, object) && object->index == index;
+        return slot.Reachable() && RawObject(slot.object, object) && object->index == index;
+    }
+    bool GetSlot(int32_t index, Slot* slot) {
+        return index >= 0 && index < array_.count && static_cast<size_t>(index / 65536) < chunks_.size()
+            && Value(chunks_[index / 65536] + (index % 65536) * sizeof(Slot), slot);
     }
     bool GetObject(int32_t index, Slot* slot, Object* object) {
-        return index >= 0 && index < array_.count && static_cast<size_t>(index / 65536) < chunks_.size()
-            && Value(chunks_[index / 65536] + (index % 65536) * sizeof(Slot), slot)
-            && ReadSlot(index, *slot, object);
+        return GetSlot(index, slot) && ReadSlot(index, *slot, object);
     }
     bool Live(uintptr_t address, Object* object, Slot* slot) {
         Object initial{};
@@ -1106,6 +1118,35 @@ private:
         uintptr_t target = 0; Object object{};
         return Value(address + it->second.offset, &target) && Live(target, &object) ? target : 0;
     }
+    const char* ManagerOwnerIssue(const Identity& identity, const Object& manager) {
+        const auto name = Name(manager.name, manager.number);
+        if (name.empty() || name.find("Default__") != std::string::npos) return "Invalid UI manager name";
+        std::set<uintptr_t> seen{identity.address};
+        auto address = manager.outer;
+        for (unsigned depth = 1; address && depth < 24; ++depth) {
+            if (!seen.insert(address).second) return "UI manager ownership cycle";
+            Object owner{}, confirmed{};
+            Slot slot{};
+            if (!ReadHeader(address, &owner) || (owner.flags & (0x30 | 0x40000000))) return "UI owner header unavailable";
+            if (!GetSlot(owner.index, &slot) || !slot.Reachable() || slot.object != address)
+                return "UI owner slot unavailable";
+            // Intermediate outers supply names only. A plugin can give an instance
+            // a private method table. Validate its class through the live native
+            // metaclass instead. Never follow or call that table.
+            if (!InImage(owner.table)) {
+                Object type{}, manager_class{};
+                if (!owner.outer || !Pointer(owner.table) || !Live(owner.type, &type)
+                    || !Live(manager_type_, &manager_class) || !IsA(type.type, manager_class.type))
+                    return "UI owner class unavailable";
+            }
+            if (!ReadHeader(address, &confirmed) || owner != confirmed) return "UI owner changed during scan";
+            const auto part = Name(owner.name, owner.number);
+            if (part.empty() || part.find("Default__") != std::string::npos) return "Invalid UI owner name";
+            if (!owner.outer) return part == "/Engine/Transient" ? nullptr : "UI manager outside transient package";
+            address = owner.outer;
+        }
+        return address ? "UI manager ownership chain too deep" : "Missing UI manager owner";
+    }
     std::optional<RootBinding> BindMainWidget(const Identity& identity, const Object& object) {
         const auto& props = Properties(object.type);
         const auto root = ObjectField(identity.address, props, "SPGameMainWidget");
@@ -1115,7 +1156,8 @@ private:
         const auto& root_props = Properties(root_object.type);
         const auto opacity = root_props.find("RenderOpacity"), visibility = root_props.find("Visibility");
         Slot root_slot{}; Object confirmed{};
-        if (!Path(identity.address).starts_with("/Engine/Transient.") || (root_object.flags & (0x10 | 0x20))
+        Object manager{};
+        if (!Live(identity, &manager) || manager != object || ManagerOwnerIssue(identity, manager) || (root_object.flags & (0x10 | 0x20))
             || opacity == root_props.end() || opacity->second.type != "FloatProperty" || opacity->second.size != 4
             || visibility == root_props.end() || visibility->second.type != "EnumProperty" || visibility->second.size != 1
             || opacity->second.owner != native_["Widget"] || visibility->second.owner != native_["Widget"]
@@ -1137,7 +1179,12 @@ private:
     void CaptureObject() {
         if (object_cursor_ == objects_.size()) {
             root_scan_complete_ = true;
-            if (managers_ != 1 || !root_binding_) { Finish("A unique live UI manager and main widget were not resolved"); return; }
+            if (!managers_) {
+                Finish(manager_issue_ ? std::string("Capture incomplete: ") + manager_issue_ : "Waiting for a live UI manager");
+                return;
+            }
+            if (managers_ != 1) { Finish("Multiple live UI managers found"); return; }
+            if (!root_binding_) { Finish("UI manager found, waiting for the main widget"); return; }
             if (root_only_) { Finish("Live UI manager and main widget resolved"); return; }
             stage_ = Stage::Hierarchy;
             hierarchy_.push_back(root_binding_->widget);
@@ -1150,8 +1197,7 @@ private:
         Slot slot{}; Object object{};
         if (!GetObject(identity.index, &slot, &object) || slot.object != identity.address || slot.serial != identity.serial || object.type != identity.type) { ++changed_; return; }
         if ((object.flags & 0x30) || !IsA(object.type, manager_type_)) return;
-        const auto path = Path(identity.address);
-        if (!path.starts_with("/Engine/Transient.") || path.find("Default__") != std::string::npos) return;
+        if (const auto* issue = ManagerOwnerIssue(identity, object)) { manager_issue_ = issue; return; }
         if (++managers_ > 16) { Finish("Capture incomplete: UI manager limit reached"); return; }
         const auto binding = BindMainWidget(identity, object);
         if (binding) { root_binding_ = binding; Link(identity.address, "SPGameMainWidget", binding->widget.address); }

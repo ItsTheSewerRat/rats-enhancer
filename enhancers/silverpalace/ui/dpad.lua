@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: MIT
--- FastTick owns game objects. XInput receives only menu state and shortcut bits.
+-- FastTick owns game objects. XInput receives only menu state and input flags.
 local request = ...
 local ticker = _SP and _SP.LuaCoreTicker
 if not ticker or not ticker.FastTickProxy or type(request) ~= "function" then return 0 end
@@ -155,8 +155,150 @@ local function prompts(ui,top,input,discover)
   return bits
 end
 
+-- City Property uses a FocusTarget command for the Milestone list. Its
+-- icon is a separate rich text binding on the map controller.
+local cityProperty = 0x10 -- MenuInput::city_property
+local milestoneKey = "InputPrompt_Reward_Txt_Key_Text"
+local leftIcon = '<img id="Gamepad_DPad_Left"/>'
+local milestoneIcons = '<img id="Gamepad_LeftTrigger"/>+'..leftIcon
+local promptOwner,promptLayout
+
+-- Focus moves to dynamically created house controllers. The map can also
+-- finish opening without another change to the top controller ID.
+local function propertyMap()
+  local realty = _SP.ModuleManager:GetSubModule("RealtySystem")
+  local vm = realty and realty.ViewModel
+  local map = vm and vm:GetWidgetLuaObject("UMG_RealtySystem_Main")
+  if not map or not map.bIsShow then return end
+  -- The map stays shown behind Switch Area and other property panels.
+  -- House icons belong to the map and are not separate panels.
+  for _,panel in ipairs(realty.SubModuleConfig.WidgetPanelList) do
+    local other = vm:GetWidgetLuaObject(panel.WidgetName)
+    if other and other ~= map and other.bIsShow then return end
+  end
+  return map
+end
+
+local function refreshMilestoneWidget(w)
+  if w.InvalidateLayoutAndVolatility then w:InvalidateLayoutAndVolatility() end
+  if w.ForceLayoutPrepass then w:ForceLayoutPrepass() end
+end
+
+local function restoreMilestoneLayout()
+  if not promptLayout then return end
+  for _,entry in ipairs(promptLayout) do
+    local w = entry.widget
+    if valid(w) then
+      local pos = w.RenderTransform.Translation
+      if pos.X == entry.applied then
+        w:SetRenderTranslation(UE.FVector2D(entry.x,pos.Y))
+        refreshMilestoneWidget(w)
+      end
+    end
+  end
+  promptLayout = nil
+end
+
+local function shiftMilestone(index,w,dx)
+  local entry = promptLayout[index]
+  local pos = w.RenderTransform.Translation
+  -- The opening animation can restore the original X after OnShow.
+  -- Leave any other positioning and live font baseline edits alone.
+  if entry and pos.X ~= entry.x then return end
+  local x = pos.X
+  w:SetRenderTranslation(UE.FVector2D(x+dx,pos.Y))
+  promptLayout[index] = {widget=w,x=x,applied=w.RenderTransform.Translation.X}
+  return true
+end
+
+-- A device switch can rebuild the rich text without changing the VM
+-- value. Only repair the two strings owned by the Milestone shortcut.
+local function syncMilestoneIcon(key,from,to)
+  if key.GetText and key.SetText and tostring(key:GetText()) == from then
+    key:SetText(to)
+    return true
+  end
+end
+
+local function setMilestone(controller,active,showing)
+  -- A widget can be torn down between the two translation writes.
+  if not active or (promptLayout and not promptLayout[2]) then restoreMilestoneLayout() end
+  local vm,id = controller.ViewModel,controller.ControllerID
+  if not vm or not vm.ControllerMap or vm.ControllerMap[id] ~= controller then return end
+  local texts = vm.BindingTextRawValues and vm.BindingTextRawValues[id]
+  if not texts or not texts[milestoneKey] then texts = controller.WidgetBinding end
+  if not texts then return end
+  local current = texts[milestoneKey]
+  if current ~= leftIcon and current ~= milestoneIcons then
+    restoreMilestoneLayout()
+    return
+  end
+  local bp = controller.WidgetBP
+  if not valid(bp) then return end
+  local prompt = bp.InputPrompt_Reward
+  local key = valid(prompt) and prompt.Txt_Key
+  if not active then
+    if current == milestoneIcons then controller:SetWidgetLuaBindingValue(milestoneKey,leftIcon) end
+    if valid(key) and syncMilestoneIcon(key,milestoneIcons,leftIcon) then refreshMilestoneWidget(key) end
+    return
+  end
+  local title = bp.Text_QuestTitle or (bp.GetWidgetFromName and bp:GetWidgetFromName("Text_QuestTitle"))
+  if not valid(key) or not valid(title) then return end
+  if promptLayout and (promptLayout[1].widget ~= title or promptLayout[2].widget ~= key) then
+    restoreMilestoneLayout()
+  end
+  promptOwner = controller
+  -- Reserve the extra key and separator in Slate units before publishing
+  -- the chord. A cold rich-text prepass can see only the separator.
+  local extra = 32+16
+  promptLayout = promptLayout or {}
+  local movedTitle = shiftMilestone(1,title,extra)
+  local movedKey = shiftMilestone(2,key,extra/2)
+  if current ~= milestoneIcons then controller:SetWidgetLuaBindingValue(milestoneKey,milestoneIcons) end
+  if texts[milestoneKey] ~= milestoneIcons then restoreMilestoneLayout() return end
+  local repaired = syncMilestoneIcon(key,leftIcon,milestoneIcons)
+  if showing or repaired or movedTitle or movedKey or current ~= milestoneIcons then
+    refreshMilestoneWidget(title)
+    refreshMilestoneWidget(key)
+  end
+end
+
+local function updateMilestone(controller,showing)
+  if promptOwner and promptOwner ~= controller then
+    setMilestone(promptOwner,false)
+    promptOwner = nil
+  end
+  if controller then setMilestone(controller,true,showing) end
+end
+
+-- OnShow and later device switches select the appropriate panel before
+-- painting it. Release both translations when the mouse panel takes over.
+local function milestoneDeviceChanged(controller,gamepad)
+  if gamepad and request() == 2 and propertyMap() == controller then
+    updateMilestone(controller,true)
+  elseif promptOwner == controller then
+    updateMilestone(nil)
+  end
+end
+
+local function watchMilestone()
+  local class = require("Module/CommonSubModule/SubModule_RealtySystem/MainInterface/Controller/c_UMG_RealtySystem_Main")
+  if not rawget(class,"__silverPalaceMilestone") then
+    for _,name in ipairs({"OnEnterGamepadOperation","OnRemoveGamepadOperation"}) do
+      local original = rawget(class,name)
+      if type(original) == "function" then
+        class[name] = function(self,...)
+          original(self,...)
+          pcall(class.__silverPalaceMilestone,self,name == "OnEnterGamepadOperation")
+        end
+      end
+    end
+  end
+  class.__silverPalaceMilestone = milestoneDeviceChanged
+end
+
 local function shortcuts(ui,dt)
-  if not ui then return 0 end
+  if not ui then page = nil return 0 end
   local input,nav = ui.SPUIInputManager,ui.NavigationManager
   local top = ui.GetTopControllerID and ui:GetTopControllerID() or 0
   local exclusive = input and input.GetFullExclusiveControllerID and input:GetFullExclusiveControllerID()
@@ -206,11 +348,23 @@ local function update(mode,dt)
   end
   local ok,reserved = pcall(shortcuts,ui,dt)
   if not ok then reserved = 0 end
+  local found,property = pcall(propertyMap)
+  if not found then property = nil end
   if mode == 2 then
     if owner and not restore() then return -2 end
-    return 3,reserved
+    if property then
+      -- A connected pad is still polled during mouse use. Keep the
+      -- first press routed, but only display the shortcut on gamepad.
+      reserved = reserved | cityProperty
+      local settings = _SP.GameSettingSystem
+      if not settings or not settings.GetCurrentInputDevice or settings:GetCurrentInputDevice() ~= 2 then
+        property = nil
+      end
+    end
+    return 3,reserved,property
   end
   -- Controllers outside XInput can still use explicit stick focus targets.
+  if property then reserved = reserved | 4 end
   if not keys then return -1 end
   local manager = ui and ui.NavigationManager
   if not valid(manager) or manager:IsVirtualCursorEnabled()
@@ -262,14 +416,18 @@ local function update(mode,dt)
 end
 
 local function tick(_,dt)
-  local reserved = 0
+  local reserved,property = 0,nil
   local mode = request()
   if mode then
-    local ok,result,mask = pcall(update,mode,tonumber(dt) or .016)
+    if mode == 2 and watchMilestone then
+      pcall(watchMilestone)
+      watchMilestone = nil
+    end
+    local ok,result,mask,map = pcall(update,mode,tonumber(dt) or .016)
     -- Gameplay stays idle until the next transition. Live menu samples expire.
-    if ok and result == 0 and status == 0 then return end
-    status,reserved = ok and result or -1,mask or 0
-  elseif not owner and (status or 0) == 0 then
+    if ok and result == 0 and status == 0 and not promptOwner then return end
+    status,reserved,property = ok and result or -1,mask or 0,map
+  elseif not owner and not promptOwner and (status or 0) == 0 then
     return
   else
     status = 0
@@ -279,6 +437,10 @@ local function tick(_,dt)
     if not ok or not done then status = -2 end
   end
   if status <= 0 then page = nil end
+  if promptOwner or property then
+    local ok = pcall(updateMilestone,property)
+    if not ok and promptOwner ~= property then status = -2 end
+  end
   request(status,reserved)
 end
 if not ticker:RegisterLuaCoreTick_FastTick(ticker,tick) then return 0 end

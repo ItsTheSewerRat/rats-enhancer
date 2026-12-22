@@ -33,15 +33,10 @@ void CheckResolutions() {
     const auto window = reinterpret_cast<HWND>(&request);
     auto query = [&](SIZE size, unsigned expected) {
         request.list.clear();
-        unsigned count = 0;
         const auto result = api.Query(&request, window, [&](HWND hwnd) {
             assert(hwnd == window && request.mode == 2 && request.valid);
             return size;
-        }, [&](SIZE current, unsigned n) {
-            assert(current.cx == size.cx && current.cy == size.cy);
-            count = n;
         });
-        assert(count == expected);
         if (!expected) {
             assert(result == 3 && request.list == "native");
             return;
@@ -57,7 +52,7 @@ void CheckResolutions() {
             if (end == std::string::npos) break;
             i = end+1;
         }
-        assert(seen.size() == count);
+        assert(seen.size() == expected);
     };
     query({3440,1440},17);
     assert(request.list.starts_with("2560x1440#") && request.list.ends_with("#1280x720"));
@@ -75,7 +70,7 @@ void CheckResolutions() {
     request.mode = 2;
     request.valid = 0;
     query({3440,1440},0);
-    assert(api.Query(&request, nullptr, [](HWND) -> SIZE { assert(false); return {}; }, [](SIZE, unsigned) { assert(false); }) == 3);
+    assert(api.Query(&request, nullptr, [](HWND) -> SIZE { assert(false); return {}; }) == 3);
 
     const Calls first{{1,2,3}}, second{{2,1,4}}, exclude{{2}};
     assert(first.Shared(second, exclude) == 1);

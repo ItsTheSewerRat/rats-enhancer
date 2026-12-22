@@ -322,7 +322,6 @@ void Tick(bool running) {
         if (result && result != last_body_status) {
             last_body_status = result;
             if (const auto* issue = BodyIssue(result)) runtime_log.emplace_back(std::string("First person: ") + issue);
-            else runtime_log.emplace_back("First person: separate body, " + std::to_string(result) + " shadow meshes");
         }
     }
     if (mounted) {

@@ -670,7 +670,6 @@ local function writeStyle(w,old,f)
   if old.wrap and old.appliedWidth then old.syncFit = true end
   if old.format.size then
     old.format.appliedSize = localFontInfo(w,old.rich).Size
-    old.format.observedSize = old.format.appliedSize
   end
   return refit
 end
@@ -940,7 +939,6 @@ local function formatText(w,old,spec)
   end
   if requested then prepareLayout(w,old,requested) end
   if old.richSize then
-    old.observedSize = w.bOverrideFontSize and w.OverrideFontSize
     -- The SP override has no live setter. Publish the same size to the
     -- existing local run, without installing a style on inherited text.
     if not localFont then requested = nil end
@@ -1505,7 +1503,6 @@ local function updateLabel(w,old,f,caption,preparing,refreshQuest)
     prepareLayout(w,old,target)
     changed = true
   end
-  if old.richSize then old.observedSize = w.bOverrideFontSize and w.OverrideFontSize end
   local rewritten,refit = replayStyle(w,old,f,resized)
   if resized then old.percent = old.scale.size end
   -- SetText already refreshed a restored newline. Rebuilding the
@@ -1523,7 +1520,6 @@ local function updateLabel(w,old,f,caption,preparing,refreshQuest)
     syncLiveLayout(w,rich,preparing == "constructed" and gameFitsText(w,old),true)
   end
   if changed or rewritten or repaired or preparing then alignBaseline(w,old) end
-  if not rewritten and saved and saved.size then saved.observedSize = f.Size end
 end
 
 local function applyLabel(w, rich, plain, preparing)
@@ -2607,29 +2603,19 @@ local function scan(dt,selection,version)
   if #stack > 0 then return end
   arrangeActions(false)
   switching = nil
-  local count = 0
-  -- Count only this pass. A widget's reported size is not a measurement
-  -- of rendered glyphs. Reuse the readback instead of touching UMG again.
-  local sampled, matched, lighter = 0, 0, lighterFiles
+  local count, lighter = 0, lighterFiles
   for w,old in pairs(owned) do
     if seen[w] or valid(w) then
       count = count+1
       local saved = old.format
       if saved and saved.lighter then lighter = lighter | old.spec.bit end
-      if seen[w] and old.richSize then
-        sampled = sampled+1
-        if old.observedSize == old.richSize then matched = matched+1 end
-      elseif seen[w] and saved and saved.requestedSize then
-        sampled = sampled+1
-        if saved.observedSize and math.abs(saved.observedSize - saved.requestedSize) < 0.0001 then matched = matched+1 end
-      end
     else owned[w] = nil end
   end
   seen, wait = {}, 0.25
   local native = 0
   for _ in pairs(replacements) do native = native + 1 end
   if failed and (count == 0 or not lastError) then report("Text widgets",failed) end
-  request(missing and -2 or failed and count == 0 and -3 or count,native,sampled,matched,
+  request(missing and -2 or failed and count == 0 and -3 or count,native,
       lighter | (pendingWeights<<5) | (failedWeights<<10))
 end
 
