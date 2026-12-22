@@ -45,6 +45,8 @@ void DrawCVarTooltip(size_t index) {
   if(!ImGui::BeginItemTooltip())return;
   std::unique_lock lock(probe::callback_mutex);
   const auto& group=console_graphics_settings[index];
+  if(group.label!=group.name && !(group.combined && !group.group_description.empty()))
+    ImGui::TextUnformatted(group.label.c_str());
   if(group.combined && !group.group_description.empty()){
     ImGui::TextUnformatted(group.label.c_str());
     ImGui::PushTextWrapPos(ImGui::GetCursorPosX()+ImGui::GetFontSize()*30);
@@ -431,14 +433,11 @@ bool DrawCVarEditor(const char* search) {
       // line. Give the label the full width instead of squeezing it beside them.
       const auto& style=ImGui::GetStyle();
       const float width=ImGui::GetContentRegionAvail().x;
-      const float actions=ImGui::GetFrameHeight()*4.f+96.f+style.ItemSpacing.x*3.f+style.CellPadding.x*6.f;
       const bool label_first=rats::ui::skin::current && !arrange;
-      const rats::ui::skin::Label name(entry.label.c_str(),false,ImGui::GetFontSize());
-      const float label_width=name.width>0?name.width:ImGui::CalcTextSize(entry.label.c_str()).x;
-      const bool stacked=width<ImGui::GetFontSize()*32.f ||
-          (label_first && label_width+style.ItemSpacing.x>(width-actions)*.60f);
+      const float fixed=ImGui::GetFrameHeight()*4.f+96.f+style.ItemSpacing.x*3.f+style.CellPadding.x*6.f;
+      const bool stacked=width<std::max(ImGui::GetFontSize()*32.f,fixed+ImGui::GetFontSize()*12.f);
       if(stacked) {
-        rats::ui::skin::RowLabel(entry.label.c_str(),name,true);
+        rats::ui::skin::RowLabel(entry.label.c_str(),rats::ui::skin::Label(entry.label.c_str(),false,ImGui::GetFontSize()),true);
         DrawCVarTooltip(i);
       }
       if(label_first) rats::ui::skin::SettingRow(ImGui::GetFrameHeight()+style.CellPadding.y*2.f);
@@ -450,9 +449,11 @@ bool DrawCVarEditor(const char* search) {
       ImGui::SetItemTooltip("%s",i18n::Tr("Enable override. Off restores the previous game value."));
       ImGui::SameLine();
       if(label_first && !stacked) {
-        const float input=ImGui::GetCursorPosX()+ImGui::GetContentRegionAvail().x*.60f;
+        const float available=ImGui::GetContentRegionAvail().x;
+        const float column=std::min(available*.74f,std::max(available*.5f,available-ImGui::GetFontSize()*11.f));
+        const float input=ImGui::GetCursorPosX()+column;
         ImGui::AlignTextToFramePadding();
-        rats::ui::skin::RowLabel(entry.label.c_str(),name,false);
+        rats::ui::skin::FittedRowLabel(entry.label.c_str(),column-style.ItemSpacing.x);
         DrawCVarTooltip(i);
         ImGui::SameLine(input);
       }
@@ -472,7 +473,8 @@ bool DrawCVarEditor(const char* search) {
       DrawCVarTooltip(i);
       if(!stacked && !label_first) {
         ImGui::SameLine();
-        ImGui::TextWrapped("%s",entry.label.c_str());
+        ImGui::AlignTextToFramePadding();
+        rats::ui::skin::FittedRowLabel(entry.label.c_str(),ImGui::GetContentRegionAvail().x);
         DrawCVarTooltip(i);
       }
       if(changed) {

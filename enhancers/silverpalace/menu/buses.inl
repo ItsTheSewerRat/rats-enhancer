@@ -343,6 +343,30 @@ bool DrawRoute(Browser& browser,const sound::Mix& base,auto rows) {
     });
     if (values==inherited_levels) edits.levels.erase(selected);
     else edits.levels[selected]=values;
+    const Id owner=catalog.PositionOwner(selected);
+    if (owner && Audio().set_rtpc && Audio().reset_rtpc) {
+        auto& settings=mix.settings.centers;
+        const auto current=settings.find(owner);
+        const int before=current==settings.end() ? -1 : current->second;
+        const auto original=base.centers.find(owner);
+        const int preset_value=original==base.centers.end() ? -1 : original->second;
+        const bool shared=owner!=selected;
+        const auto inherited=CenterControls::Source(catalog,settings,owner);
+        const auto display=before<0 && inherited ? std::to_string(settings.at(inherited))+"%% (group)" : std::string("Game");
+        int percent=before;
+        rows([&](auto slider) {
+            slider(shared ? "Center % (shared)" : "Center %",percent,preset_value,-1,100,
+                before<0 ? display.c_str() : "%d%%",
+                "Wwise Center % for compatible sounds. Move fully left to inherit. You can save this on stereo, but hearing the change requires a center speaker.");
+        });
+        if (before!=percent) {
+            if (percent<0) settings.erase(owner);
+            else settings[owner]=percent;
+        }
+        if (shared && catalog.nodes.contains(owner)) ImGui::TextDisabled("Shares positioning with %s",browser.Title(owner).c_str());
+        if (percent>=0 && !catalog.IsBus(owner) && !centers.owners.contains(owner))
+            ImGui::TextDisabled("Waiting for a compatible sound bank. Already loaded sounds may need a restart.");
+    }
     changed |= browser.DrawFilters();
     ImGui::EndDisabled();
     if (defined && mix.enabled && !entry->second.Bus() && values!=inherited_levels && !mix.pending &&

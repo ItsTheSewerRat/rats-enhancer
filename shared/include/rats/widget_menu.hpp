@@ -39,9 +39,8 @@ inline bool DrawRule(Rule* rule, unsigned capabilities, const char* (*translate)
         return Checkbox(id(text), tr(text), value);
     };
     bool changed = false, hidden = rule->mode == 1, automatic = rule->mode == 2;
-    // Labels above controls also work in very narrow ReShade panels.
     if (capabilities & Transparency) {
-        ImGui::TextUnformatted(tr("Transparency")); ImGui::SetNextItemWidth(-1.f);
+        skin::SettingLabel(tr("Transparency"));
         changed |= rats::ui::skin::SliderInt("##transparency", &rule->transparency, 0, 100, tr("%d%%"));
         ImGui::SetItemTooltip("%s", tr("Transparency when shown, including automatic reveals."));
     }
@@ -50,7 +49,7 @@ inline bool DrawRule(Rule* rule, unsigned capabilities, const char* (*translate)
     if (capabilities & AutoHide) {
         changed |= check("Auto-hide", &automatic);
         if (automatic) {
-            ImGui::TextUnformatted(tr("Hide delay (seconds)")); ImGui::SetNextItemWidth(-1.f);
+            skin::SettingLabel(tr("Hide delay (seconds)"));
             changed |= rats::ui::skin::SliderInt("##delay", &rule->delay_seconds, 3, 300);
             if (capabilities & Hover) {
                 changed |= check("Reveal on hover", &rule->reveal_hover);
@@ -84,10 +83,10 @@ void DrawMenu(MenuState* state, const std::vector<const char*>& groups, std::vec
     if (groups.empty()) return;
     const auto tr = [&](const char* text) { return translate ? translate(text) : text; };
     state->group = std::clamp(state->group, 0, static_cast<int>(groups.size()) - 1);
-    ImGui::TextUnformatted(tr("HUD group")); ImGui::SetNextItemWidth(-1.f);
-    if (ImGui::BeginCombo("##widget_group", tr(groups[state->group]))) {
+    skin::SettingLabel(tr("HUD group"));
+    if (skin::BeginCombo("##widget_group", tr(groups[state->group]))) {
         for (size_t i = 0; i < groups.size(); ++i)
-            if (ImGui::Selectable(tr(groups[i]), state->group == static_cast<int>(i))) {
+            if (skin::ComboOption(tr(groups[i]), state->group == static_cast<int>(i))) {
                 state->group = static_cast<int>(i); state->selection.clear();
             }
         ImGui::EndCombo();

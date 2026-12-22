@@ -2,6 +2,8 @@
 namespace sound_controls {
 sound::AudioPreset mix;
 sound::Catalog catalog;
+sound::Channels channels;
+sound::CenterControls centers;
 const char* status = "";
 ULONGLONG retry_at = 0, next_check = 0;
 
@@ -41,6 +43,9 @@ bool Release() {
 
 void ApplyPreset() {
     const auto& api=Audio();
+    startup_mix::enable_center=mix.enabled && api.set_rtpc && api.reset_rtpc;
+    static const std::map<sound::Id,int> original;
+    centers.Apply(api,catalog,mix.enabled ? mix.settings.centers : original);
     status="";
     retry_at=GetTickCount64()+1000;
     mix.pending=true;
@@ -89,6 +94,9 @@ void ApplyPreset() {
 }
 
 void Restore() {
+    centers.Apply(Audio(),catalog,{});
+    channels.Stop(Audio(),catalog);
+    if (channels.error) runtime_log.emplace_back(channels.error);
     if (mix.HasBank() && !Release()) {
         recover=true;
         runtime_log.emplace_back("Sound: audio mix cleanup incomplete");
@@ -113,6 +121,15 @@ void Refresh() {
         if (mix.enabled && !mix.pending) { mix.pending=true; retry_at=0; }
     }
     if (mix.pending && now>=retry_at) ApplyPreset();
+    else if (centers.retry && now>=retry_at) {
+        if (mix.enabled) centers.Apply(Audio(),catalog,mix.settings.centers);
+        else centers.Apply(Audio(),catalog,{});
+        retry_at=now+500;
+    }
+    if (startup_mix::callbacks_safe.load(std::memory_order_acquire)) {
+        static constexpr sound::ChannelSettings neutral;
+        channels.Refresh(Audio(),catalog,mix.enabled ? mix.settings.channels : neutral,now);
+    }
     if (!mix.HasBank() || now<next_check) return;
     next_check=now+1000;
     if (!Audio().Ready()) Restore();

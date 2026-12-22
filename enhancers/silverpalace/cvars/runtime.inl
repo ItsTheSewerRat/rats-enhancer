@@ -2,6 +2,7 @@
 namespace probe { std::recursive_mutex callback_mutex; }
 constexpr char kCVarWaitingStatus[] = "Waiting for engine callback";
 #include <rats/cvars/settings.inl>
+#include "alteria_controls.inl"
 #include "menu_framegen.inl"
 
 std::atomic<bool> editor_enabled{true}, runtime_active{false};
@@ -52,7 +53,12 @@ void ConsoleTick() {
             entry.status = error;
             continue;
         }
-        if (!entry.variable) { entry.variable = address; entry.kind = binding.kind; entry.description = console::Help(binding); }
+        if (!entry.variable) {
+            entry.variable = address;
+            entry.kind = binding.kind;
+            entry.description = console::Help(binding);
+            if (alteria_controls::Preset(entry)) alteria_controls::ApplyNativeType(&entry, binding.kind);
+        }
         const auto previous = entry.status;
         if (binding.kind == console::Kind::String) {
             if (entry.combined || entry.linked_to != SIZE_MAX || entry.widget != GraphicsWidget::Input) {
@@ -97,9 +103,10 @@ void ConsoleTick() {
 
 void UpdateCVars(uintptr_t manager) {
     const auto now = GetTickCount64();
-    const int mode = framegen::enabled && runtime_active && now - framegen::sampled.load() < 1000
-        ? framegen::menu_mode.load() : 0;
-    if (!framegen::Due(mode, now) && manager == console::manager && lookup_ready && !cvar_pending.load() &&
+    const auto sampled = framegen::sampled.load();
+    const bool live = framegen::enabled && runtime_active && sampled && now - sampled < 1000;
+    const int mode = framegen::StableMode(live ? framegen::menu_mode.load() : 0, now, live);
+    if (!framegen::Due(mode, now, live) && manager == console::manager && lookup_ready && !cvar_pending.load() &&
         now >= cvar_browser.visible_until && !cvar_browser.building && cvar_browser.detail.name.empty()
         && (runtime_active.load() || !cvar_browser.owner)) return;
     if (manager != console::manager || (lookup_ready && !console::LookupValid())) {
@@ -115,6 +122,6 @@ void UpdateCVars(uintptr_t manager) {
                 lookup_ready ? "Live CVars: typed lookup verified" : "Live CVars: lookup failed, UI remains active");
     }
     if (lookup_ready && cvar_pending.exchange(false)) ConsoleTick();
-    if (lookup_ready) framegen::Tick(mode, now);
+    if (lookup_ready) framegen::Tick(mode, now, live);
     cvar_browser.Tick(lookup_ready && runtime_active.load(), now);
 }

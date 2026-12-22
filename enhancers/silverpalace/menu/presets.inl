@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "../cvars/nub.hpp"
+#include "alteria.inl"
 
 struct PersonalCVarPreset {std::string name,setup;};
 void StorePersonalPreset(size_t index,const PersonalCVarPreset* preset){
@@ -28,12 +29,15 @@ void DrawCVarPresets(std::string* message){
     }
     loaded=true;
   }
-  if(checked!=cvar_setup_revision){
+  const auto snapshot = alteria::Read();
+  static std::shared_ptr<const alteria::Library> classified;
+  if(checked!=cvar_setup_revision || classified != snapshot.library){
+    classified = snapshot.library;
     checked=cvar_setup_revision;active="Custom";
     // Match by membership first so edits to values, switches and links retain the source name.
     std::vector<SharedCVar> rows;
-    auto classify=[&](const std::string& name,bool selected_source){
-      const auto review=ReviewCVarImport(&rows,false,false);
+    auto classify=[&](const std::string& name,bool selected_source,const std::set<std::string>& keep={}){
+      const auto review=ReviewCVarImport(&rows,false,false,keep);
       const auto match=ClassifyPreset(review,rows.size(),selected_source);
       if(match!=PresetMatch::Custom)active=name+(match==PresetMatch::Modified?" (modified)":"");
     };
@@ -50,6 +54,13 @@ void DrawCVarPresets(std::string* message){
     if(active=="Custom" && (current_preset_key.empty() || current_preset_key=="builtin.nub")
         && ParseCVarSetup(kNubPreset,&rows,&error))
       classify("Nub",current_preset_key=="builtin.nub");
+    AlteriaSource source;
+    if(source.Load(current_preset_key)){
+      if(classified && source.revision==classified->revision){
+        rows=AlteriaRows(*classified,source.tier,source.memory);
+        classify(source.Name(),true,AlteriaKeep(*classified,source.memory));
+      }else active=source.Name()+" / "+source.revision.substr(0,8);
+    }
   }
   std::string display=active;
   const bool modified=display.ends_with(" (modified)");
@@ -62,26 +73,33 @@ void DrawCVarPresets(std::string* message){
   ImGui::SetItemTooltip(i18n::Tr("Value edits mark a preset modified. Adding or removing more than %d%% of its CVars (at least two allowed) makes it custom."),25);
   static char name[96]{};
   static bool rename=false;
+  const auto nextAction=[](const char* label){
+    const auto& style=ImGui::GetStyle();
+    const float end=ImGui::GetItemRectMax().x+style.ItemSpacing.x+ImGui::CalcTextSize(label).x+2*style.FramePadding.x;
+    if(end<=ImGui::GetCursorScreenPos().x+ImGui::GetContentRegionAvail().x)ImGui::SameLine();
+  };
   if(!personal.empty()){
-    ImGui::SetNextItemWidth(std::min(200.f,ImGui::GetContentRegionAvail().x*.5f));
-    if(ImGui::BeginCombo("##personal",personal[selected].name.c_str())){
+    const auto width=ImGui::GetContentRegionAvail().x;
+    ImGui::SetNextItemWidth(width<ImGui::GetFontSize()*24.f?-1.f:std::min(ImGui::GetFontSize()*14.f,width*.5f));
+    if(rats::ui::skin::BeginCombo("##personal",personal[selected].name.c_str())){
       for(int i=0;i<int(personal.size());++i){
         ImGui::PushID(i);
-        if(ImGui::Selectable(personal[i].name.c_str(),selected==i))selected=i;
+        if(rats::ui::skin::ComboOption(personal[i].name.c_str(),selected==i))selected=i;
         ImGui::PopID();
       }
       ImGui::EndCombo();
     }
-    ImGui::SameLine();
-    if(ImGui::SmallButton("Apply") && ParseCVarSetup(personal[selected].setup.c_str(),&cvar_dialog.pending,message,&cvar_dialog.layout))
+    nextAction("Apply");
+    if(rats::ui::skin::Button("Apply") && ParseCVarSetup(personal[selected].setup.c_str(),&cvar_dialog.pending,message,&cvar_dialog.layout))
       cvar_dialog.Open(personal[selected].name,false,-1,"user."+std::to_string(selected));
     ImGui::SetItemTooltip("%s",i18n::Tr("Apply preset"));
-    ImGui::SameLine();
-    if(ImGui::SmallButton("Rename")){
+    nextAction("Rename");
+    if(rats::ui::skin::Button("Rename")){
       strcpy_s(name,personal[selected].name.c_str());rename=true;ImGui::OpenPopup("Name preset");
     }
-    ImGui::SetItemTooltip("%s",i18n::Tr("Rename"));ImGui::SameLine();
-    if(ImGui::SmallButton("Delete"))ImGui::OpenPopup("Delete CVar preset");
+    ImGui::SetItemTooltip("%s",i18n::Tr("Rename"));
+    nextAction("Delete");
+    if(rats::ui::skin::Button("Delete"))ImGui::OpenPopup("Delete CVar preset");
     ImGui::SetItemTooltip("%s",i18n::Tr("Delete"));
     if(ImGui::BeginPopupModal(i18n::Label("Delete CVar preset"),nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
       ImGui::Text(i18n::Tr("Delete %s?"),personal[selected].name.c_str());
@@ -109,16 +127,15 @@ void DrawCVarPresets(std::string* message){
       ImGui::SameLine();if(rats::ui::skin::Button(i18n::Label("Cancel")))ImGui::CloseCurrentPopup();
       ImGui::EndPopup();
     }
-    ImGui::SameLine();
+    nextAction("Save preset");
   }
-  if(ImGui::SmallButton("Save preset")){name[0]=0;rename=false;ImGui::OpenPopup("Name preset");}
+  if(rats::ui::skin::Button("Save preset")){name[0]=0;rename=false;ImGui::OpenPopup("Name preset");}
   ImGui::SetItemTooltip("%s",i18n::Tr("Save preset"));
-  if(ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + ImGui::CalcTextSize("Nub preset").x
-      + 2 * ImGui::GetStyle().FramePadding.x <= ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x)
-    ImGui::SameLine();
-  if(ImGui::SmallButton("Nub preset") && ParseCVarSetup(kNubPreset,&cvar_dialog.pending,message,&cvar_dialog.layout))
+  nextAction("Nub preset");
+  if(rats::ui::skin::Button("Nub preset") && ParseCVarSetup(kNubPreset,&cvar_dialog.pending,message,&cvar_dialog.layout))
     cvar_dialog.Open("Preset by Nub",true,-1,"builtin.nub");
   ImGui::SetItemTooltip("Review Nub's graphics and mouse settings, including depth of field.");
+  DrawAlteria(snapshot);
   if(ImGui::BeginPopupModal(i18n::Label("Name preset"),nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
     ImGui::InputText(i18n::Label("Name"),name,sizeof(name));
     std::string label=name;

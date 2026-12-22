@@ -6,6 +6,7 @@
 #include "../camera/third_person.hpp"
 #include "../camera/fade.hpp"
 #include "../ui/target.hpp"
+#include "../ui/font_names.hpp"
 #include "../ui/widgets/focus.hpp"
 #include "../ui/widgets/events.hpp"
 #include <cassert>
@@ -195,6 +196,51 @@ void CheckFirstPerson(bool preserved) {
     assert(!view.Prepare(session, bindings, &flags) && flags == 0xc0);
     using Third = silverpalace::camera::ThirdPerson;
     Third third;
+    {
+        Third::Activity activity;
+        assert(activity.Select(100, true) == 0);
+        activity.mode = 4;
+        activity.sampled = 101;
+        assert(activity.Select(102, true) == 4);
+        assert(activity.Select(103, false) == 0);
+        assert(activity.Select(104, true) == 0); // Last combat sample is still recent.
+        activity.sampled = 105;
+        assert(activity.Select(106, true) == 4);
+        assert(activity.Select(107, false) == 0);
+        activity.sampled = 108; // Cutscene observation alone.
+        assert(activity.Fresh(109, false) && !activity.Fresh(109, true));
+        assert(activity.Select(109, true) == 0);
+        activity.mode = 2;
+        activity.sampled = 110;
+        assert(activity.Select(610, true) == 2 && activity.Select(611, true) == 0);
+    }
+    {
+        Third::Settings base{.fov_enabled = true, .native_combat = true, .unlock_pitch = true, .fov = 80};
+        Third::Route route;
+        assert(route.Resolve(base, true) == base);
+        route.mode = Third::Route::Native;
+        assert(!route.Resolve(base, true).Enabled());
+        route.mode = Third::Route::Custom;
+        route.custom = base;
+        route.custom.fov = 110;
+        const auto result = route.Resolve(base, true);
+        assert(result.fov == 110 && !result.native_combat && result.unlock_pitch);
+        assert(base.fov == 80 && base.native_combat);
+        assert(route.Resolve(base, false) == result); // Independent of the base third-person toggle.
+        auto walking = route;
+        walking.custom.fov = 70;
+        walking.custom.length = {100, 160};
+        walking.custom.distance = true;
+        assert(walking.Resolve(base, false).fov == 70 && walking.Resolve(base, false).length.close == 100);
+        assert(route.Resolve(base, false).fov == 110 && route.custom.length == base.length);
+        walking.mode = Third::Route::Default;
+        assert(walking.Resolve(base, false) == base.Gameplay(false));
+        assert(walking.Resolve(base, true) == base);
+        walking.mode = Third::Route::Custom;
+        assert(walking.Resolve(base, true).fov == 70);
+        walking.mode = Third::Route::Native;
+        assert(walking.Resolve(base, false) == Third::Settings{});
+    }
     assert(!third.ZoomSignature(session,bindings,flags));
     bindings.zoom_info = {addr(67)};
     assert(third.ZoomSignature(session,bindings,flags));
@@ -853,7 +899,13 @@ void CheckPlayerView() {
         assert(moving == jump);
     }
     silverpalace::camera::FirstPerson::Settings eyes{96};
-    assert(eyes.head_shadows && !eyes.UseGameCamera(true) && !eyes.UseGameCamera(std::nullopt));
+    assert(eyes.self_shadows == 2 && !eyes.UseGameCamera(true) && !eyes.UseGameCamera(std::nullopt));
+    eyes.self_shadows = -1;
+    eyes.Clamp();
+    assert(eyes.self_shadows == 0);
+    eyes.self_shadows = 3;
+    eyes.Clamp();
+    assert(eyes.self_shadows == 2);
     eyes.native_combat = true;
     assert(eyes.UseGameCamera(true) && eyes.UseGameCamera(std::nullopt) && !eyes.UseGameCamera(false));
     eyes.native_combat = false;
@@ -2352,7 +2404,339 @@ void CheckLargeHudScan() {
     assert(stalled.Done() && !stalled.MainWidget() && stalled.Status().find("45 s") != std::string::npos);
 }
 
+// Exercise name lookup against a resident face and a language pack that
+// arrived after discovery. A changed language must evict the previous names.
+void CheckTextLayout() {
+    Fixture f;
+    active = &f;
+    const auto addr = Fixture::Address;
+    f.Object(20, "TextLayoutWidget", 1, 3);
+    f.Object(21, "SPTextBlock", 1, 10);
+    f.Object(22, "Label", 21, 146);
+    f.Object(23, "OtherTextBlock", 1, 10);
+    f.Object(24, "OtherLabel", 23, 146);
+    f.Put(addr(20)+0x58, int32_t{0x380});
+    f.Put(addr(21)+0x58, int32_t{0x380});
+    f.Put(addr(23)+0x58, int32_t{0x380});
+    f.Put(addr(20)+0x40, addr(4));
+    f.Put(addr(21)+0x40, addr(20));
+    f.Put(addr(23)+0x40, addr(20));
+    f.AddFields(4, {{"RenderOpacity","FloatProperty",0xf0,4},{"PixelSnapping","EnumProperty",0xf4,1},
+                    {"Visibility","EnumProperty",0xe9,1},{"Slot","ObjectProperty",0x38,8}});
+    f.AddFields(20, {{"WrapTextAt","FloatProperty",0x190,4},
+                     {"LineHeightPercentage","FloatProperty",0x1a4,4},
+                     {"ApplyLineHeightToBottomLine","BoolProperty",0x1a8,1}});
+    f.AddFields(23, {{"PixelSnapping","EnumProperty",0xf4,1},{"WrapTextAt","FloatProperty",0x190,4}});
+    f.Put(Fixture::base+0x18c, f.cursor);
+    capture::Session source(Read, {{Fixture::base+0x100,0x100}}, Fixture::base, f.data.size(), true);
+    capture::Session reader(Read, {}, Fixture::base, f.data.size(), true);
+    assert(!reader.BindTextLayout(source));
+    while (!source.Done()) source.Step();
+    assert(reader.BindTextLayout(source));
+    const auto handle = Fixture::base+0x29080, outer = handle+8;
+    f.Put(handle, addr(22));
+    f.Put(outer, addr(146));
+    assert(reader.TextLayoutWidget(handle, outer, 0x1a4)==addr(22));
+    for (float width : {0.f,150.5f,32768.f}) {
+        f.Put(addr(22)+0x190,width);
+        assert(reader.TextLayoutWidget(handle,outer,0x1a4,0,0x190)==addr(22));
+    }
+    assert(!reader.TextLayoutWidget(handle,outer,0x1a4,0,0x194));
+    for (float invalid : {-1.f,32769.f,std::bit_cast<float>(0x7f800000u),std::bit_cast<float>(0xffffffffu)}) {
+        f.Put(addr(22)+0x190,invalid);
+        assert(!reader.TextLayoutWidget(handle,outer,0x1a4,0,0x190));
+        assert(reader.TextLayoutWidget(handle,outer,0x1a4)==addr(22));
+    }
+    f.Put(addr(22)+0x190,0.f);
+    for (uint8_t policy = 0; policy <= 2; ++policy) {
+        f.Put(addr(22)+0xf4,policy);
+        assert(reader.TextLayoutWidget(handle,outer,0x1a4,0xf4)==addr(22));
+    }
+    assert(!reader.TextLayoutWidget(handle,outer,0x1a4,0xf0));
+    f.Put(addr(22)+0xf4,uint8_t{3});
+    assert(!reader.TextLayoutWidget(handle,outer,0x1a4,0xf4));
+    f.Put(addr(22)+0xf4,uint8_t{0});
+    // A shadowing field on another owner cannot authorize the native setter.
+    f.Put(handle,addr(24));
+    assert(reader.TextLayoutWidget(handle,outer,0x1a4)==addr(24));
+    assert(!reader.TextLayoutWidget(handle,outer,0x1a4,0xf4));
+    assert(!reader.TextLayoutWidget(handle,outer,0x1a4,0,0x190));
+    f.Put(handle,addr(22));
+    // The persistent font reader survives many page opens between edits.
+    // Exceed the session's aggregate two million reads on valid widgets.
+    for (int i=0; i<200000; ++i)
+        assert(reader.TextLayoutWidget(handle, outer, 0x1a4)==addr(22));
+    assert(!reader.TextLayoutWidget(handle, outer, 0x194));
+    f.Put(outer, addr(147));
+    assert(!reader.TextLayoutWidget(handle, outer, 0x1a4));
+    f.Put(outer, addr(146));
+    f.Put(handle, addr(148));
+    assert(!reader.TextLayoutWidget(handle, outer, 0x1a4));
+    f.Put(handle, addr(22));
+    f.Put(addr(22)+8, uint32_t{0x8000});
+    assert(!reader.TextLayoutWidget(handle, outer, 0x1a4));
+    active = nullptr;
+}
+
+void CheckCachedFont(const std::vector<uint8_t>& bytes) {
+    Fixture f;
+    active = &f;
+    const auto addr = Fixture::Address;
+    const auto manager = addr(23), cache = addr(24), face = addr(25), map = cache+0x40;
+    constexpr auto holder = Fixture::base+0x29080, storage = holder+0x20, data = Fixture::base+0x70000;
+    constexpr auto slots = Fixture::base+0x2a000;
+    const auto asset = capture::FontNames::english[0].asset;
+    f.Object(20,"SPGlobalFontManager",1,10);
+    f.Object(21,"SPFontResidentCache",1,10);
+    f.Object(22,"SPResidentFontFace",1,10);
+    f.Object(23,"GlobalFonts",20,144);
+    f.Object(24,"FontCache",21,23);
+    f.Object(25,"ResidentFace",22,24);
+    for (int i : {20,21,22}) f.Put(addr(i)+0x40,addr(14));
+    f.Put(addr(20)+0x58,int32_t{0x380});
+    f.Put(addr(21)+0x58,int32_t{0x100});
+    f.Put(addr(22)+0x58,int32_t{0x68});
+    f.AddFields(11, {{"SPGameMainWidget","ObjectProperty",0x68,8},{"FontManager","ObjectProperty",0x78,8}});
+    f.AddFields(20, {{"ResidentFontCache","ObjectProperty",0xc0,8}});
+    f.AddFields(21, {{"ResidentFaces","MapProperty",0x40,0x50},{"LoadedSourceAssets","ArrayProperty",0x90,16}});
+    f.Put(addr(144)+0x78,manager);
+    f.Put(holder,manager);
+    f.Put(manager+0xc0,cache);
+    f.Put(face+0x28,Fixture::base+0x9100);
+    f.Put(storage,capture::Array{data,int32_t(bytes.size()),int32_t(bytes.size())});
+    std::copy(bytes.begin(),bytes.end(),f.data.begin()+(data-Fixture::base));
+
+    // The soft path key is two non-preserved FNames and an empty FString.
+    // The transient resident object's name does not identify the source.
+    struct Entry {
+        uint32_t package, packageNumber, assetName, assetNumber;
+        capture::Array subpath;
+        uintptr_t value;
+        int32_t next, hash;
+    };
+    static_assert(sizeof(Entry) == 0x30);
+    const Entry match{f.Name("/Game/Font/Packs/en/SPUIFace_EN_Default"),0,f.Name(asset),0,{},face,-1,0};
+    const auto wrong = f.Name("/Game/Other/SPUIFace_EN_Default");
+    const auto serif = f.Name("SPUIFace_EN_Serif");
+    f.Put(Fixture::base+0x18c,f.cursor);
+    capture::Session source(Read,{{Fixture::base+0x100,0x100}},Fixture::base,f.data.size(),true);
+    while (!source.Done()) source.Step();
+    capture::Session reader(Read,{},Fixture::base,f.data.size(),true);
+    assert(reader.BindTextLayout(source));
+    const auto cached = [&] { return capture::FontNames::Cached(reader,holder,asset); };
+    assert(cached().empty());
+    f.Put(map,capture::Array{slots,2,2});
+    f.Put(map+40,int32_t{2});
+    f.Put(map+44,int32_t{128});
+    f.Put(slots,match);
+    f.Put(slots+sizeof(Entry),match);
+    f.Put(face+0x30,storage);
+    f.Put(face+0x38,storage+0x30);
+    assert(cached().empty()); // Both unallocated slots contain stale matching bytes.
+    f.Put(map+16,uint32_t{2});
+    const auto before = f.data;
+    assert(cached() == bytes && f.data == before);
+    assert(capture::FontNames::Cached(reader,holder,"SPUIFace_EN_Serif").empty());
+    f.Put(map+16,uint32_t{3});
+    assert(cached().empty()); // Duplicate live keys are ambiguous.
+    f.Put(map+16,uint32_t{2});
+    f.Put(face+0x28,uintptr_t{0});
+    assert(cached().empty());
+    f.Put(face+0x28,Fixture::base+0x9100);
+    f.Put(face+0x48,storage);
+    f.Put(face+0x50,storage+0x30);
+    assert(cached().empty()); // Two candidate shared references.
+    f.Put(face+0x30,uintptr_t{0});
+    f.Put(face+0x38,uintptr_t{0});
+    assert(cached() == bytes);
+    auto other = match;
+    other.package = wrong;
+    f.Put(slots+sizeof(Entry),other);
+    assert(cached().empty());
+    other = match;
+    other.assetName = serif;
+    f.Put(slots+sizeof(Entry),other);
+    assert(cached().empty());
+    other = match;
+    other.value = manager;
+    f.Put(slots+sizeof(Entry),other);
+    assert(cached().empty());
+    f.Put(slots+sizeof(Entry),match);
+    f.Put(face+8,uint32_t{0x8000});
+    assert(cached().empty());
+    f.Put(face+8,uint32_t{0});
+    assert(cached() == bytes);
+    // The old face remains live, but its cache entry is retired mid-copy.
+    capture::Session replaced([](uintptr_t p,void* out,size_t n) {
+        if (!Read(p,out,n)) return false;
+        if (p == data && n > 12) active->Put(slots+sizeof(Entry)+0x20,uintptr_t{0});
+        return true;
+    },{},Fixture::base,f.data.size(),true);
+    assert(replaced.BindTextLayout(source));
+    assert(capture::FontNames::Cached(replaced,holder,asset).empty());
+    active = nullptr;
+}
+
+void CheckResidentFont(bool preserved) {
+    Fixture f(preserved,preserved);
+    active = &f;
+    const auto addr = Fixture::Address;
+    const auto face = addr(23), holder = Fixture::base+0x29080, storage = holder+0x20, data = Fixture::base+0x70000;
+    const auto asset = capture::FontNames::english[0].asset;
+    f.Object(20,"/Script/Engine",2,-1);
+    f.Object(21,"FontFace",1,20);
+    f.Object(22,"/Game/Font/Packs/en/SPUIFace_EN_Default",2,-1);
+    f.Object(23,asset,21,22);
+    const auto classSize = addr(21)+(preserved ? 0x60 : 0x58);
+    f.Put(classSize,int32_t{0x90});
+    const auto flagOffset = f.fields+4*0x80+(preserved ? 0x44 : 0x4c);
+    f.AddFields(21, {{"SourceFilename","StrProperty",0x30,16},{"LoadingPolicy","EnumProperty",0x41,1},
+        {"DescendOverriddenValue","IntProperty",0x4c,4},{"bIsDescendOverridden","BoolProperty",0x50,1},
+        {"bEnableDistanceFieldRendering","BoolProperty",0x68,1},{"MinDistanceFieldPpem","IntProperty",0x6c,4}});
+    f.Put(Fixture::base+0x18c,f.cursor);
+    f.Put(holder,face);
+    f.Put(face+0x58,storage);
+    f.Put(face+0x60,storage+0x30);
+
+    // A standalone SFNT with a single empty glyph. Compute its directory
+    // and checksums here so malformed copies can be tested independently.
+    std::vector<uint8_t> bytes(12+16*8);
+    const auto put = [&](size_t i, uint32_t v) {
+        for (int j = 0; j < 4; ++j) bytes[i+j] = uint8_t(v >> (24-8*j));
+    };
+    const auto checksum = [&](size_t start) {
+        uint32_t sum = 0;
+        for (size_t j = start; j < bytes.size(); ++j) sum += uint32_t(bytes[j]) << (24-8*(j%4));
+        return sum;
+    };
+    put(0,0x10000);
+    put(4,0x00080080);
+    put(8,0x00030000);
+    size_t entry = 12, head = 0;
+    for (const auto& [tag,length] : std::map<std::string,uint32_t>{{"cmap",274},{"glyf",12},{"head",54},
+            {"hhea",36},{"hmtx",4},{"loca",4},{"maxp",32},{"name",20}}) {
+        const auto start = bytes.size();
+        bytes.resize(start+((length+3)&~3u));
+        if (tag == "head") {
+            head = start;
+            put(start,0x10000);
+            put(start+12,0x5f0f3cf5);
+            put(start+16,1000);
+        } else if (tag == "maxp" || tag == "hhea") {
+            put(start,0x10000);
+            bytes[start+(tag == "maxp" ? 5 : 35)] = 1;
+        } else if (tag == "name") {
+            put(start,1);
+            put(start+4,0x00120003);
+            put(start+12,0x00010002);
+            bytes[start+19] = 'A';
+        } else if (tag == "cmap") {
+            put(start,1);
+            put(start+8,12);
+            put(start+12,262);
+        } else if (tag == "loca") bytes[start+3] = 6;
+        std::copy(tag.begin(),tag.end(),bytes.begin()+entry);
+        put(entry+4,checksum(start));
+        put(entry+8,uint32_t(start));
+        put(entry+12,length);
+        entry += 16;
+    }
+    put(head+8,0xb1b0afbau-checksum(0));
+    const auto count = int32_t(bytes.size());
+    f.Put(storage,capture::Array{data,count,count});
+    std::copy(bytes.begin(),bytes.end(),f.data.begin()+(data-Fixture::base));
+    capture::Session source(Read,{{Fixture::base+0x100,0x100}},Fixture::base,f.data.size(),true);
+    while (!source.Done()) source.Step();
+    capture::Session reader(Read,{},Fixture::base,f.data.size(),true);
+    assert(reader.BindTextLayout(source));
+    const auto resident = [&] { return capture::FontNames::Resident(reader,holder,asset); };
+    const auto before = f.data;
+    assert(resident() == bytes && f.data == before);
+    assert(capture::FontNames::Resident(reader,holder,"SPUIFace_EN_Serif").empty());
+    for (auto offset : {size_t{0},size_t{20},head+12,bytes.size()-1}) {
+        f.Put(data+offset,uint8_t(bytes[offset]^0xff));
+        assert(resident().empty());
+        f.Put(data+offset,bytes[offset]);
+    }
+    f.Put(storage,capture::Array{data,count,count-1});
+    assert(resident().empty());
+    f.Put(storage,capture::Array{data,0x4000000,0x4000000});
+    assert(resident().empty());
+    f.Put(storage,capture::Array{data,count,count});
+    f.Put(classSize,int32_t{0x98});
+    assert(resident().empty());
+    f.Put(classSize,int32_t{0x90});
+    f.Put(flagOffset,int32_t{0x60});
+    assert(resident().empty());
+    f.Put(flagOffset,int32_t{0x68});
+    f.Put(face+(preserved ? 40 : 32),addr(3));
+    assert(resident().empty());
+    f.Put(face+(preserved ? 40 : 32),addr(22));
+    f.Put(face+8,uint32_t{0x8000});
+    assert(resident().empty());
+    f.Put(face+8,uint32_t{0});
+    f.Put(holder,addr(21));
+    assert(resident().empty());
+    f.Put(holder,face);
+    f.Put(face+0x58,uintptr_t{0});
+    assert(resident().empty());
+    f.Put(face+0x58,storage);
+    assert(resident() == bytes);
+    capture::Session replaced([](uintptr_t p,void* out,size_t n) {
+        if (!Read(p,out,n)) return false;
+        if (p == Fixture::base+0x70000 && n > 12) active->Put(Fixture::base+0x290a0,uintptr_t{0});
+        return true;
+    },{},Fixture::base,f.data.size(),true);
+    assert(replaced.BindTextLayout(source));
+    assert(capture::FontNames::Resident(replaced,holder,asset).empty());
+    active = nullptr;
+    if (!preserved) CheckCachedFont(bytes);
+}
+
+void CheckFontNames() {
+    Fixture f;
+    active = &f;
+    const auto addr = Fixture::Address;
+    f.Object(20, "SPGlobalFontManager", 1, 10);
+    f.Object(24, "GlobalFonts", 20, 144);
+    f.Put(addr(20)+0x58, int32_t{0x380});
+    f.Put(addr(20)+0x40, addr(14));
+    f.AddFields(11, {{"SPGameMainWidget","ObjectProperty",0x68,8},{"FontManager","ObjectProperty",0x78,8}});
+    f.AddFields(20, {{"ActiveProfile","StructProperty",0x90,0x78}});
+    f.Put(addr(144)+0x78,addr(24));
+    const auto en = f.Name("c_en"), ja = f.Name("c_ja"), de = f.Name("c_de");
+    f.Put(addr(24)+0x90,en);
+    f.Put(Fixture::base+0x18c, f.cursor);
+    capture::Session session(Read, {{Fixture::base+0x100,0x100}}, Fixture::base, f.data.size(), true);
+    while (!session.Done()) session.Step();
+    capture::FontNames names;
+    const auto check = [&](size_t i, std::string_view typeface, std::string_view asset) {
+        assert(names.faces[i].typeface == typeface && names.faces[i].asset == asset);
+    };
+    // Ready even before the game has loaded a single font face.
+    check(0,"Inter 18pt","SPUIFace_EN_Default");
+    check(1,"EB Garamond","SPUIFace_EN_Serif");
+    names.Update(session);
+    check(2,"Mirra Auriolic","SPUIFace_Common_Art");
+    check(3,"Trajan Pro 3 Bold","SPUIFace_Common_Numeric");
+    check(4,"SPUISerif Regular","SPUIFace_Martian");
+    f.Put(addr(24)+0x90,ja);
+    names.Update(session);
+    check(0,"Source Han Sans JP Regular","SPUIFace_JA_Default");
+    check(1,"TsukushiMincho-B-TT","SPUIFace_JA_Serif");
+    check(2,"Mirra Auriolic","SPUIFace_Common_Art");
+    check(4,"SPUISerif Regular","SPUIFace_Martian");
+    f.Put(addr(24)+0x90,de);
+    names.Update(session);
+    check(0,"Inter 18pt","SPUIFace_EN_Default");
+    check(1,"EB Garamond","SPUIFace_EN_Serif");
+}
+
 int main() {
+    CheckTextLayout();
+    CheckFontNames();
+    CheckResidentFont(false);
+    CheckResidentFont(true);
     CheckLargeHudScan();
     {
         using Receiver = silverpalace::photos::ScreenshotReceiver;

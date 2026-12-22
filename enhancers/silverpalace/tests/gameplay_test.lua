@@ -131,14 +131,21 @@ function component:SetBoneScaleByName(bone, scale, space)
 end
 function component:GetBoneScaleByName(bone,space)
   assert(self.cut==bone and space==1)
-  return {Z=fault=="scale" and 1 or 0.001}
+  return {Z=(fault=="scale" or (fault=="insetScale" and self.bHiddenInGame)) and 1 or 0.001}
 end
 function component:K2_DestroyComponent(actor)
   assert(self.copy and actor == self.actor and not self.dead)
   self.dead = true
   alive = alive - 1
 end
-for _, key in ipairs({"Visibility","GenerateOverlapEvents","CollisionEnabled","CastShadow","VisibleInRayTracing",
+function component:SetVisibility(value,propagate)
+  assert(self.copy and not propagate)
+  if value and self.class=="pose" then
+    assert(self.cut=="neck_01" and self.frame==self.coatFrame, "unposed mesh submitted")
+  end
+  self.Visibility=value
+end
+for _, key in ipairs({"GenerateOverlapEvents","CollisionEnabled","CastShadow","VisibleInRayTracing",
     "HiddenInSceneCapture","HiddenInReflectionAndSkyLightCapture","ShadowGroupId","OverlayMaterial",
     "ForcedLOD","TriggerConditionalMask","DitherByCameraOption","CustomDepthStencilWriteMask",
     "CustomDepthStencilValue"}) do
@@ -210,12 +217,12 @@ end
 local function controller()
   return {GetName=function() return "Controller" end,HiddenPrimitiveComponents=array({})}
 end
-local headShadows, mounted = true, nil
+local headShadows, mounted, selfShadowsOff = true, nil, false
 local menuMode
 local function gameplay(feet, status, mode)
   menuMode = mode
   if feet then active, result = feet, status return end
-  if request then return request, "Controller", headShadows and 1 or 0, mounted and 1 or 0 end
+  if request then return request, "Controller", selfShadowsOff and 0 or headShadows and 2 or 1, mounted and 1 or 0 end
 end
 local script = assert(loadfile("camera/gameplay.lua"))
 assert(script(gameplay)==1 and script(gameplay)==1)
@@ -238,6 +245,8 @@ assert(created == 0)
 step("Hero",1,5)
 assert(alive==6 and #hidden==6)
 local torso
+local copyGroup = 10000 + pawn.Mesh.ShadowGroupId
+local viewGroup = copyGroup + 10000
 for _, p in ipairs(pawn.all) do
   if p.copy then
     assert(p.Visibility and p.bRenderToonMainLight and p.LightingChannels.bChannel1)
@@ -248,8 +257,8 @@ for _, p in ipairs(pawn.all) do
       torso=p
       assert(p.after==pawn.Mesh and p.interval==0 and p.bUseAttachParentBound)
       assert(p.HiddenInSceneCapture and p.HiddenInReflectionAndSkyLightCapture and not p.bHiddenInGame)
-      assert(p.cut=="neck_01" and p.CastShadow and p.bSelfShadowOnly and not p.VisibleInRayTracing)
-      assert(p.ShadowGroupId==26 and p.bShadowGroupRoot and p.bCastInsetShadow)
+      assert(p.cut=="neck_01" and not p.CastShadow and not p.bSelfShadowOnly and not p.VisibleInRayTracing)
+      assert(p.ShadowGroupId==copyGroup and not p.bShadowGroupRoot and p.bCastInsetShadow)
       assert(p.SeqLightMatchTag=="HeroLight")
       assert(p.VLMLightingChannels.bChannel2 and not p.VLMLightingChannels.bChannel0)
       assert(p.bSingleSampleShadowFromStationaryLights and not p.bReceivesDecals)
@@ -258,7 +267,7 @@ for _, p in ipairs(pawn.all) do
       assert(p.CastShadow and p.VisibleInRayTracing and p.bRenderInMainPass and p.bRenderInDepthPass)
       assert(p.bHiddenInGame and p.bCastHiddenShadow and not p.bSelfShadowOnly)
       assert(not p.bExcludeFromLightAttachmentGroup)
-      assert(p.ShadowGroupId==26 and p.bCastInsetShadow and not p.bShadowGroupRoot)
+      assert(p.ShadowGroupId==copyGroup and p.bCastInsetShadow and p.bShadowGroupRoot==(p.parent==pawn.Mesh))
       assert(p.bAffectDynamicIndirectLighting and p.bAffectIndirectLightingWhileHidden)
       assert(not p.bRenderCustomDepth)
       assert(p.class=="static" or p.leader==p.parent)
@@ -274,36 +283,55 @@ end
 local other = hero("Other")
 -- Only the inset shadow changes. Every world caster stays complete.
 local function checkView(view, group)
-  assert(view.CastShadow and view.bSelfShadowOnly and view.bCastInsetShadow and not view.VisibleInRayTracing)
-  assert(view.ShadowGroupId==(headShadows and group or 0) and view.bExcludeFromLightAttachmentGroup==(not headShadows))
-  assert(view.bShadowGroupRoot==(headShadows and view.class=="pose"))
+  assert(not view.CastShadow and not view.bSelfShadowOnly)
+  assert(view.bCastInsetShadow and not view.VisibleInRayTracing)
+  assert(view.ShadowGroupId==(headShadows and group or viewGroup))
+  assert(not view.bExcludeFromLightAttachmentGroup)
+  assert(not view.bShadowGroupRoot)
+end
+-- A single "Surface" material covers both the coat and neck here.
+-- Following the live skeleton would leave the uncut neck in the inset
+-- and advance it independently when the leader finishes a later pose.
+local function checkBodyInset(p, body)
+  assert(p.parent.class=="pose" and p.parent.parent==body and p.ShadowGroupId==viewGroup and p.bShadowGroupRoot)
+  assert(p.class=="pose" and p.cut=="neck_01" and not p.leader, "uncut neck in body shadow")
+  assert(p.frame==body.frame and p.coatFrame==body.frame, "stale clothing shadow")
+  assert(p.interval==0 and p.bUseAttachParentBound and p.after==(body.LeaderPoseComponent or body))
 end
 local function checkWorld(p, body, group)
   assert(p.Visibility and p.CastShadow and p.bHiddenInGame and p.bCastHiddenShadow and not p.bSelfShadowOnly)
-  assert(p.VisibleInRayTracing and p.bAffectIndirectLightingWhileHidden and p.ShadowGroupId==group)
-  assert(p.bShadowGroupRoot==(p.parent==body and not headShadows))
+  if p.ShadowGroupId==viewGroup then
+    assert(not headShadows and p.bCastInsetShadow)
+    checkBodyInset(p,body)
+    assert(p.VisibleInRayTracing and p.bAffectIndirectLightingWhileHidden and p.bCastContactShadow)
+  else
+    assert(p.VisibleInRayTracing and p.bAffectIndirectLightingWhileHidden and p.ShadowGroupId==group)
+  end
+  assert(p.bShadowGroupRoot==(p.parent==body or p.class=="pose"))
 end
 local face, hair = pawn.avatar.Face, pawn.avatar.Hair
 hair.ForcedLOD = 2
 local function checkShadowMode()
-  checkView(torso,26)
+  checkView(torso,copyGroup)
   assert(not pawn.Mesh.bSelfShadowOnly and pawn.Mesh.CastShadow)
   assert(torso.bUseAttachParentBound and not torso.dead)
   local count = 0
   for _, p in ipairs(pawn.all) do
-    if p.copy and p.bHiddenInGame then
+    if p.copy and not p.dead and p.bHiddenInGame then
       count = count+1
-      checkWorld(p,pawn.Mesh,26)
-      if p.parent==pawn.Mesh then
-        assert(p.leader==pawn.Mesh and p.CastShadow~=torso.VisibleInRayTracing)
+      checkWorld(p,pawn.Mesh,copyGroup)
+      if p.parent==pawn.Mesh or p.class=="pose" then
+        assert(p.CastShadow~=torso.VisibleInRayTracing)
+        if p.ShadowGroupId==copyGroup then assert(p.leader==pawn.Mesh)
+        else assert(p.frame==torso.frame and p.coatFrame==torso.coatFrame) end
         assert(torso.cut=="neck_01" and torso.coatFrame==pawn.Mesh.frame)
       end
-      assert(p.bCastInsetShadow and p.bCastContactShadow and p.parent.CastShadow)
+      assert(p.bCastInsetShadow and p.bCastContactShadow and (p.class=="pose" or p.parent.CastShadow))
       assert(not p.bExcludeFromLightAttachmentGroup)
       if p.class~="static" then assert(p:GetForcedLOD()==(p.parent==hair and 2 or 0)) end
     end
   end
-  assert(count==5 and created==6 and face:GetForcedLOD()==0 and hair:GetForcedLOD()==2)
+  assert(count==(headShadows and 5 or 6) and alive==count+1 and face:GetForcedLOD()==0 and hair:GetForcedLOD()==2)
   assert(#hidden==6 and pawn.cap.ShadowGroupId==0 and not pawn.cap.bCastInsetShadow and not hair.bCastInsetShadow)
 end
 pawn.Mesh.bEnableUpdateRateOptimizations = true
@@ -323,9 +351,9 @@ for _,p in ipairs(pawn.all) do if not p.copy then p.ShadowGroupId=0 end end
 for _, enabled in ipairs({false,true}) do
   headShadows = enabled
   step("Hero",1,5,0.3)
-  checkView(torso,0)
+  checkView(torso,copyGroup)
   for _,p in ipairs(pawn.all) do
-    if p.copy and p.bHiddenInGame then checkWorld(p,pawn.Mesh,0) end
+    if p.copy and not p.dead and p.bHiddenInGame then checkWorld(p,pawn.Mesh,copyGroup) end
   end
 end
 for _,p in ipairs(pawn.all) do if not p.copy and p~=pawn.cap then p.ShadowGroupId=26 end end
@@ -342,10 +370,23 @@ assert(hairShadow.ShadowGroupId==72 and not hairShadow.bCastInsetShadow)
 pawn.cap.bExcludeFromLightAttachmentGroup, hair.ShadowGroupId = false, 26
 step("Hero",1,5,0.3)
 checkShadowMode()
--- Never cast a second world silhouette when the self-only flag is absent.
+-- Neither mode should require the optional self-only property. Each
+-- visible receiver needs a normal caster in its own group.
 torso.bSelfShadowOnly = nil
-step("Hero",1,5,0.3)
-assert(not torso.CastShadow and torso.bSelfShadowOnly==nil)
+for _, enabled in ipairs({true,false,true}) do
+  headShadows = enabled
+  step("Hero",1,5,0.3)
+  checkShadowMode()
+  local roots = 0
+  for _,p in ipairs(pawn.all) do
+    if p.copy and not p.dead and p.ShadowGroupId==torso.ShadowGroupId and p.bShadowGroupRoot then
+      assert(p.CastShadow and not p.bSelfShadowOnly and p.bCastInsetShadow)
+      assert(p.bHiddenInGame and (enabled and p.leader==pawn.Mesh or not enabled and p.class=="pose"))
+      roots = roots+1
+    end
+  end
+  assert(roots==1 and torso.bSelfShadowOnly==nil)
+end
 torso.bSelfShadowOnly = false
 step("Hero",1,5,0.3)
 checkShadowMode()
@@ -363,7 +404,7 @@ end
 hidden:Add(other.Mesh)
 pawn.avatar.Face.Visibility = false
 step("Hero",2,4,0.3)
-assert(alive==5 and not torso.dead and created==6)
+assert(alive==5 and not torso.dead)
 for i=1,10 do
   pawn.Mesh.frame=90+i
   pawn.avatar.Face.Visibility=i%2==1
@@ -399,14 +440,20 @@ for _, enabled in ipairs({false,true}) do
   assert(alive==0 and #hidden==2)
   parent = horse
   step("Hero",5,4,0.09)
-  assert(alive==5 and #hidden==6)
+  assert(alive==(enabled and 5 or 6) and #hidden==6)
+  parent = other
+  hidden:Remove(3)
+  step("Hero",7,4)
+  assert(#hidden==6)
+  parent = horse
+  step("Hero",5,4)
   for i=3,#hidden do assert(hidden[i]:GetOwner()==heroRider) end
   for _, p in ipairs(heroRider.all) do
     if p.copy and not p.dead and p.bHiddenInGame then
-      checkWorld(p,heroRider.Mesh,26)
-      if p.parent==heroRider.Mesh then assert(p.leader==heroRider.Mesh) end
+      checkWorld(p,heroRider.Mesh,copyGroup)
+      if p.parent==heroRider.Mesh and p.ShadowGroupId==copyGroup then assert(p.leader==heroRider.Mesh) end
     elseif p.copy and not p.dead and p.parent==heroRider.Mesh then
-      checkView(p,26)
+      checkView(p,copyGroup)
       assert(p.cut=="neck_01")
     end
   end
@@ -432,17 +479,17 @@ local function checkModularShadow()
   for _, p in ipairs(pawn.all) do
     if p.copy and p.Visibility and not p.dead then
       if p.bHiddenInGame then
-        checkWorld(p,pawn.Mesh,26)
-        if p.parent==pawn.Mesh then assert(p.leader==pawn.Mesh.LeaderPoseComponent) end
+        checkWorld(p,pawn.Mesh,copyGroup)
+        if p.parent==pawn.Mesh and p.ShadowGroupId==copyGroup then assert(p.leader==pawn.Mesh.LeaderPoseComponent) end
         casters = casters+1
       else
-        checkView(p,26)
+        checkView(p,copyGroup)
         assert(p.parent==pawn.Mesh and p.class=="pose" and p.cut=="neck_01")
         roots = roots+1
       end
     end
   end
-  assert(roots==1 and casters==5 and not pawn.Mesh.bShadowGroupRoot and pawn.Mesh.ShadowGroupId==0)
+  assert(roots==1 and casters==(headShadows and 5 or 6) and not pawn.Mesh.bShadowGroupRoot and pawn.Mesh.ShadowGroupId==0)
 end
 checkModularShadow()
 for _, enabled in ipairs({false,true}) do
@@ -470,6 +517,16 @@ fault=nil
 step("Next",1,5,1.1)
 step(nil,1,nil)
 assert(alive==0 and #pc.HiddenPrimitiveComponents==0)
+-- A failed inset setup during a live switch must undo the view exclusions
+-- and clean up both shadow groups before the next attempt.
+step("Next",1,5)
+headShadows, fault = false, "insetScale"
+step("Next",1,-4)
+assert(alive==0 and #pc.HiddenPrimitiveComponents==0)
+headShadows, fault = true, nil
+step("Next",1,5)
+checkModularShadow()
+step(nil,1,nil)
 -- A rejected weak reference and an already hidden head must survive cleanup.
 local exclusions = pc.HiddenPrimitiveComponents
 exclusions:Add(other.Mesh)
@@ -493,20 +550,66 @@ headShadows = false
 step("Login",1,5)
 local loginView
 for _, p in ipairs(pawn.all) do
-  if p.copy and p.bHiddenInGame then
-    checkWorld(p,pawn.Mesh,26)
-    assert(p.class=="static" or p.leader==p.parent)
+  if p.copy and not p.dead and p.bHiddenInGame then
+    checkWorld(p,pawn.Mesh,copyGroup)
+    if p.ShadowGroupId==copyGroup then assert(p.class=="static" or p.leader==p.parent) end
   elseif p.copy then loginView=p end
 end
-checkView(loginView,26)
-assert(alive==6 and loginView.cut=="neck_01" and #pc.HiddenPrimitiveComponents==5)
+checkView(loginView,copyGroup)
+assert(alive==7 and loginView.cut=="neck_01" and #pc.HiddenPrimitiveComponents==5)
 step("Login",1,5,0.3)
 headShadows = true
 step("Login",1,5)
-checkView(loginView,26)
+checkView(loginView,copyGroup)
 assert(alive==6 and not loginView.dead)
 step(nil,1,nil)
 assert(alive==0 and #pc.HiddenPrimitiveComponents==0)
+-- A camera gap holds the local head exclusion briefly. Explicit switches
+-- restore the native meshes and reuse the whole set on rapid re-entry.
+step("Login",1,5)
+local warm=created
+step(1,5,5,0.016)
+step("Login",5,5)
+assert(#pc.HiddenPrimitiveComponents==5 and created==warm)
+pc.HiddenPrimitiveComponents:Remove(1)
+step("Login",5,5)
+assert(#pc.HiddenPrimitiveComponents==5)
+for i=1,16 do
+  step(0,1,0)
+  assert(#pc.HiddenPrimitiveComponents==0 and pawn.Mesh.interval==.05)
+  for _,p in ipairs(pawn.all) do
+    if p.copy and not p.dead then assert(not p.Visibility and not p.CastShadow) end
+  end
+  step("Login",1,5)
+  assert(created==warm and #pc.HiddenPrimitiveComponents==5)
+end
+step(0,1,0)
+step(0,1,0,3.1)
+assert(alive==0)
+step("Login",1,5)
+step(1,1,0,0.21)
+assert(alive==0 and #pc.HiddenPrimitiveComponents==0)
+step(nil,1,nil)
+-- Rapid FPV/TPV cycling must never give a temporary root the native ID.
+for i=1,12 do
+  headShadows = i%2==0
+  step("Login",1,5)
+  local root
+  for _,p in ipairs(pawn.all) do
+    if p.copy and not p.dead and p.bShadowGroupRoot and p.bHiddenInGame and p.ShadowGroupId==copyGroup then
+      assert(not root and p.parent==pawn.Mesh and p.bHiddenInGame and not p.bSelfShadowOnly)
+      assert(p.ShadowGroupId~=pawn.Mesh.ShadowGroupId)
+      root=p
+    end
+  end
+  headShadows = not headShadows
+  step("Login",1,5)
+  assert(root and root.bShadowGroupRoot and not root.dead and root.CastShadow)
+  step(nil,1,nil)
+  assert(root.dead and alive==0 and #pc.HiddenPrimitiveComponents==0)
+  assert(pawn.Mesh.bShadowGroupRoot and pawn.Mesh.CastShadow and pawn.Mesh.ShadowGroupId==26)
+end
+headShadows = true
 -- Reject an unsupported leader before entering native code, even when
 -- the game supplies one. A failed initialization must clean up.
 pawn.avatar.Hair.LeaderPoseComponent=pawn:part("Invalid","pose")
@@ -572,7 +675,7 @@ assert(not panel:IsMaterialSectionShown(0,0) and not panel:IsMaterialSectionShow
 assert(panel:IsMaterialSectionShown(1,0) and panel:IsMaterialSectionShown(2,0))
 assert(not panel:IsMaterialSectionShown(0,1) and panel:IsMaterialSectionShown(1,1))
 assert(view.Visibility and view.cut=="neck_01" and shadow.leader==body)
-assert(view.bShadowGroupRoot and not panel.bShadowGroupRoot and not shadow.bShadowGroupRoot)
+assert(not view.bShadowGroupRoot and not panel.bShadowGroupRoot and shadow.bShadowGroupRoot)
 assert(view.after==body and view.interval==0 and view.bUseAttachParentBound)
 assert(view:IsMaterialSectionShown(4,0) and view:IsMaterialSectionShown(5,0))
 assert(not view:IsMaterialSectionShown(2,0) and shadow:IsMaterialSectionShown(2,0))
@@ -586,15 +689,16 @@ body.SeqLightMatchTag = "CoatLight"
 body.VLMLightingChannels = {bChannel0=true,bChannel1=true,bChannel2=false}
 body.bRenderCustomDepth, body.bReceivesDecals = false, true
 hair.ShadowGroupId, hair.CustomDepthStencilValue = 41, 96
+hair.CastShadow, hair.bCastContactShadow = false, false
 body.sections[0][1]=true
 body.OverlayMaterial, body.TriggerConditionalMask = nil, false
 body.CustomPrimitiveDataInternal.Data = array({1})
 step("Coat",1,8,0.3)
-assert(not view.dead and shadow.ShadowGroupId==55 and view.ForcedLOD==2)
-assert(view.ShadowGroupId==55 and not view.bRenderCustomDepth and view.bReceivesDecals)
+assert(not view.dead and shadow.ShadowGroupId==copyGroup and view.ForcedLOD==2)
+assert(view.ShadowGroupId==copyGroup and not view.bRenderCustomDepth and view.bReceivesDecals)
 assert(view.SeqLightMatchTag=="CoatLight")
 assert(view.VLMLightingChannels.bChannel1 and not view.VLMLightingChannels.bChannel2)
-assert(panel.ShadowGroupId==41 and panel.bRenderCustomDepth and panel.CustomDepthStencilValue==96)
+assert(panel.ShadowGroupId==copyGroup and panel.bRenderCustomDepth and panel.CustomDepthStencilValue==96)
 assert(view:IsMaterialSectionShown(1,0) and not view:IsMaterialSectionShown(1,1))
 assert(not view:IsMaterialSectionShown(2,1) and body:IsMaterialSectionShown(2,1))
 assert(not view.OverlayMaterial and not view.TriggerConditionalMask)
@@ -604,15 +708,48 @@ step("Coat",1,8)
 assert(shadow.ForcedLOD==2 and view.SeqLightMatchTag=="CoatLight")
 local coatShadow
 for _, p in ipairs(pawn.all) do
-  if p.copy and p.bHiddenInGame and p.parent==hair then coatShadow=p end
+  if p.copy and p.bHiddenInGame and p.parent==hair and p.ShadowGroupId==41 then coatShadow=p end
 end
 for _, enabled in ipairs({false,true,false,true}) do
   headShadows = enabled
   step("Coat",1,8)
   checkWorld(coatShadow,body,41)
-  checkWorld(shadow,body,55)
-  checkView(view,55)
-  checkView(panel,41)
+  checkWorld(shadow,body,copyGroup)
+  checkView(view,copyGroup)
+  checkView(panel,copyGroup)
+  assert(view.ShadowGroupId==panel.ShadowGroupId and panel.bCastContactShadow==body.bCastContactShadow)
+  assert(not hair.CastShadow and not hair.bCastContactShadow)
+  if not enabled then
+    assert(view.ShadowGroupId~=shadow.ShadowGroupId)
+    assert(not view.bShadowGroupRoot and not panel.bShadowGroupRoot and shadow.bShadowGroupRoot)
+    local found = 0
+    for _,p in ipairs(pawn.all) do
+      if not p.dead and p.bHiddenInGame and p.ShadowGroupId==viewGroup then
+        assert(p.CastShadow and p.bCastHiddenShadow)
+        if p.class=="pose" then
+          checkBodyInset(p,body)
+        else
+          assert(p.leader==panel.leader and p.bUseAttachParentBound==panel.bUseAttachParentBound)
+        end
+        assert(p.VisibleInRayTracing and p.bAffectDynamicIndirectLighting and p.bAffectIndirectLightingWhileHidden)
+        assert(p.bCastContactShadow==p.parent.bCastContactShadow)
+        found=found+1
+        for lod=0,1 do
+          if p.class=="pose" then
+            assert(p.bShadowGroupRoot)
+            for _,i in ipairs({2,6,7,8}) do assert(not p:IsMaterialSectionShown(i,lod)) end
+            for _,i in ipairs({0,3,4,5}) do assert(p:IsMaterialSectionShown(i,lod)) end
+          else
+            assert(p.parent==hair and not p.bShadowGroupRoot)
+            for i=0,3 do assert(p:IsMaterialSectionShown(i,lod)==panel:IsMaterialSectionShown(i,lod)) end
+          end
+        end
+      end
+    end
+    assert(found==2)
+  end
+  assert(view.bRenderToonMainLight==body.bRenderToonMainLight and view.SeqLightMatchTag==body.SeqLightMatchTag)
+  assert(view:GetMaterial(0)==body:GetMaterial(0) and view.bCastContactShadow==body.bCastContactShadow)
   assert(shadow.leader==body and view.cut=="neck_01")
   for lod=0,1 do
     assert(not view:IsMaterialSectionShown(2,lod))
@@ -628,6 +765,62 @@ for _, enabled in ipairs({false,true,false,true}) do
     for _, i in ipairs({0,3,4,5}) do assert(shadow:IsMaterialSectionShown(i,lod)) end
   end
 end
+-- Off removes the filtered casters without changing the visible meshes'
+-- lighting, materials or group membership from Body and clothing.
+for _,mode in ipairs({0,1,0,2,1,2,0,2}) do
+  selfShadowsOff, headShadows = mode==0, mode==2
+  step("Coat",1,8)
+  checkWorld(shadow,body,copyGroup)
+  checkWorld(coatShadow,body,41)
+  local insets = 0
+  for _,p in ipairs(pawn.all) do
+    if not p.dead and p.bHiddenInGame and p.ShadowGroupId==viewGroup then
+      assert(p.VisibleInRayTracing and p.bAffectDynamicIndirectLighting and p.bAffectIndirectLightingWhileHidden)
+      assert(p.bCastContactShadow==p.parent.bCastContactShadow and p.bCastHiddenShadow and p.CastShadow)
+      insets=insets+1
+    end
+  end
+  assert(insets==(mode==1 and 2 or 0))
+  for _,receiver in ipairs({view,panel}) do
+    checkView(receiver,copyGroup)
+    assert(receiver.bCastContactShadow==body.bCastContactShadow)
+    local source = receiver.parent
+    assert(receiver:GetMaterial(0)==source:GetMaterial(0) and receiver.OverlayMaterial==source.OverlayMaterial)
+    assert(receiver.bRenderToonMainLight==source.bRenderToonMainLight and receiver.SeqLightMatchTag==source.SeqLightMatchTag)
+    for _,channel in ipairs({"bChannel0","bChannel1","bChannel2"}) do
+      assert(receiver.LightingChannels[channel]==source.LightingChannels[channel])
+      assert(receiver.VLMLightingChannels[channel]==source.VLMLightingChannels[channel])
+    end
+  end
+end
+-- Exercise both fast ticks and discovery ticks. The animated coat root
+-- must be restored on both copies, including the first frame after a switch.
+headShadows=false
+local inset
+for i=1,75 do
+  body.frame=i
+  step("Coat",1,8,1/60)
+  for _,p in ipairs(pawn.all) do
+    if not p.dead and p.bHiddenInGame and p.ShadowGroupId==viewGroup and p.class=="pose" then
+      assert(not inset or inset==p)
+      inset=p
+    end
+  end
+  checkBodyInset(inset,body)
+  assert(inset.frame==view.frame and inset.coatFrame==view.coatFrame and inset.ForcedLOD==view.ForcedLOD)
+  assert(shadow.leader==body and not shadow.cut)
+  body.frame=i+1
+  assert(inset.frame==i and view.frame==i)
+end
+-- Native casting can be disabled while the game uses a separate caster.
+body.CastShadow = false
+headShadows = false
+step("Coat",1,8)
+checkView(view,copyGroup)
+checkView(panel,copyGroup)
+assert(not body.CastShadow and shadow.CastShadow)
+body.CastShadow, headShadows = true, true
+step("Coat",1,8)
 -- If the game resets the component flags, replace the unsafe shadow copy.
 shadow.bHiddenInGame = false
 step("Coat",1,8,0.3)

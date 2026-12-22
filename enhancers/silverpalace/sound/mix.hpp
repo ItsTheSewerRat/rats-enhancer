@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 #pragma once
-#include "routes.hpp"
+#include "channels.hpp"
 #include <algorithm>
 #include <cmath>
 #include <locale>
@@ -12,16 +12,22 @@ namespace silverpalace::sound {
 // Public Wwise API exported by the client itself. Never load a second sound engine.
 struct Engine {
     static constexpr int success = 1;
+    ChannelApi channels;
     bool (*initialized)() = nullptr;
     int (*state)(uint32_t, uint32_t*) = nullptr;
     int (*set_actor_effect)(uint32_t, uint32_t, uint32_t) = nullptr;
     int (*set_effect)(uint32_t, uint32_t, uint32_t) = nullptr;
+    int (*set_rtpc)(Id,float,uint64_t,int,int,bool) = nullptr;
+    int (*reset_rtpc)(Id,uint64_t,int,int,bool) = nullptr;
 
     int (*positioning)(uint32_t, void*) = nullptr;
     uint32_t (*post)(uint32_t, uint64_t, uint32_t, void*, void*, uint32_t, void*, uint32_t) = nullptr;
     int (*load)(const void*, uint32_t, uint32_t*) = nullptr;
     int (*unload)(uint32_t, const void*, uint32_t) = nullptr;
     template<class Resolve> void Bind(Resolve resolve) {
+        channels.Bind(resolve);
+        set_rtpc=std::bit_cast<decltype(set_rtpc)>(resolve("?SetRTPCValue@SoundEngine@AK@@YA?AW4AKRESULT@@IM_KHW4AkCurveInterpolation@@_N@Z"));
+        reset_rtpc=std::bit_cast<decltype(reset_rtpc)>(resolve("?ResetRTPCValue@SoundEngine@AK@@YA?AW4AKRESULT@@I_KHW4AkCurveInterpolation@@_N@Z"));
         positioning = std::bit_cast<decltype(positioning)>(resolve("?GetPositioningInfo@Query@SoundEngine@AK@@YA?AW4AKRESULT@@IAEAUAkPositioningInfo@@@Z"));
         post = std::bit_cast<decltype(post)>(resolve("?PostEvent@SoundEngine@AK@@YAII_KIP6AXW4AkCallbackType@@PEAUAkCallbackInfo@@@ZPEAXIPEAUAkExternalSourceInfo@@I@Z"));
         load = std::bit_cast<decltype(load)>(resolve("?LoadBankMemoryCopy@SoundEngine@AK@@YA?AW4AKRESULT@@PEBXIAEAI@Z"));
@@ -66,13 +72,16 @@ struct Mix {
     BankSettings init;
     Overrides routes;
     bool keep_curves = false;
+    ChannelSettings channels;
+    std::map<Id,int> centers;
     bool operator==(const Mix&) const = default;
 
     std::string Encode() const {
         std::ostringstream stream;
         stream.imbue(std::locale::classic());
         stream.precision(9);
-        stream << "v7 " << init.bypass << ' ' << init.threshold_override << ' ' << init.threshold
+        const bool routing=channels!=ChannelSettings{} || !centers.empty();
+        stream << (!centers.empty() ? "v9 " : routing ? "v8 " : "v7 ") << init.bypass << ' ' << init.threshold_override << ' ' << init.threshold
                << ' ' << init.ratio << ' ' << init.release << ' ' << init.health_low << ' ' << init.health_high
                << ' ' << init.focus_low << ' ' << init.focus_gain;
         stream << ' ' << routes.levels.size();
@@ -95,6 +104,14 @@ struct Mix {
             }
         }
         stream << ' ' << keep_curves;
+        if (routing) {
+            stream << ' ' << channels.dialogue << ' ' << channels.movie;
+            for (int level:channels.volume) stream << ' ' << level;
+        }
+        if (!centers.empty()) {
+            stream << ' ' << centers.size();
+            for (const auto& [id,percent]:centers) stream << ' ' << id << ' ' << percent;
+        }
         return stream.str();
     }
     bool Decode(const std::string& text);
@@ -167,7 +184,7 @@ inline bool Mix::Decode(const std::string& text) {
     const auto read = [&](auto& value, float lo, float hi) {
         return (stream >> value) && value >= lo && value <= hi;
     };
-    if (!(stream >> version) || version.size()!=2 || version[0]!='v' || version[1]<'1' || version[1]>'7') return false;
+    if (!(stream >> version) || version.size()!=2 || version[0]!='v' || version[1]<'1' || version[1]>'9') return false;
     const int format=version[1]-'0';
     Mix result;
     Legacy m;
@@ -256,6 +273,20 @@ inline bool Mix::Decode(const std::string& text) {
         }
     }
     if (format>=5 && !(stream>>result.keep_curves)) return false;
+    if (format>=8) {
+        if (!read(result.channels.dialogue,0,100) || !read(result.channels.movie,0,100)) return false;
+        for (auto& level:result.channels.volume) if (!read(level,0,100)) return false;
+    }
+    if (format>=9) {
+        size_t count;
+        if (!(stream>>count) || count>100000) return false;
+        for (size_t i=0;i<count;++i) {
+            Id id;
+            int percent;
+            if (!(stream>>id) || !id || !read(percent,0,100) || !result.centers.emplace(id,percent).second)
+                return false;
+        }
+    }
     if (!(stream>>std::ws).eof()) return false;
     *this=std::move(result);
     return true;

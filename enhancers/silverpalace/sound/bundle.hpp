@@ -4,22 +4,33 @@
 #include "routing_cache.hpp"
 #include <memory>
 #include <charconv>
+#include <cstring>
+#include <stb_image.h>
 
 extern "C" IMAGE_DOS_HEADER __ImageBase;
 
 namespace silverpalace::sound {
 struct Bundle {
-    static Bytes Resource(unsigned id) {
+    static std::vector<uint8_t> Resource(unsigned id) {
         const auto module=reinterpret_cast<HMODULE>(&__ImageBase);
         const auto info=FindResourceW(module,MAKEINTRESOURCEW(id),MAKEINTRESOURCEW(10));
         if (!info) return {};
         const auto data=LoadResource(module,info);
         if (!data) return {};
-        return {static_cast<const uint8_t*>(LockResource(data)),SizeofResource(module,info)};
+        const auto* packed=static_cast<const char*>(LockResource(data));
+        const auto size=SizeofResource(module,info);
+        if (!packed || size<=4 || size>INT_MAX) return {};
+        uint32_t bytes;
+        std::memcpy(&bytes,packed,sizeof(bytes));
+        if (!bytes || bytes>16*1024*1024) return {};
+        std::vector<uint8_t> result(bytes);
+        if (stbi_zlib_decode_buffer(reinterpret_cast<char*>(result.data()),int(bytes),
+                                    packed+4,int(size)-4)!=int(bytes)) return {};
+        return result;
     }
     static Bytes Routing() {
-        const auto data=Resource(301);
-        return RoutingCache::Valid(data) ? data : Bytes{};
+        static const auto data=Resource(301);
+        return RoutingCache::Valid(data) ? Bytes(data) : Bytes{};
     }
     // Only a preview. Cached IDs never make an object eligible for playback edits.
     static const std::map<Id,Node>& Filters() {

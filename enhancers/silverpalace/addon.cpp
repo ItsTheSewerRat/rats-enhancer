@@ -27,11 +27,13 @@
 #include <mutex>
 #include <optional>
 #include <sstream>
+#include <map>
 #include <set>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+#include "cvars/alteria.hpp"
 #include "cvars/console.hpp"
 #include "cvars/browser.hpp"
 #include "cvars/ownership.hpp"
@@ -41,6 +43,9 @@
 #include "hdr/photo_watch.hpp"
 #include "menu/controller.hpp"
 #include "ui/capture.hpp"
+#include "ui/local_typeface.hpp"
+#include "ui/thin_font.hpp"
+#include "ui/font_names.hpp"
 #include "camera/fade.hpp"
 #include "camera/third_person.hpp"
 #include "sound/preset.hpp"
@@ -70,6 +75,7 @@ const char* Items(const char* text) { return text; }
 #include "hdr/photo_mode.inl"
 #include "dispatch.inl"
 #include "menu/editor.inl"
+#include "ui/dpad.inl"
 #include "menu/camera.inl"
 #include "menu/dialogue.inl"
 #include "menu/sound.inl"
@@ -135,7 +141,10 @@ void Init(reshade::api::effect_runtime* runtime) {
         rats::config::Get(kConfigSection, "CVar.EditorEnabled", enabled);
         editor_enabled.store(enabled);
         LoadCVars();
+        for (auto& row : console_graphics_settings) alteria_controls::Upgrade(&row);
         LoadDialogueSettings();
+        rats::config::Get(kConfigSection, auto_key, auto_presets);
+        alteria::Refresh(auto_presets);
         LoadUISettings();
         for (auto& feature : features) {
             rats::config::Get(kConfigSection, feature.shortcut_key.c_str(), feature.chord);
@@ -183,7 +192,10 @@ void Destroy(reshade::api::effect_runtime* runtime) {
         hotkey_capture.Cancel();
         widget_controls::input_allowed.store(false);
     }
-    if (active_runtimes.empty()) sound_controls::Restore();
+    if (active_runtimes.empty()) {
+        dpad::menu.Reset();
+        sound_controls::Restore();
+    }
     runtime_active.store(!active_runtimes.empty());
     dialogue::active = !active_runtimes.empty();
     if (active_runtimes.empty()) cvar_pending = true;
@@ -194,10 +206,14 @@ void Present(reshade::api::effect_runtime* runtime) {
     {
         const std::unique_lock lock(probe::callback_mutex, std::try_to_lock);
         if (!lock.owns_lock()) return;
+        game_fonts::Poll();
+        if (framegen::warming && runtime == shortcut_runtime.load() && framegen::warm_frames < framegen::required_frames)
+            ++framegen::warm_frames;
         InitializeRuntime();
         windowed::Install();
+        menu_input::Install();
         static const char* last_dialogue_status = nullptr;
-        const auto dialogue_status = dialogue::milliseconds.load() ? dialogue::status.load() : nullptr;
+        const auto dialogue_status = dialogue::Requested() ? dialogue::status.load() : nullptr;
         if (dialogue_status != last_dialogue_status) {
             if (dialogue_status) lines.emplace_back(std::string("Dialogue: ") + dialogue_status);
             last_dialogue_status = dialogue_status;

@@ -238,6 +238,57 @@ public:
     // Reuse the validated reflection tables for bounded hierarchy refreshes.
     // These functions never enumerate GUObjectArray again or invoke game code.
     void BeginWidgetRead() { calls_ = bytes_ = 0; exhausted_ = false; CheckArray(array_address_); CheckPool(pool_address_); }
+    // The font callback can run outside the HUD scan. Borrow only its
+    // validated lookup roots, never a widget, cursor or session lifetime.
+    bool BindTextLayout(const Session& source) {
+        if (!source.MainWidget() || source.image_ != image_ ||
+            !CheckPair(source.array_address_, source.pool_address_, source.case_names_)) return false;
+        super_offset_ = source.super_offset_;
+        return true;
+    }
+
+    uintptr_t TextLayoutWidget(uintptr_t handle, uintptr_t outer_handle, int32_t height_offset,
+                               int32_t snap_offset = 0, int32_t wrap_offset = 0) {
+        // The font reader spans page opens. Start a fresh batch before
+        // reading either handle, since an exhausted Read rejects both.
+        if (BatchFull()) BeginWidgetRead();
+        // UnLua stores a UObject reference in each userdata. Accept only a
+        // live instance with the same live outer and the native layout fields.
+        uintptr_t address = 0, outer = 0;
+        Object widget{}, parent{};
+        if (!Pointer(handle) || !Pointer(outer_handle) || !Value(handle, &address) || !Value(outer_handle, &outer)
+            || !Pointer(address) || !Pointer(outer)) return 0;
+        // A newly opened view can grow the array between style edits.
+        int32_t index = 0;
+        if (!Value(address + 12, &index)) return 0;
+        if (index >= array_.count) BeginWidgetRead();
+        if (!Live(address, &widget) || (widget.flags & 0x30) || widget.outer != outer || !Live(outer, &parent)) return 0;
+        const auto& fields = Properties(widget.type);
+        const auto height = fields.find("LineHeightPercentage"), bottom = fields.find("ApplyLineHeightToBottomLine");
+        if (height == fields.end() || bottom == fields.end() || height->second.type != "FloatProperty"
+            || height->second.offset != height_offset || height->second.size != sizeof(float)
+            || bottom->second.type != "BoolProperty" || height->second.owner != bottom->second.owner
+            || Path(height->second.owner) != "/Script/UMG.TextLayoutWidget") return 0;
+        if (wrap_offset) {
+            const auto wrap = fields.find("WrapTextAt");
+            float current = 0.f;
+            if (wrap == fields.end() || wrap->second.owner != height->second.owner
+                || wrap->second.type != "FloatProperty" || wrap->second.size != sizeof(float)
+                || wrap->second.offset != wrap_offset || wrap_offset != height_offset - 20
+                || !Value(address+wrap_offset, &current) || !std::isfinite(current) || current < 0.f || current > 32768.f)
+                return 0;
+        }
+        if (snap_offset) {
+            const auto snap = fields.find("PixelSnapping"), opacity = fields.find("RenderOpacity");
+            uint8_t current = 0;
+            if (snap == fields.end() || opacity == fields.end() || snap->second.type != "EnumProperty"
+                || snap->second.size != 1 || snap->second.offset != snap_offset || opacity->second.type != "FloatProperty"
+                || opacity->second.size != 4 || opacity->second.offset+4 != snap_offset
+                || snap->second.owner != opacity->second.owner || Path(snap->second.owner) != "/Script/UMG.Widget"
+                || !Value(address+snap_offset, &current) || current > 2) return 0;
+        }
+        return address;
+    }
     std::optional<WidgetNode> DescribeWidget(const RootBinding& root, uintptr_t address, uintptr_t parent, const std::vector<Edge>& edges) {
         Object object{}; Slot slot{};
         if (!Live(address, &object) || !IsA(object.type, native_["Widget"]) || (object.flags & (0x10 | 0x20))
@@ -502,7 +553,7 @@ public:
             case Stage::Hierarchy: CaptureWidget(); break;
             case Stage::Done: return;
             }
-        } while (!Done() && !exhausted_ && calls_ < 16384 && bytes_ < 4 * 1024 * 1024
+        } while (!Done() && !BatchFull()
                  && Clock::now() - start < budget);
         scan_time_ += Clock::now() - start;
         // The hard read guards also protect callers outside Step. Never
@@ -529,6 +580,7 @@ private:
     std::vector<Identity> photo_objects_;
     Identity camera_{}, dither_function_{};
     unsigned camera_count_ = 0, dither_count_ = 0;
+    friend struct FontNames;
     friend struct silverpalace::camera::PlayerView;
     friend struct silverpalace::camera::StateModifier;
     friend struct silverpalace::camera::MeshDither;
@@ -601,6 +653,7 @@ private:
     std::chrono::steady_clock::duration scan_time_{};
     static constexpr size_t max_reads = 2000000;
     static constexpr size_t max_bytes = 256 * 1024 * 1024;
+    bool BatchFull() const { return exhausted_ || calls_ >= 16384 || bytes_ >= 4 * 1024 * 1024; }
 
     bool Read(uintptr_t address, void* output, size_t size) {
         if (address < 0x10000 || address >= 0x0000800000000000ull || size > 0x0000800000000000ull - address) return false;

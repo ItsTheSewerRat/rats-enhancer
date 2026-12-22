@@ -18,18 +18,49 @@ const wchar_t* Switch(int mode) {
 
 // Game thread under callback_mutex. Never retain a callable binding across ticks.
 constexpr wchar_t retain_key[] = L"r.Streamline.DLSSG.RetainResourcesWhenOff";
-ConsoleGraphicsSetting pause, retain;
+constexpr wchar_t tag_key[] = L"r.Streamline.ForceTagging";
+ConsoleGraphicsSetting pause, retain, tags;
+bool warming = false, warm_requested = false;
+constexpr unsigned required_frames = 4;
+unsigned warm_frames = 0;
 int provider = 0;
 
 bool Owns(const wchar_t* name) {
     return (pause.owned && !_wcsicmp(name, Switch(provider))) ||
-           (retain.owned && !_wcsicmp(name, retain_key));
+           (retain.owned && !_wcsicmp(name, retain_key)) ||
+           (tags.owned && !_wcsicmp(name, tag_key));
 }
 int requested = 0;
 ULONGLONG retry = 0;
 
-bool Due(int mode, ULONGLONG now) {
-    return requested != mode || (provider && now >= retry);
+// Ignore transient input groups while opening, closing or replacing a menu.
+// Only the game thread consumes samples. Explicit disable and stale data bypass the wait.
+int StableMode(int sample, ULONGLONG now, bool live) {
+    static int candidate = 0;
+    static ULONGLONG since = 0;
+    warm_requested = false;
+    if (!live) {
+        candidate = 0;
+        return 0;
+    }
+    if (sample != candidate) {
+        candidate = sample;
+        since = now;
+    }
+    const auto elapsed = now - since;
+    // A menu exit can stall rendering. Count actual primary-runtime frames
+    // with tagging enabled instead of assuming elapsed time implies progress.
+    if (!sample && provider == 2 && pause.owned && elapsed < 500 &&
+        (elapsed < 100 || !warming || warm_frames < required_frames)) {
+        warm_requested = true;
+        return 2;
+    }
+    return elapsed >= (sample ? 50u : 100u) ? sample : requested;
+}
+
+bool Due(int mode, ULONGLONG now, bool live = false) {
+    return warming != (live && warm_requested) || requested != mode || (provider && now >= retry) ||
+           (!provider && (retain.owned || tags.owned) && (!live || now >= retry));
 }
 
 void Override(ConsoleGraphicsSetting& setting, const console::Variable& binding, bool apply) {
@@ -39,37 +70,49 @@ void Override(ConsoleGraphicsSetting& setting, const console::Variable& binding,
         [&](auto priority) { console::Unset(binding, priority); }, binding.unsetter != 0);
 }
 
-// Older Streamline builds may lack this switch. Never make pausing depend on it.
-void RetainResources(bool apply) {
-    const auto address = console::Find(retain_key);
-    if (address && retain.variable && address != retain.variable) retain = {};
-    if (!apply && !retain.owned) return;
+// These optional switches must never prevent pausing on older builds.
+void StreamlineFlag(ConsoleGraphicsSetting& setting, const wchar_t* name, bool apply) {
+    if (!apply && !setting.owned) return;
+    const auto address = console::Find(name);
+    if (address && setting.variable && address != setting.variable) setting = {};
+    if (!apply && !setting.owned) return;
     console::Variable binding;
     if (console::Bind(address, &binding, true) ||
         (binding.kind != console::Kind::Boolean && binding.kind != console::Kind::Integer)) return;
-    if (apply && !retain.owned) {
+    if (apply && !setting.owned) {
         double value{};
         uint32_t flags{};
         if (!console::ReadValue(binding, &value, &flags) || value != 0) return;
-        retain.variable = address;
-        retain.value_valid = true;
-        retain.value = 1;
+        setting.variable = address;
+        setting.value_valid = true;
+        setting.value = 1;
     }
-    Override(retain, binding, apply);
+    Override(setting, binding, apply);
 }
 
-void Tick(int mode, ULONGLONG now) {
-    if (!Due(mode, now)) return;
+void Tick(int mode, ULONGLONG now, bool live = false) {
+    if (!Due(mode, now, live)) return;
+    const bool start = live && warm_requested && !warming;
+    warming = live && warm_requested;
+    if (start) {
+        StreamlineFlag(tags, tag_key, true);
+        warm_frames = 0;
+    }
+    // Cancel a pending resume if another menu takes over. On a real resume,
+    // keep the tags through the first generated frames alongside retention.
+    if (!warming && (!live || mode || !pause.owned))
+        StreamlineFlag(tags, tag_key, false);
+    if (mode && mode == requested && now < retry) return;
     requested = mode;
-    if (retain.owned && !pause.owned) {
-        RetainResources(false);
+    if (retain.owned && !pause.owned && (provider || mode != 2)) {
+        StreamlineFlag(retain, retain_key, false);
         if (retain.owned) { retry = now + 500; return; }
     }
     if (provider != mode && !pause.owned) {
         pause = {};
         provider = mode;
     }
-    if (!provider) return;
+    if (!provider) { retry = now + 500; return; }
     retry = now + 500;
     const auto* name = Switch(provider);
     if (!name) { pause.status = "Waiting for the frame generation provider"; return; }
@@ -97,10 +140,18 @@ void Tick(int mode, ULONGLONG now) {
         pause.value_valid = true;
         pause.value = 0;
         // Set the retention flag before the game sees the off transition.
-        if (provider == 2) RetainResources(true);
+        if (provider == 2) StreamlineFlag(retain, retain_key, true);
     }
+    const bool resuming = live && !mode && pause.owned && (retain.owned || tags.owned);
     Override(pause, binding, apply);
-    if (!pause.owned && retain.owned) RetainResources(false);
+    // Let the render thread consume the restored DLSS mode before dropping
+    // retention. Reopening a menu within the 500 ms retry window reuses it.
+    if (resuming && !pause.owned && pause.current > 0) {
+        provider = 0;
+        return;
+    }
+    if (!pause.owned && tags.owned) StreamlineFlag(tags, tag_key, false);
+    if (!pause.owned && retain.owned) StreamlineFlag(retain, retain_key, false);
     if (!apply && !pause.owned && !retain.owned) {
         provider = requested = 0;
     }

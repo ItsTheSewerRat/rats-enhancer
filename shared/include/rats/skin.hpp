@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <string>
 #include <string_view>
 
 namespace rats::ui::skin {
@@ -100,6 +101,30 @@ inline void RowLabel(const char* label, const Label& text, bool stacked) {
     ImGui::Dummy({text.width,h});
     if (ImGui::IsItemVisible())
         text.Draw(p.x,p.y + h*.5f,ImGui::GetColorU32(ImGuiCol_Text));
+}
+
+// Measure with the same lettering as RowLabel. Only shorten the display copy.
+inline void FittedRowLabel(const char* label, float width) {
+    const float em = ImGui::GetFontSize();
+    const auto fits = [width](const char* value, const Label& text) {
+        return (text.width > 0 ? text.width : ImGui::CalcTextSize(value).x) <= width;
+    };
+    const Label full(label, false, em);
+    if (fits(label, full)) return RowLabel(label, full, false);
+    std::string display;
+    size_t lo = 0, hi = std::strlen(label);
+    while (lo < hi) {
+        size_t end = lo + (hi - lo + 1) / 2;
+        while ((static_cast<unsigned char>(label[end]) & 0xc0) == 0x80) ++end;
+        display.assign(label, end).append("...");
+        if (fits(display.c_str(), Label(display.c_str(), false, em))) lo = end;
+        else {
+            hi = end - 1;
+            while (hi > lo && (static_cast<unsigned char>(label[hi]) & 0xc0) == 0x80) --hi;
+        }
+    }
+    display.assign(label, lo).append("...");
+    RowLabel(display.c_str(), Label(display.c_str(), false, em), false);
 }
 
 inline void Diamond(ImDrawList* list, float x, float y, float r, ImU32 color) {
@@ -471,6 +496,23 @@ inline void SettingRow(float height = 0.f, float width = 0.f) {
     Background(hover && (!current->sprites[Row] || current->sprites[HoverRow]) ? HoverRow : Row, size);
 }
 
+// Keep short setting names aligned. Give the input its own line in a narrow dock.
+inline void SettingLabel(const char* label, float min_input_em = 12.f) {
+    const float em = ImGui::GetFontSize(), width = ImGui::GetContentRegionAvail().x;
+    const Label text(label, false, em);
+    const float name = text.width > 0 ? text.width : ImGui::CalcTextSize(label).x;
+    const float offset = std::max(width * .32f, name + ImGui::GetStyle().ItemSpacing.x);
+    const float x = ImGui::GetCursorPosX();
+    const bool stacked = width < offset + min_input_em * em;
+    if (!stacked) {
+        SettingRow();
+        ImGui::AlignTextToFramePadding();
+    }
+    RowLabel(label, text, stacked);
+    if (!stacked) ImGui::SameLine(x + offset);
+    ImGui::SetNextItemWidth(-1.f);
+}
+
 inline void Header() {
     if (!current) return;
     const float h = ImGui::GetFrameHeight() * 1.65f;
@@ -740,6 +782,23 @@ inline bool ComboOption(const char* label, bool selected) {
         if (selected) list->AddCircleFilled(dot,h*.075f,color);
     }
     return clicked;
+}
+
+inline bool Combo(const char* id, int* selected, const char* const* items, int count) {
+    bool changed = false;
+    if (BeginCombo(id, *selected < 0 || *selected >= count ? "" : items[*selected])) {
+        for (int i = 0; i < count; ++i) {
+            ImGui::PushID(i);
+            if (ComboOption(items[i], i == *selected) && i != *selected) {
+                *selected = i;
+                changed = true;
+            }
+            if (i == *selected) ImGui::SetItemDefaultFocus();
+            ImGui::PopID();
+        }
+        ImGui::EndCombo();
+    }
+    return changed;
 }
 
 inline bool CollapsingHeader(const char* label) {

@@ -11,7 +11,7 @@ namespace silverpalace::camera {
 struct FirstPerson : StateModifier {
     static constexpr char key[] = "Camera.FirstPerson";
     static constexpr char fov_key[] = "Camera.FirstPerson.FOV";
-    static constexpr char shadows_key[] = "Camera.FirstPerson.HairAccessoryShadows";
+    static constexpr char shadows_key[] = "Camera.FirstPerson.SelfShadows";
     static constexpr char combat_key[] = "Camera.FirstPerson.NativeDuringCombat";
     static constexpr std::array pitch_limits{-65., 89.9};
     static constexpr double yaw_limit = 85.;
@@ -19,10 +19,14 @@ struct FirstPerson : StateModifier {
     struct Settings {
         int fov = 90;
         double height = 4, forward = 6;
-        bool head_shadows = true, native_combat = false;
+        int self_shadows = 2; // Off, body and clothing, full character
+        bool native_combat = false;
         // Leave the native view in place until the combat state is known.
         bool UseGameCamera(std::optional<bool> combat) const { return native_combat && combat.value_or(true); }
-        void Clamp() { fov = std::clamp(fov, 60, 120); }
+        void Clamp() {
+            fov = std::clamp(fov, 60, 120);
+            self_shadows = std::clamp(self_shadows, 0, 2);
+        }
     } settings;
     struct Shoulder {
         double angle = 0, start = 0, target = 0, elapsed = 0;
