@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "transition.hpp"
+#include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 
 namespace silverpalace::camera {
 struct ThirdPerson : StateModifier {
     static constexpr char key[] = "Camera.ThirdPerson.Enabled";
+    static constexpr char dynamic_key[] = "Camera.Dynamic.Enabled";
     static constexpr char unlock_key[] = "Camera.ThirdPerson.UnlockPitch";
     struct Range {
         int close, distant;
@@ -59,6 +63,39 @@ struct ThirdPerson : StateModifier {
                 result.framing = {Vector{0., side.At(0.), height.At(0.)}, Vector{0., side.At(end), height.At(end)}};
             }
             return result;
+        }
+    };
+    // The Lua bridge also reports when only cutscene bars are enabled.
+    // A movement sample must belong to the current period of observation.
+    struct Activity {
+        std::atomic<bool> watch{};
+        std::atomic<uint64_t> sampled{};
+        std::atomic<int> mode{-1};
+        uint64_t started = 0;
+
+        bool Fresh(uint64_t now, bool movement) const {
+            const auto last = sampled.load();
+            return last && last <= now && now - last <= 500 && (!movement || (watch && last > started));
+        }
+        int Select(uint64_t now, bool enabled) {
+            if (enabled != watch.load()) {
+                started = now;
+                watch = enabled;
+            }
+            return enabled && Fresh(now, true) ? std::max(0, mode.load()) : 0;
+        }
+    };
+    struct Route {
+        enum { Default, Native, Custom, First };
+        int mode = Default;
+        Settings custom;
+        Settings Resolve(const Settings& base, bool base_enabled) const {
+            if (mode == Native) return {};
+            if (mode != Custom) return base.Gameplay(base_enabled);
+            auto cfg = custom;
+            cfg.unlock_pitch = base.unlock_pitch;
+            cfg.native_combat = false;
+            return cfg;
         }
     };
     struct Axis {

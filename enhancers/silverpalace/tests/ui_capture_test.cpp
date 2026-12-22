@@ -196,6 +196,51 @@ void CheckFirstPerson(bool preserved) {
     assert(!view.Prepare(session, bindings, &flags) && flags == 0xc0);
     using Third = silverpalace::camera::ThirdPerson;
     Third third;
+    {
+        Third::Activity activity;
+        assert(activity.Select(100, true) == 0);
+        activity.mode = 4;
+        activity.sampled = 101;
+        assert(activity.Select(102, true) == 4);
+        assert(activity.Select(103, false) == 0);
+        assert(activity.Select(104, true) == 0); // Last combat sample is still recent.
+        activity.sampled = 105;
+        assert(activity.Select(106, true) == 4);
+        assert(activity.Select(107, false) == 0);
+        activity.sampled = 108; // Cutscene observation alone.
+        assert(activity.Fresh(109, false) && !activity.Fresh(109, true));
+        assert(activity.Select(109, true) == 0);
+        activity.mode = 2;
+        activity.sampled = 110;
+        assert(activity.Select(610, true) == 2 && activity.Select(611, true) == 0);
+    }
+    {
+        Third::Settings base{.fov_enabled = true, .native_combat = true, .unlock_pitch = true, .fov = 80};
+        Third::Route route;
+        assert(route.Resolve(base, true) == base);
+        route.mode = Third::Route::Native;
+        assert(!route.Resolve(base, true).Enabled());
+        route.mode = Third::Route::Custom;
+        route.custom = base;
+        route.custom.fov = 110;
+        const auto result = route.Resolve(base, true);
+        assert(result.fov == 110 && !result.native_combat && result.unlock_pitch);
+        assert(base.fov == 80 && base.native_combat);
+        assert(route.Resolve(base, false) == result); // Independent of the base third-person toggle.
+        auto walking = route;
+        walking.custom.fov = 70;
+        walking.custom.length = {100, 160};
+        walking.custom.distance = true;
+        assert(walking.Resolve(base, false).fov == 70 && walking.Resolve(base, false).length.close == 100);
+        assert(route.Resolve(base, false).fov == 110 && route.custom.length == base.length);
+        walking.mode = Third::Route::Default;
+        assert(walking.Resolve(base, false) == base.Gameplay(false));
+        assert(walking.Resolve(base, true) == base);
+        walking.mode = Third::Route::Custom;
+        assert(walking.Resolve(base, true).fov == 70);
+        walking.mode = Third::Route::Native;
+        assert(walking.Resolve(base, false) == Third::Settings{});
+    }
     assert(!third.ZoomSignature(session,bindings,flags));
     bindings.zoom_info = {addr(67)};
     assert(third.ZoomSignature(session,bindings,flags));

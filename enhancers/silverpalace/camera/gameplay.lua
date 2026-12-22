@@ -666,8 +666,8 @@ local function unsubscribe()
 end
 
 local previousState
-local function update(name, controllerName, dt, shadows, mounted)
-  local input = _SP.ModuleManager:GetSubModule("InputSystem")
+local function update(name, controllerName, dt, shadows, mounted, sampled, input, state)
+  if not sampled then input = _SP.ModuleManager:GetSubModule("InputSystem") end
   if name == 0 and input ~= observedInput then
     unsubscribe()
     if input and input.RegisterOnInputStateChanged and input.UnRegisterOnInputStateChanged then
@@ -675,7 +675,7 @@ local function update(name, controllerName, dt, shadows, mounted)
       if ok and id then observedInput, subscription = input, id end
     end
   end
-  local state = input and input:GetCurrentInputState()
+  if not sampled then state = input and input:GetCurrentInputState() end
   local states = UE.ESPInputStateGroup
   local menuMode = 0
   if state and state == states.UISystem then
@@ -723,8 +723,81 @@ local function update(name, controllerName, dt, shadows, mounted)
   gameplay(active and 1 or 0, result, menuMode)
 end
 
+-- Use the same character facade as the game’s gait and fight monitors.
+-- The regular run is a jog; Sprint is the fastest on-foot state.
+local function activity(state, states)
+  if not state or (state ~= states.BigWorld and state ~= states.DungeonNormal and state ~= states.Fighting) then return 0 end
+  local manager = UE.USPGameSystemManager.Get(_SP.OwningGameInstance)
+  local info = manager and manager:GetGameSystem(UE.USPCharacterInfoFacade.StaticClass())
+  if not valid(info) then return 0 end
+  if info:GetIsInFight() or state == states.Fighting then return 4 end
+  local gait, types = info:GetCurControlCharacterMoveState(), UE.ESPMoveState
+  if gait == nil then return 0 end
+  if gait == types.Walk then return 1 end
+  if gait == types.Run then return 2 end
+  if gait == types.Sprint then return 3 end
+  return 0
+end
+
+-- Only a narrower cinematic camera produces side bars. Never stretch a
+-- movie, change the scenario safe rect, or touch the gameplay pawn.
+local held
+local function releaseCamera()
+  local camera = held
+  if camera and valid(camera) and camera.bConstrainAspectRatio == false then
+    camera:SetConstraintAspectRatio(true)
+    if camera.bConstrainAspectRatio ~= true then return false end
+  end
+  held = nil
+  return true
+end
+local function cinematic()
+  local world = _SP.GetWorld()
+  local pc = world and UE.UGameplayStatics.GetPlayerController(world, 0)
+  local actor = valid(pc) and pc:GetViewTarget()
+  if not actor or not valid(actor) or not actor:IsA(UE.ACameraActor.StaticClass()) then return nil end
+  local camera = actor:GetComponentByClass(UE.UCameraComponent.StaticClass())
+  if not valid(camera) or not camera:IsActive() then return nil end
+  local size = UE.UWidgetLayoutLibrary.GetViewportSize(world)
+  local aspect = camera.AspectRatio
+  if size and size.Y > 0 and aspect and aspect > 0 and size.X > size.Y * aspect + 1 then return camera end
+end
+local function borders(enabled, state, states)
+  local camera
+  if enabled and state and state == states.DramaState then camera = cinematic() end
+  if held ~= camera and not releaseCamera() then return -1 end
+  if not camera then return 0 end
+  if camera.bConstrainAspectRatio == true then
+    held = camera
+    camera:SetConstraintAspectRatio(false)
+    if camera.bConstrainAspectRatio ~= false then return -1 end
+  end
+  return held and 1 or 0
+end
+local function sample(flags)
+  local input = _SP.ModuleManager:GetSubModule("InputSystem")
+  local state, states = input and input:GetCurrentInputState(), UE.ESPInputStateGroup
+  local mode, bars = 0, 0
+  if flags % 2 == 1 then
+    local ok, route = pcall(activity, state, states)
+    mode = ok and route or -1
+  end
+  if flags >= 2 or held then bars = borders(flags >= 2, state, states) end
+  gameplay(mode, bars)
+  return input, state
+end
 local function tick(_, dt)
-  local name, controllerName, shadows, mounted = gameplay()
+  local name, controllerName, shadows, mounted, flags = gameplay()
+  -- Routing, cutscenes and the body must use the same frame's input.
+  local sampled, input, state
+  if flags and flags > 0 then
+    sampled, input, state = pcall(sample, flags)
+    if not sampled then
+      pcall(releaseCamera)
+      gameplay(-1, -1)
+    end
+  elseif held then pcall(releaseCamera) end
+  if name == -2 and not current and not subscription then return end
   if name == -1 then
     if subscription and not dirty and not current then return end
     name = 0
@@ -734,7 +807,7 @@ local function tick(_, dt)
   if not name then
     if current then release() end
     retry = 0
-  elseif not pcall(update, name, controllerName, dt, shadows ~= 0, mounted == 1) then
+  elseif not pcall(update, name, controllerName, dt, shadows ~= 0, mounted == 1, sampled, input, state) then
     release()
     gameplay(0, -1, 0)
   end

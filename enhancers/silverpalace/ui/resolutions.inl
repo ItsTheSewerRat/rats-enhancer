@@ -130,8 +130,25 @@ int TextLayout(void* state, bool resident) {
 // is live. A numeric request collects movement state without a view body.
 int Gameplay(void* state) {
     namespace view = camera_controls::view;
+    namespace third = camera_controls::third;
     if (!runtime_active.load()) return 0;
     const int args = dialogue::player.top(state);
+    if (args == 2) {
+        int valid = 0;
+        const auto mode = dialogue::player.to_integer(state, 1, &valid);
+        third::activity.mode = valid && mode >= 0 && mode <= 4 ? static_cast<int>(mode) : -1;
+        const auto bars = dialogue::player.to_integer(state, 2, &valid);
+        third::bars_status = valid ? static_cast<int>(bars) : -1;
+        third::activity.sampled = GetTickCount64();
+        return 0;
+    }
+    const auto finish = [state](int count) {
+        const int flags = (third::activity.watch.load() ? 1 : 0) | (third::remove_bars.load() ? 2 : 0);
+        if (!flags) return count;
+        while (count++ < 4) dialogue::player.push_integer(state, 0);
+        dialogue::player.push_integer(state, flags);
+        return 5;
+    };
     if (args && framegen::enabled) {
         int valid = 0;
         const auto mode = dialogue::player.to_integer(state, 3, &valid);
@@ -139,11 +156,12 @@ int Gameplay(void* state) {
         framegen::sampled = GetTickCount64();
     }
     if (!view::look_active && !view::leaving) {
-        if (args || !framegen::enabled) return 0;
+        if (args) return 0;
+        if (!framegen::enabled) return finish(0);
         // Menu only. Force a fresh sample every 250 ms even without an input event.
         const auto last = framegen::sampled.load();
         dialogue::player.push_integer(state, last && GetTickCount64() - last < 250 ? -1 : 0);
-        return 1;
+        return finish(1);
     }
     if (!args) {
         if (!view::player.view_actor.empty() && (view::leaving ||
@@ -153,13 +171,13 @@ int Gameplay(void* state) {
             // Possession can precede the input system's switch to Riding.
             dialogue::player.push_integer(state, view::head_shadows ? 1 : 0);
             dialogue::player.push_integer(state, view::mounted ? 1 : 0);
-            return 4;
+            return finish(4);
         }
         view::body_status = 0;
         view::player.body_ready = false;
         if ((view::mounted || view::leaving) && !framegen::enabled) return 0;
         dialogue::player.push_integer(state, 1);
-        return 1;
+        return finish(1);
     }
     int valid = 0;
     const auto result = dialogue::player.to_integer(state, 2, &valid);

@@ -35,7 +35,7 @@ void ResetGraphicsControl(size_t index) {
 }
 void SaveUISettings();
 void WidgetConfig(bool load, bool changed_only = false);
-enum Feature { FirstPerson, CharacterDithering, AudioMix, ThirdPerson, UnlockPitch };
+enum Feature { FirstPerson, CharacterDithering, AudioMix, ThirdPerson, UnlockPitch, DynamicCamera };
 constexpr int kFeatureHotkeyBase = kWholeUiHotkey + 1;
 struct FeatureToggle {
     const char* label;
@@ -68,6 +68,9 @@ FeatureToggle features[]{
     }},
     {"Unlock vertical camera angle", camera::ThirdPerson::unlock_key, &camera_controls::third::settings.unlock_pitch, [] {
         camera_controls::third::next_check = 0;
+    }},
+    {"Dynamic camera", camera::ThirdPerson::dynamic_key, &camera_controls::third::dynamic, [] {
+        camera_controls::third::next_check = camera_controls::view::next_check = 0;
     }},
 };
 static_assert(kFeatureHotkeyBase + std::size(features) <= kWidgetHotkeyBase);

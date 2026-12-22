@@ -33,6 +33,10 @@ Customize the HUD, switch to first person and adjust audio and graphics from the
 
 - Use first person indoors, outdoors, in combat and on horseback.
 - Adjust field of view, zoom range, height, shoulder offset and view tilt.
+- **Camera → Dynamic camera** has its own toggle and hotkey. Pick **Walking**, **Jogging**, **Running** or **Combat**, then choose **Use default**, **Game camera**, **Third person** or **First person**. Walking uses Walk, jogging uses Run and running uses Sprint. Combat takes priority. Manual first person pauses dynamic switching.
+- **Third person** opens an independent profile for the selected activity, even when the regular third-person toggle is off. Each saves its own FOV, sprint zoom, zoom range, framing and tilt. **Copy from** copies a profile once. **Reset profile** only affects the selected activity. Changing camera modes retains the saved profile.
+- **Use default** follows the regular camera settings. The default view also applies until fresh movement data arrives. **Game camera** skips third-person overrides for that activity. **First person** shares the regular first-person settings.
+- Under **Cutscenes**, enable **Remove side black bars** for in-engine shots with a constrained camera narrower than your display. This leaves pre-rendered video and UI masks alone. Framing outside the intended shot may show unfinished scenery.
 - Unlock the vertical camera angle to look almost straight up or down.
 - Disable sprint zoom and close-up fading for your character and NPCs.
 - Adjust character outline strength or turn outlines off.

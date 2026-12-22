@@ -11,26 +11,61 @@ double last_zoom = -1;
 ULONGLONG next_check = 0, next_player = 0;
 const char* status = "Off";
 
-void Config(const char* section, bool save) {
-    const auto value = [&](const char* key, auto& field) {
-        if (save) rats::config::Set(section, key, field);
-        else rats::config::Get(section, key, field);
+constexpr const char* activities[]{"Default", "Walking", "Jogging", "Running", "Combat"};
+constexpr const char* modes[]{"Use default", "Game camera", "Third person", "First person"};
+using Route = Modifier::Route;
+std::array<Route, 5> routes{};
+bool dynamic = false;
+Modifier::Activity activity;
+std::atomic<bool> remove_bars{};
+std::atomic<int> bars_status{};
+int selected = 0;
+constexpr char bars_key[] = "Camera.Cutscene.RemoveSideBars";
+
+void Select(ULONGLONG now, bool running) {
+    const int next = activity.Select(now, running && dynamic && !view::enabled);
+    if (selected == next) return;
+    selected = next;
+    next_check = view::next_check = 0;
+}
+
+void Config(const char* section, bool save, size_t edited = 0) {
+    const auto field = [&](const char* key, auto& item) {
+        if (save) rats::config::Set(section, key, item);
+        else rats::config::Get(section, key, item);
     };
-    value(Modifier::key, enabled);
-    value("Camera.ThirdPerson.NativeDuringCombat", settings.native_combat);
-    value("Camera.ThirdPerson.FOV.Enabled", settings.fov_enabled);
-    value("Camera.ThirdPerson.FOV", settings.fov);
-    value("Camera.ThirdPerson.PreventSprintZoom", settings.prevent_sprint);
-    value(Modifier::unlock_key, settings.unlock_pitch);
-    value("Camera.ThirdPerson.Tilt", settings.tilt);
-    value("Camera.ThirdPerson.Distance", settings.distance);
-    value("Camera.ThirdPerson.Framing", settings.framing);
-    for (const auto& axis : Modifier::axes) {
-        auto& range = settings.*axis.field;
-        value(axis.close_key, range.close);
-        value(axis.distant_key, range.distant);
+    if (!save) {
+        field(Modifier::key, enabled);
+        field(Modifier::unlock_key, settings.unlock_pitch);
+        field(Modifier::dynamic_key, dynamic);
+        bool bars = false;
+        field(bars_key, bars);
+        remove_bars = bars;
     }
-    Modifier::Clamp(&settings);
+    for (size_t i = 0; i < routes.size(); ++i) {
+        if (save && i != edited) continue;
+        const auto prefix = i ? std::string("Camera.Dynamic.") + activities[i] + "." : std::string{};
+        auto& cfg = i ? routes[i].custom : settings;
+        const auto value = [&](const char* key, auto& item) { field((prefix + key).c_str(), item); };
+        if (i) {
+            value("Mode", routes[i].mode);
+            routes[i].mode = std::clamp(routes[i].mode, 0, int(Route::First));
+            if (!save) cfg = settings;
+        }
+        if (!i) value("Camera.ThirdPerson.NativeDuringCombat", cfg.native_combat);
+        value("Camera.ThirdPerson.FOV.Enabled", cfg.fov_enabled);
+        value("Camera.ThirdPerson.FOV", cfg.fov);
+        value("Camera.ThirdPerson.PreventSprintZoom", cfg.prevent_sprint);
+        value("Camera.ThirdPerson.Tilt", cfg.tilt);
+        value("Camera.ThirdPerson.Distance", cfg.distance);
+        value("Camera.ThirdPerson.Framing", cfg.framing);
+        for (const auto& axis : Modifier::axes) {
+            auto& range = cfg.*axis.field;
+            value(axis.close_key, range.close);
+            value(axis.distant_key, range.distant);
+        }
+        Modifier::Clamp(&cfg);
+    }
 }
 
 bool Active() { return modifier.Active() || !player.edits.empty(); }
@@ -123,7 +158,7 @@ const char* BindPass(const camera::PlayerView::PitchEdit& target) {
 }
 
 void Tick(bool running) {
-    auto wanted = settings.Gameplay(enabled);
+    auto wanted = routes[selected].Resolve(settings, enabled);
     const bool requested = running && wanted.Enabled();
     if (!requested && (!session || (!controlled && !Active() && session->Done() && runtime_active.load()))) return;
     const auto now = GetTickCount64();

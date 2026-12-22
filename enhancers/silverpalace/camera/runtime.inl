@@ -54,6 +54,8 @@ camera::PlayerView player;
 std::vector<camera::PreviousView> previous;
 ULONGLONG next_restore = 0;
 camera::FirstPerson::Settings settings;
+bool routed = false;
+bool NativeCombat() { return !routed && settings.native_combat; }
 thread_local bool mounted = false, look_active = false, head_shadows = true;
 std::atomic<int> body_status{0};
 int last_body_status = 0;
@@ -165,6 +167,7 @@ bool Prepare(ULONGLONG now, bool warming, const camera::PlayerView::Mount* ride 
         }
     }
     modifier.settings = settings;
+    modifier.settings.native_combat = NativeCombat();
     if (const auto error = modifier.Resolve(*session)) {
         if (!warming) report(error);
         player = {};
@@ -201,10 +204,10 @@ void Tick(bool running) {
     const auto now = GetTickCount64();
     head_shadows = settings.head_shadows;
     // Keep polling the live role even while the first-person profile is detached.
-    const bool observe = running && enabled && settings.native_combat && session && session->Done() && session->CameraCurrent();
+    const bool observe = running && (enabled || routed) && NativeCombat() && session && session->Done() && session->CameraCurrent();
     if (observe) ObserveCombat(*session, now);
     const bool suspended = observe && settings.UseGameCamera(combat);
-    const bool requested = running && enabled && !suspended;
+    const bool requested = running && (enabled || routed) && !suspended;
     const char* inactive = !suspended ? "Off" : combat ? "Game camera in combat" : "Waiting for combat state";
     if (!requested) dismount_until = 0;
     if (!previous.empty() && session && session->Done() && (!running || now >= next_restore)) {
@@ -255,7 +258,7 @@ void Tick(bool running) {
     if (retired || (dismount_until && now >= dismount_until)) dismount_until = 0;
     const bool maintain = now >= next_maintenance;
     const bool reconfigure = Active() && (modifier.settings.fov != settings.fov
-        || (!mounted && modifier.settings.native_combat != settings.native_combat));
+        || (!mounted && modifier.settings.native_combat != NativeCombat()));
     if (retired || changed || !requested || failed || releasing || reconfigure) {
         // Keep the first-person body for the first few centimetres of a pullback.
         leaving = running && !requested && !retired && Active() && !failed && !releasing;
@@ -338,7 +341,7 @@ void Tick(bool running) {
     }
     if (!Prepare(now, false, check_owner ? &ride : nullptr)) return;
     // Prepare may just have resolved a new camera during an ongoing fight.
-    if (settings.native_combat && !observe) {
+    if (NativeCombat() && !observe) {
         ObserveCombat(*session, now);
         if (settings.UseGameCamera(combat)) return;
     }
@@ -399,6 +402,7 @@ struct ViewState {
     enum Mode { Native, Third, First } mode = Native;
     ui_capture::Identity camera{}, pawn{}, horse{};
     bool indoors = false, fight = false;
+    int activity = 0;
     std::array<bool, 6> overrides{};
     bool operator==(const ViewState&) const = default;
 } previous_view;
@@ -417,8 +421,11 @@ void UpdateTransition(bool running, ULONGLONG now) {
     ViewState current{};
     if (first || third_person) {
         auto& s = first ? *view::session : *third::session;
-        if (!first) current.overrides = third::overrides;
-        else if (!view::settings.native_combat) ObserveCombat(s, now);
+        if (!first) {
+            current.overrides = third::overrides;
+            if (third::routes[third::selected].mode == third::Route::Custom) current.activity = third::selected;
+        }
+        else if (!view::NativeCombat()) ObserveCombat(s, now);
         current.mode = first ? ViewState::First : ViewState::Third;
         current.camera = s.Camera();
         current.pawn = first ? view::player.actor : third::pawn;
@@ -458,11 +465,14 @@ void UpdateTransition(bool running, ULONGLONG now) {
 void Tick() {
     const bool running = runtime_active.load();
     const auto now = GetTickCount64();
+    third::Select(now, running);
+    view::routed = third::routes[third::selected].mode == third::Route::First;
+    const bool first = view::enabled || view::routed;
     if (!running) third::Tick(false);
-    else if (view::enabled && (third::controlled || third::Active())) third::Tick(!view::settings.native_combat);
+    else if (first && (third::controlled || third::Active())) third::Tick(!view::NativeCombat());
     view::Tick(running);
     // A combat handoff goes straight to vanilla, even with third-person overrides saved.
-    if (running && !view::enabled) third::Tick(!view::Active() && (view::leaving || !view::player.HasOverrides()));
+    if (running && !first) third::Tick(!view::Active() && (view::leaving || !view::player.HasOverrides()));
     UpdateTransition(running, now);
     // Runtime teardown releases the active override without changing the saved choice.
     const bool requested = running && enabled;
