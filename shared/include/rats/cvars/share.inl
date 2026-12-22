@@ -27,12 +27,13 @@ std::string ExportCVarSetup() {
   out<<cvar_control_sort<<' '<<cvar_category_sort<<' '<<cvar_control_reverse<<' '<<cvar_category_reverse<<' ';
   for(const auto* order:{&cvar_control_order,&cvar_category_order}) {
     std::vector<std::string> available,ordered;
+    std::set<std::string_view> remaining;
     for(const auto& e:console_graphics_settings)if(e.saved && !e.removed && e.widget!=GraphicsWidget::Unlock && e.linked_to==SIZE_MAX) {
       const auto& name=order==&cvar_control_order?e.name:e.category;
-      if(std::find(available.begin(),available.end(),name)==available.end())available.push_back(name);
+      if(remaining.insert(name).second)available.push_back(name);
     }
-    for(const auto& name:*order)if(std::find(available.begin(),available.end(),name)!=available.end())ordered.push_back(name);
-    for(const auto& name:available)if(std::find(ordered.begin(),ordered.end(),name)==ordered.end())ordered.push_back(name);
+    for(const auto& name:*order)if(remaining.erase(name))ordered.push_back(name);
+    for(const auto& name:available)if(remaining.erase(name))ordered.push_back(name);
     out<<ordered.size()<<' ';
     for(const auto& name:ordered)out<<std::quoted(name)<<' ';
   }
@@ -52,17 +53,17 @@ std::string ExportCVarSetup() {
   return count?out.str():std::string{};
 }
 
+constexpr size_t kMaxCVarSetupBytes=128u<<20;
 bool ParseCVarSetup(const char* clipboard,std::vector<SharedCVar>* rows,std::string* error,SharedCVarLayout* layout=nullptr) {
-  constexpr size_t max_bytes=128u<<20;
   rows->clear();
   if(layout)*layout={};
   *error="Copy a "+std::string(kCVarShareName)+" CVar setup first.";
-  if(!clipboard || strnlen_s(clipboard,max_bytes+1)>max_bytes)return false;
+  if(!clipboard || strnlen_s(clipboard,kMaxCVarSetupBytes+1)>kMaxCVarSetupBytes)return false;
   std::istringstream in(clipboard);
   in.imbue(std::locale::classic());
   std::string version;
   size_t count=0;
-  if(!(in>>version>>count) || (version!=(std::string(kCVarSharePrefix)+"/1") && version!=(std::string(kCVarSharePrefix)+"/2") && version!=(std::string(kCVarSharePrefix)+"/3")) || !count || count>=kMaxCustomCVars)return false;
+  if(!(in>>version>>count) || (version!=(std::string(kCVarSharePrefix)+"/1") && version!=(std::string(kCVarSharePrefix)+"/2") && version!=(std::string(kCVarSharePrefix)+"/3")) || !count || count>kMaxCustomCVars)return false;
   *error="Invalid or incomplete CVar setup.";
   const auto field=[&](std::string& out,size_t limit) {
     in>>std::ws;
@@ -75,18 +76,21 @@ bool ParseCVarSetup(const char* clipboard,std::vector<SharedCVar>* rows,std::str
         || parsed.control_sort<0 || parsed.control_sort>2 || parsed.category_sort<0 || parsed.category_sort>2)return false;
     for(auto* order:{&parsed.controls,&parsed.categories}) {
       size_t size=0;if(!(in>>size) || size>kMaxCustomCVars)return false;
+      std::set<std::string> seen;
       for(size_t n=0;n<size;++n) {
         std::string name;
-        if(!field(name,255) || std::find(order->begin(),order->end(),name)!=order->end())return false;
+        if(!field(name,255) || !seen.insert(name).second)return false;
         order->push_back(std::move(name));
       }
     }
   }
+  std::map<std::string,size_t,CVarNameLess> indices;
+  std::set<std::string> categories;
   for(size_t row_index=0;row_index<count;++row_index) {
     SharedCVar e;
     int widget=0;
     size_t options=0;
-    if(rows->size()>=kMaxCustomCVars-1 || !field(e.name,191) || !ValidCVarName(e.name)
+    if(!field(e.name,191) || !ValidCVarName(e.name)
         || !field(e.label,255) || !field(e.category,255)
         || !(in>>widget>>e.whole_numbers>>e.minimum>>e.maximum>>e.value>>e.value_valid>>e.enabled>>e.is_text)
         || !field(e.text,kMaxCVarText) || !(in>>e.combined>>e.group_value) || !field(e.parent,191)
@@ -104,7 +108,8 @@ bool ParseCVarSetup(const char* clipboard,std::vector<SharedCVar>* rows,std::str
       if(!field(option.label,255) || !(in>>option.value) || !std::isfinite(option.value))return false;
       e.options.push_back(std::move(option));
     }
-    for(const auto& other:*rows)if(_stricmp(e.name.c_str(),other.name.c_str())==0)return false;
+    if(!indices.emplace(e.name,row_index).second)return false;
+    if(e.parent.empty())categories.insert(e.category);
     e.added_order=static_cast<uint32_t>(row_index+1);
     if(parsed.present && (!(in>>e.added_order) || e.added_order>=UINT32_MAX-1))return false;
     if(version==(std::string(kCVarSharePrefix)+"/3") && (!field(e.custom_description,kMaxCVarDescription) || !(in>>e.show_game_description)
@@ -115,14 +120,17 @@ bool ParseCVarSetup(const char* clipboard,std::vector<SharedCVar>* rows,std::str
   if((in>>std::ws).peek()!=EOF)return false;
   if(rows->size()!=count)return false;
   for(auto& row:*rows)if(!row.parent.empty()) {
-    const auto parent=std::find_if(rows->begin(),rows->end(),[&](const auto& p){return _stricmp(p.name.c_str(),row.parent.c_str())==0;});
-    if(parent==rows->end() || !parent->combined || !parent->parent.empty() || parent->is_text)return false;
-    row.linked_to=parent-rows->begin();
+    const auto it=indices.find(row.parent);
+    if(it==indices.end())return false;
+    const auto& parent=(*rows)[it->second];
+    if(!parent.combined || !parent.parent.empty() || parent.is_text)return false;
+    row.linked_to=it->second;
   }
-  for(const auto& name:parsed.controls)
-    if(std::none_of(rows->begin(),rows->end(),[&](const auto& e){return e.name==name && e.parent.empty();}))return false;
-  for(const auto& name:parsed.categories)
-    if(std::none_of(rows->begin(),rows->end(),[&](const auto& e){return e.category==name && e.parent.empty();}))return false;
+  for(const auto& name:parsed.controls) {
+    const auto it=indices.find(name);
+    if(it==indices.end() || it->first!=name || !(*rows)[it->second].parent.empty())return false;
+  }
+  for(const auto& name:parsed.categories)if(!categories.contains(name))return false;
   if(layout)*layout=std::move(parsed);
   return true;
 }
@@ -226,9 +234,11 @@ ImportReview ReviewCVarImport(std::vector<SharedCVar>* rows,bool append,bool ove
     if(e.saved && !e.removed && preserve.count(e.name))preserved_groups.insert(group(i));
   }
   size_t next=console_graphics_settings.size();
+  std::map<std::string,size_t,CVarNameLess> indices;
+  for(size_t i=0;i<next;++i)indices.emplace(console_graphics_settings[i].name,i);
   for(auto& row:*rows){
-    const auto it=std::find_if(console_graphics_settings.begin(),console_graphics_settings.end(),
-        [&](const auto& e){return _stricmp(e.name.c_str(),row.name.c_str())==0;});
+    const auto found=indices.find(row.name);
+    const auto it=found==indices.end()?console_graphics_settings.end():console_graphics_settings.begin()+found->second;
     row.destination=it==console_graphics_settings.end()?next++:it-console_graphics_settings.begin();
     if(it!=console_graphics_settings.end() && (it->widget==GraphicsWidget::Unlock || (it->removed && it->owned)))
       review.error="Reserved or restoring: "+row.name;
@@ -258,7 +268,7 @@ ImportReview ReviewCVarImport(std::vector<SharedCVar>* rows,bool append,bool ove
     if(e.saved && !e.removed && e.widget!=GraphicsWidget::Unlock && !matched.count(i))
       (append || preserved_groups.count(group(i))?review.keep:review.remove).push_back(i);
   }
-  if(review.keep.size()+review.added+review.updated>=kMaxCustomCVars)review.error="Control limit reached.";
+  if(review.keep.size()+review.added+review.updated>kMaxCustomCVars)review.error="Control limit reached.";
   // Compare only newly assigned keys, using the bindings that will survive
   // this import. Append keeps existing shortcuts, including value-only edits.
   if(!review.shared_hotkeys.empty()) {
@@ -290,6 +300,7 @@ ImportReview ReviewCVarImport(std::vector<SharedCVar>* rows,bool append,bool ove
 
 void ImportCVarSetup(std::vector<SharedCVar>* rows,const ImportReview& review) {
   for(auto i:review.remove)RemoveImportedControl(i);
+  auto next_order=NextCVarAddedOrder();
   for(size_t n=0;n<rows->size();++n){
     auto& row=(*rows)[n];
     const auto index=row.destination;
@@ -305,7 +316,7 @@ void ImportCVarSetup(std::vector<SharedCVar>* rows,const ImportReview& review) {
       }else SetImportedNumber(index,row.value);
       continue;
     }
-    if(review.actions[n]==ImportAction::Add)entry.added_order=NextCVarAddedOrder();
+    if(review.actions[n]==ImportAction::Add)entry.added_order=next_order++;
     entry.removed=false;
     entry.native_name.assign(row.name.begin(),row.name.end());
     if(row.linked_to!=SIZE_MAX)row.linked_to=(*rows)[row.linked_to].destination;
@@ -320,7 +331,7 @@ void ImportCVarSetup(std::vector<SharedCVar>* rows,const ImportReview& review) {
     control.enabled=entry.enabled;control.hotkey=row.hotkey;
   }
   hotkey_capture.Cancel();
-  CompactRemovedCVars();SaveCVars();
+  CompactRemovedCVars();
 }
 
 enum class PresetMatch {Custom, Exact, Modified};
@@ -368,6 +379,7 @@ void DrawCVarSharing(std::string* message) {
   if(rats::ui::skin::Button(i18n::Label("Export"))){
     const auto text=ExportCVarSetup();
     if(text.empty())*message="No saved CVars to export.";
+    else if(text.size()>kMaxCVarSetupBytes)*message="CVar setup exceeds 128 MiB.";
     else {ImGui::SetClipboardText(text.c_str());*message="CVar setup copied.";}
   }
   ImGui::SetItemTooltip("%s",i18n::Tr("Copy your CVar setup to the clipboard."));
@@ -456,13 +468,18 @@ void DrawCVarReview(std::string* message){
           for(size_t n=0;n<added.size();++n)added[n].second=next_added+static_cast<uint32_t>(n);
         }
         if(review.added || review.updated || !review.remove.empty())ImportCVarSetup(&pending,review);
-        for(auto& entry:console_graphics_settings)for(const auto& item:added)if(entry.name==item.first)entry.added_order=item.second;
+        std::map<std::string,uint32_t,CVarNameLess> order(added.begin(),added.end());
+        for(auto& entry:console_graphics_settings)
+          if(auto it=order.find(entry.name);it!=order.end())entry.added_order=it->second;
         if(import_layout) {
           cvar_control_sort=layout.control_sort;cvar_category_sort=layout.category_sort;
           cvar_control_reverse=layout.control_reverse;cvar_category_reverse=layout.category_reverse;
           for(const auto& orders:{std::pair{&cvar_control_order,&layout.controls},std::pair{&cvar_category_order,&layout.categories}}) {
             auto merged=*orders.second;
-            if(append)for(const auto& name:*orders.first)if(std::find(merged.begin(),merged.end(),name)==merged.end())merged.push_back(name);
+            if(append) {
+              std::set<std::string> seen(merged.begin(),merged.end());
+              for(const auto& name:*orders.first)if(seen.insert(name).second)merged.push_back(name);
+            }
             *orders.first=std::move(merged);
           }
         }

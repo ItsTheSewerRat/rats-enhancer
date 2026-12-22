@@ -189,6 +189,21 @@ int main() {
                 assert(ImGui::GetItemRectSize().x <= rowWidth);
                 assert(ImGui::GetItemRectSize().y <= ImGui::GetFrameHeight());
             }
+            // Clipped CVars still occupy layout space without submitting themed graphics.
+            ImGui::Dummy({1, 600});
+            const float top = ImGui::GetCursorScreenPos().y;
+            const int vertices = ImGui::GetWindowDrawList()->VtxBuffer.Size;
+            ImGui::SetNextItemWidth(120);
+            assert(!skin::BeginCombo("##offscreen", "High"));
+            assert(ImGui::GetCursorScreenPos().y > top);
+            float preview = .5f;
+            for (const auto& entry : rats::overlay::detail::drawings) {
+                ImGui::PushID(entry.name);
+                entry.Paint(ImGui::GetCursorScreenPos(),{120,24});
+                entry.Draw(entry.example,120,&preview,0,1);
+                ImGui::PopID();
+            }
+            assert(ImGui::GetWindowDrawList()->VtxBuffer.Size == vertices);
         }
         assert(!skin::current && ImGui::GetStyle().FrameBorderSize == before.FrameBorderSize);
         assert(std::memcmp(before.Colors, ImGui::GetStyle().Colors, sizeof(before.Colors)) == 0);
@@ -320,6 +335,8 @@ int main() {
     assert(!rats::overlay::RatsPaintV1(nullptr,"row",0,0,100,20));
     assert(rats::overlay::RatsComboV1(nullptr,"##combo",100,nullptr,nullptr,0) == -1);
     ImGui::NewFrame();
+    ImGui::SetNextWindowPos({0,0});
+    ImGui::SetNextWindowSize({540,410});
     ImGui::Begin("Widget previews");
     {
         skin::Scope scope(&palette);
@@ -333,18 +350,21 @@ int main() {
         ImGui::PopStyleColor(colors);
         float level = .65f;
         bool input_drawn = false;
+        // Paint icons in a visible preview area even when their controls scroll out of view.
+        const auto preview = ImGui::GetCursorScreenPos();
+        ImGui::Dummy({150,24});
         for (const auto& entry : rats::overlay::detail::drawings) {
             ImGui::PushID(entry.name);
             const auto p = ImGui::GetCursorScreenPos();
             const auto last = ImGui::GetItemID();
             const auto first = ImGui::GetWindowDrawList()->VtxBuffer.Size;
-            entry.Paint(p,{150,24});
+            entry.Paint(preview,{150,24});
             if (std::strcmp(entry.name,"input") == 0) {
                 const auto& vertices = ImGui::GetWindowDrawList()->VtxBuffer;
                 input_drawn = vertices.Size > first;
                 for (int i = first; i < vertices.Size; ++i) {
                     const auto pos = vertices[i].pos;
-                    assert(pos.x >= p.x+63 && pos.x <= p.x+87 && pos.y >= p.y && pos.y <= p.y+24);
+                    assert(pos.x >= preview.x+63 && pos.x <= preview.x+87 && pos.y >= preview.y && pos.y <= preview.y+24);
                 }
             }
             assert(ImGui::GetCursorScreenPos().x == p.x && ImGui::GetCursorScreenPos().y == p.y);

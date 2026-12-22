@@ -64,17 +64,19 @@ public:
                 const skin::Label title(notice, true, em*1.08f);
                 if (title.Fits(width-4*em)) {
                     const auto p = ImGui::GetCursorScreenPos();
-                    const float x = p.x+width*.5f, y = p.y+em*.82f;
-                    const auto gold = ImGui::GetColorU32(theme->accent);
-                    auto* list = ImGui::GetWindowDrawList();
-                    for (float side : {-1.f,1.f}) {
-                        const float tip = x+side*(title.width*.5f+em*.82f);
-                        skin::Diamond(list,tip,y,em*.26f,gold);
-                        list->AddLine({tip+side*em*.55f,y},{x+side*(width*.5f-em*.35f),y},
-                                      ImGui::GetColorU32(theme->rim));
-                    }
-                    title.Draw(x-title.width*.5f,y,gold);
                     ImGui::Dummy({width,em*1.64f});
+                    if (ImGui::IsItemVisible()) {
+                        const float x = p.x+width*.5f, y = p.y+em*.82f;
+                        const auto gold = ImGui::GetColorU32(theme->accent);
+                        auto* list = ImGui::GetWindowDrawList();
+                        for (float side : {-1.f,1.f}) {
+                            const float tip = x+side*(title.width*.5f+em*.82f);
+                            skin::Diamond(list,tip,y,em*.26f,gold);
+                            list->AddLine({tip+side*em*.55f,y},{x+side*(width*.5f-em*.35f),y},
+                                          ImGui::GetColorU32(theme->rim));
+                        }
+                        title.Draw(x-title.width*.5f,y,gold);
+                    }
                 } else {
                     ImGui::PushStyleColor(ImGuiCol_Text,theme->accent);
                     ImGui::TextWrapped("%s",notice);
@@ -264,7 +266,8 @@ bool Navigation(int& page, char (&search)[N], const Page (&pages)[P],
         const auto& strip = skin::current->sprites[skin::Rail];
         if (strip) {
             const auto p = ImGui::GetCursorScreenPos();
-            skin::Cover(strip, {p.x,p.y-em*.36f}, {p.x+available,p.y+em*.36f});
+            const ImVec2 a{p.x,p.y-em*.36f}, b{p.x+available,p.y+em*.36f};
+            if (ImGui::IsRectVisible(a,b)) skin::Cover(strip,a,b);
         }
         ImGui::Spacing();
         return changed;
