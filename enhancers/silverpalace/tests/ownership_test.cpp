@@ -98,6 +98,7 @@ void CheckBoolBinding() {
         Manager fake{object.table, {reinterpret_cast<uintptr_t>(pairs),256,256}};
         const auto find = +[](uintptr_t instance, const wchar_t* name) -> uintptr_t {
             const auto* entries = reinterpret_cast<const Manager*>(instance);
+            if (!wcscmp(name,framegen::tag_key)) return reinterpret_cast<Registry::Pair*>(entries->entries.data)[6].value;
             if (!wcscmp(name,framegen::retain_key)) return reinterpret_cast<Registry::Pair*>(entries->entries.data)[5].value;
             if (!wcscmp(name,L"r.Streamline.DLSSG.Enable") || !wcscmp(name,L"r.XeFG.Enabled") ||
                 !wcscmp(name,L"r.FidelityFX.FI.Enabled")) return reinterpret_cast<Registry::Pair*>(entries->entries.data)[0].value;
@@ -198,6 +199,61 @@ void CheckBoolBinding() {
         resources.current = 0;
         framegen::Tick(0, 2301);
         assert(resources.current == 0 && !framegen::retain.owned && writes == before+11);
+        const auto sample = [](int mode, ULONGLONG now, bool live = true) {
+            framegen::Tick(framegen::StableMode(mode, now, live), now, live);
+        };
+        const auto initial = writes;
+        sample(2, 3000);
+        sample(0, 3030);
+        assert(writes == initial);
+        sample(2, 3100);
+        sample(2, 3150);
+        sample(0, 3200);
+        sample(2, 3280);
+        assert(writes == initial+2 && !fg.current && resources.current == 1);
+        sample(0, 3300);
+        framegen::warm_frames = 4;
+        sample(0, 3400);
+        assert(writes == initial+3 && fg.current == 1 && resources.current == 1);
+        sample(2, 3500);
+        sample(2, 3550);
+        assert(writes == initial+4 && !fg.current && resources.current == 1);
+        sample(0, 3600);
+        framegen::warm_frames = 4;
+        sample(0, 3700);
+        sample(0, 4199);
+        assert(writes == initial+5 && fg.current == 1 && resources.current == 1);
+        sample(0, 4200);
+        assert(writes == initial+6 && resources.current == 0);
+        sample(2, 4300);
+        sample(2, 4350);
+        sample(0, 4351, false);
+        assert(writes == initial+10 && fg.current == 1 && resources.current == 0);
+        Object tags{object.table, {}, 0x20, 0};
+        pairs[6].value = reinterpret_cast<uintptr_t>(&tags);
+        sample(2, 5000);
+        sample(2, 5050);
+        sample(0, 5100);
+        assert(tags.current && !fg.current && framegen::Owns(framegen::tag_key));
+        framegen::warm_frames = 3;
+        sample(0, 5250);
+        assert(!fg.current);
+        sample(2, 5260);
+        assert(!tags.current && !fg.current);
+        sample(0, 5300);
+        assert(!framegen::warm_frames && tags.current);
+        framegen::warm_frames = 4;
+        sample(0, 5400);
+        assert(fg.current && tags.current);
+        sample(0, 5900);
+        assert(!tags.current && !resources.current && !framegen::tags.owned);
+        sample(2, 6000);
+        sample(2, 6050);
+        sample(0, 6100);
+        sample(0, 6600); // No present callbacks. Do not stay paused forever.
+        assert(fg.current && tags.current);
+        sample(0, 6601, false);
+        assert(!tags.current && !resources.current);
         slots[17] = 0;
         console::manager = console::lookup_slot = console::lookup = slots[1] = 0;
     }

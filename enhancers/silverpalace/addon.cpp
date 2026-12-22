@@ -203,6 +203,8 @@ void Present(reshade::api::effect_runtime* runtime) {
         const std::unique_lock lock(probe::callback_mutex, std::try_to_lock);
         if (!lock.owns_lock()) return;
         game_fonts::Poll();
+        if (framegen::warming && runtime == shortcut_runtime.load() && framegen::warm_frames < framegen::required_frames)
+            ++framegen::warm_frames;
         InitializeRuntime();
         windowed::Install();
         menu_input::Install();
