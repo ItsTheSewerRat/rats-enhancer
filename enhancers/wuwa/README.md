@@ -1,39 +1,51 @@
 # WuWa Enhancer
 
-Customize the HUD and camera, tune graphics and set frame rate limits in Wuthering Waves.
+Customize the HUD, camera and graphics in Wuthering Waves from the ReShade overlay.
 
 ## Features
 
+**ReShade theme**
+
+- Apply the WuWa theme to ReShade and other addons.
+- Choose header artwork for all tabs or customize each tab separately.
+- Preview artwork and controls in the asset browser or use them through the [theme API](../../docs/shared-ui.md#using-the-theme-from-another-reshade-addon).
+
 **HUD and shortcuts**
 
-- Hide the UID, ping, minimap, quest log, menu buttons or individual combat and team indicators.
-- Set transparency and auto-hide delays. Reveal elements on hover, quest updates, notifications, chat messages or combat.
-- Assign keyboard or mouse shortcuts to individual actions or share one shortcut across several actions.
+- Hide the entire UI or individual elements like the UID, minimap, quest log and skills.
+- Set transparency and auto-hide delays per group or element.
+- Reveal elements on hover, quest updates, notifications, chat messages or combat.
+- Hide the playtime reminder, walk/run notification and video skip button.
+- Assign the same hotkey to multiple actions, HUD groups or individual elements.
 - Keep the mouse cursor free when the game loses focus.
-
-**Overlay appearance**
-
-- Open **UI → Overlay appearance** to change the header for all ReShade tabs or for one tab. Open a tab once to add it to the list.
-- Automatic prefers 4.0 artwork as the game loads it. The theme works with any launcher and can also use local launcher or Steam artwork.
 
 **Camera**
 
-- Adjust field of view and zoom range. Set separate camera heights, angles and tilt for near and far zoom.
-- Prevent automatic zoom, disable skill camera animations or keep characters visible at close range.
-- Let the game take over the camera during combat or scripted scenes.
+- Enable camera controls separately for each preset.
+- Adjust field of view, zoom range, height, angle and tilt.
+- Prevent automatic zoom, skip skill camera animations or use the game camera in combat.
+- Disable close-up fading separately for your character and NPCs.
+- Adjust character outline strength or turn outlines off.
 
-**Graphics and performance**
+**Display and HDR**
 
-- Unlock the frame rate and set separate limits for normal play, frame generation and background use.
-- Adjust character outline thickness or disable outlines entirely.
-- In DX12, the addon supports native HDR UI compositing and shader precompilation.
+- In the game’s Graphics settings, select **Windowed** for more ultrawide resolutions or enter a custom size such as `1600x900`.
+- Enable HDR in Windows, then apply **CVars → Presets → Native HDR**. Choose **Restore game values** to undo it.
+- Include LGUI elements in HDR UI composition and precompile HDR shaders at startup.
+
+**Performance**
+
+- Set separate FPS limits for normal play, frame generation and background use.
+- Measure addon CPU timings under **System & About → Performance**.
 
 **Live CVar editor**
 
-- Read and edit Unreal Engine graphics CVars in real time. Link several CVars to one slider, toggle or dropdown.
-- Choose one of five graphics configs under **CVars → AlteriaX presets**. Each includes its own streaming settings.
-- Download updated presets manually or enable startup checks. Review and apply a preset to change your controls. Bundled presets work offline.
-- Save your own presets and share setups through the clipboard.
+- Browse registered CVars and add them to your menu by category.
+- Edit CVars individually or in batches. Link multiple CVars to one slider, toggle or dropdown.
+- Reapply enabled overrides when the game resets them.
+- Save presets and share setups through the clipboard.
+- Choose one of five [AlteriaX graphics presets](https://github.com/AlteriaX/WuWa-Configs).
+- Update presets manually or automatically at startup.
 
 ## Installation
 
