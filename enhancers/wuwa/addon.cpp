@@ -52,6 +52,7 @@
 #include <rats/system_page.hpp>
 #include <rats/overlay_exports.inl>
 #include "menu/launcher.hpp"
+#include "cvars/alteria.hpp"
 #include "menu/localization.hpp"
 #include "core/checked_memory.hpp"
 #include "hud/canvas_bindings.hpp"
@@ -366,6 +367,7 @@ void attach(HMODULE) {
     namespace appearance = wuwa::inspector::appearance;
     reshade::register_event<reshade::addon_event::init_device>(appearance::Load);
     reshade::register_event<reshade::addon_event::init_effect_runtime>(appearance::Init);
+    reshade::register_event<reshade::addon_event::init_effect_runtime>(wuwa::inspector::InitPresetLibrary);
     reshade::register_event<reshade::addon_event::destroy_effect_runtime>(appearance::Destroy);
     reshade::register_event<reshade::addon_event::copy_buffer_to_texture>(appearance::Copy);
     reshade::register_event<reshade::addon_event::reshade_overlay>(appearance::Overlay);
@@ -381,6 +383,7 @@ void detach(HMODULE) {
     appearance::Disconnect();
     reshade::unregister_event<reshade::addon_event::init_device>(appearance::Load);
     reshade::unregister_event<reshade::addon_event::init_effect_runtime>(appearance::Init);
+    reshade::unregister_event<reshade::addon_event::init_effect_runtime>(wuwa::inspector::InitPresetLibrary);
     reshade::unregister_event<reshade::addon_event::destroy_effect_runtime>(appearance::Destroy);
     reshade::unregister_event<reshade::addon_event::copy_buffer_to_texture>(appearance::Copy);
     reshade::unregister_event<reshade::addon_event::reshade_overlay>(appearance::Overlay);

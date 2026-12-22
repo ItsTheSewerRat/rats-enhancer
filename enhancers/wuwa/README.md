@@ -31,7 +31,9 @@ Customize the HUD and camera, tune graphics and set frame rate limits in Wutheri
 **Live CVar editor**
 
 - Read and edit Unreal Engine graphics CVars in real time. Link several CVars to one slider, toggle or dropdown.
-- Apply AlteriaX presets, save your own and share setups through the clipboard.
+- Choose one of five graphics configs under **CVars → AlteriaX presets**. Each includes its own streaming settings.
+- Download updated presets manually or enable startup checks. Review and apply a preset to change your controls. Bundled presets work offline.
+- Save your own presets and share setups through the clipboard.
 
 ## Installation
 

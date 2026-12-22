@@ -8,17 +8,18 @@ struct PresetCVar {
   const char* options;
   std::array<std::optional<double>,5> values;
   unsigned enabled_tiers=0b11111;
+  bool extra=false;
 };
 constexpr PresetCVar kAlteriaCVars[]={
   // Enhancer additions. Disabled tiers leave the game's value in effect.
-  {"r.Shadow.MaxCSMResolution","CSM resolution","Shadows",GraphicsWidget::Dropdown,true,1024,4096,"1024\n2048\n4096",{4096,2048,1024,1024,1024},0b00011},
-  {"r.Shadow.DistanceScale","Shadow distance","Shadows",GraphicsWidget::Slider,false,0.5,5,"",{1,1,1,1,1},0b00001},
-  {"r.ViewDistanceScale","Object draw distance","View distance",GraphicsWidget::Slider,true,1,5,"",{3,2,1,1,1},0b00011},
-  {"r.HZBOcclusion","HZB occlusion","Culling",GraphicsWidget::Toggle,true,0,1,"",{1,1,1,1,1},0b00001},
-  {"r.RayTracing.Shadow.SamplesPerPixel","Shadow samples","Ray tracing",GraphicsWidget::Slider,true,1,16,"",{2,1,1,1,1},0b00001},
-  {"r.Lumen.ScreenProbeGather.Temporal.MaxRayDirections","GI temporal directions","Ray tracing",GraphicsWidget::Slider,true,1,256,"",{32,16,16,16,16},0b00001},
-  {"r.Lumen.Reflections.Temporal.MaxRayDirections","Reflection temporal directions","Ray tracing",GraphicsWidget::Slider,true,1,256,"",{32,16,16,16,16},0b00001},
-  {"r.Lumen.Reflections.ScreenSpaceReconstruction","Reflection reconstruction","Ray tracing",GraphicsWidget::Toggle,true,0,1,"",{1,1,1,1,1},0b00001},
+  {"r.Shadow.MaxCSMResolution","CSM resolution","Shadows",GraphicsWidget::Dropdown,true,1024,4096,"1024\n2048\n4096",{4096,2048,1024,1024,1024},0b00011,true},
+  {"r.Shadow.DistanceScale","Shadow distance","Shadows",GraphicsWidget::Slider,false,0.5,5,"",{1,1,1,1,1},0b00001,true},
+  {"r.ViewDistanceScale","Object draw distance","View distance",GraphicsWidget::Slider,true,1,5,"",{3,2,1,1,1},0b00011,true},
+  {"r.HZBOcclusion","HZB occlusion","Culling",GraphicsWidget::Toggle,true,0,1,"",{1,1,1,1,1},0b00001,true},
+  {"r.RayTracing.Shadow.SamplesPerPixel","Shadow samples","Ray tracing",GraphicsWidget::Slider,true,1,16,"",{2,1,1,1,1},0b00001,true},
+  {"r.Lumen.ScreenProbeGather.Temporal.MaxRayDirections","GI temporal directions","Ray tracing",GraphicsWidget::Slider,true,1,256,"",{32,16,16,16,16},0b00001,true},
+  {"r.Lumen.Reflections.Temporal.MaxRayDirections","Reflection temporal directions","Ray tracing",GraphicsWidget::Slider,true,1,256,"",{32,16,16,16,16},0b00001,true},
+  {"r.Lumen.Reflections.ScreenSpaceReconstruction","Reflection reconstruction","Ray tracing",GraphicsWidget::Toggle,true,0,1,"",{1,1,1,1,1},0b00001,true},
   {"r.ParallelFrustumCull", "Parallel frustum culling", "Culling", GraphicsWidget::Toggle, true, 0, 1, "", {1, 1, 1, 1, 1}},
   {"r.SceneColorFringeQuality", "Chromatic aberration", "Post-processing", GraphicsWidget::Toggle, true, 0, 1, "", {0, 0, 0, 0, 0}},
   {"r.Shadow.RadiusThreshold", "Small-shadow radius threshold", "Shadows", GraphicsWidget::Slider, false, 0, 0.1, "", {0.01, 0.01, 0.01, 0.02, 0.06}},
@@ -65,5 +66,13 @@ constexpr PresetCVar kAlteriaCVars[]={
   {"r.Kuro.InteractionEffect.EnableFoliageEffect", "Foliage interaction", "Foliage", GraphicsWidget::Toggle, true, 0, 1, "", {std::nullopt, std::nullopt, std::nullopt, std::nullopt, 0}},
   {"r.Kuro.InteractionEffect.UseCppWaterEffect", "Native water interaction", "Effects", GraphicsWidget::Toggle, true, 0, 1, "", {std::nullopt, std::nullopt, std::nullopt, std::nullopt, 0}},
   {"foliage.CullAll", "Hide all foliage", "Foliage", GraphicsWidget::Toggle, true, 0, 1, "", {std::nullopt, std::nullopt, std::nullopt, std::nullopt, 1}},
+  {"r.Streaming.RenderAssetMinKuroBoostFactor","Minimum streaming boost","Texture streaming",GraphicsWidget::Slider,false,0,4,"",{}},
+  {"r.Kuro.LandscapeCaptureSize","Landscape capture size","Model detail",GraphicsWidget::Slider,true,0,2,"",{}},
+  {"wp.Runtime.PlannedLoadingRangeScaleExtra","Extra grid loading range","World streaming",GraphicsWidget::Slider,false,0.1,4,"",{}},
+  {"r.VRS.BasePass","Base pass","Variable rate shading",GraphicsWidget::Toggle,true,0,1,"",{}},
+  {"r.VRS.Decals","Decals","Variable rate shading",GraphicsWidget::Toggle,true,0,1,"",{}},
+  {"r.VRS.Lights","Lights","Variable rate shading",GraphicsWidget::Toggle,true,0,1,"",{}},
+  {"r.VRS.ReflectionEnvironmentSky","Sky reflections","Variable rate shading",GraphicsWidget::Toggle,true,0,1,"",{}},
+  {"r.VRS.Translucency","Translucency","Variable rate shading",GraphicsWidget::Toggle,true,0,1,"",{}},
 };
 

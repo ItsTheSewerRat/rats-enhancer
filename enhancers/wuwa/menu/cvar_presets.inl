@@ -1,28 +1,12 @@
 // SPDX-License-Identifier: MIT
-#include "alteria_presets.inl"
-
-SharedCVar PresetControl(const PresetCVar& setting,size_t tier){
-    SharedCVar target;target.name=setting.name;
-    target.label=setting.label;target.category=setting.category;target.widget=setting.widget;
-    target.whole_numbers=setting.whole;target.minimum=setting.minimum;target.maximum=setting.maximum;
-    target.value=*setting.values[tier];
-    target.value_valid=true;target.enabled=(setting.enabled_tiers & (1u<<tier))!=0;
-    std::istringstream options(setting.options);
-    for(double value;options>>value;){
-      std::string label;std::getline(options,label);
-      if(!label.empty())label.erase(0,1);
-      target.options.push_back({std::move(label),value});
-    }
-    return target;
-}
-
+#include "alteria_controls.inl"
 
 // GPU recommendations from the AlteriaX README, in Config 1–5 order.
 void DrawPresetDescription(size_t tier){
   static constexpr const char* descriptions[]={
-    "Longest foliage range and 1024-pixel character shadows.",
-    "Extended foliage range and 768-pixel character shadows.",
-    "Moderate foliage range. Distance-field shadows and light shafts are off.",
+    "Highest detail and 1024-pixel character shadows.",
+    "High detail and 768-pixel character shadows.",
+    "Balanced detail with reduced lighting effects.",
     "Shorter loading ranges and 512-pixel character shadows.",
     "Foliage and screen-space reflections are off."
   };
@@ -39,6 +23,8 @@ void DrawPresetDescription(size_t tier){
   for(size_t i=0;i<3;++i)if(models[tier][i])ImGui::Text(i18n::Tr("%s  %s"),vendors[i],models[tier][i]);
   ImGui::PopTextWrapPos();
 }
+
+#include "alteria.inl"
 
 struct PersonalCVarPreset {std::string name,setup;};
 void StorePersonalPreset(size_t index,const PersonalCVarPreset* preset){
@@ -67,12 +53,15 @@ void DrawCVarPresets(std::string* message){
     }
     loaded=true;
   }
-  if(checked!=cvar_setup_revision){
+  const auto snapshot=alteria::Read();
+  static std::shared_ptr<const alteria::Library> classified;
+  if(checked!=cvar_setup_revision || classified!=snapshot.library){
+    classified=snapshot.library;
     checked=cvar_setup_revision;active="Custom";
     // Match by membership first so edits to values, switches and links retain the source name.
     std::vector<SharedCVar> rows;
-    auto classify=[&](const std::string& name,bool selected_source){
-      const auto review=ReviewCVarImport(&rows,false,false);
+    auto classify=[&](const std::string& name,bool selected_source,const std::set<std::string>& keep={}){
+      const auto review=ReviewCVarImport(&rows,false,false,keep);
       const auto match=ClassifyPreset(review,rows.size(),selected_source);
       if(match!=PresetMatch::Custom)active=name+(match==PresetMatch::Modified?" (modified)":"");
     };
@@ -86,15 +75,23 @@ void DrawCVarPresets(std::string* message){
         break;
       }
     }
-    if(active=="Custom")for(size_t tier=0;tier<5;++tier){
-      const bool source=current_preset_key=="alteria."+std::to_string(tier);
-      if(!source && !current_preset_key.empty())continue;
-      rows.clear();
-      for(const auto& setting:kAlteriaCVars)if(setting.values[tier])rows.push_back(PresetControl(setting,tier));
-      classify("AlteriaX Config "+std::to_string(tier+1),source);
-      if(active!="Custom"){
-        if(current_preset_key.empty())SelectCurrentPreset("alteria."+std::to_string(tier));
-        break;
+    if(active=="Custom"){
+      alteria::Source applied;
+      const bool known=applied.Load(current_preset_key);
+      const auto keep=AlteriaKeep();
+      for(int tier=0;tier<5 && (known || current_preset_key.empty());++tier){
+        if(known && tier!=applied.tier)continue;
+        const auto label="AlteriaX Config "+std::to_string(tier+1);
+        if(known && !applied.revision.empty() && (!classified || applied.revision!=classified->revision)){
+          active=label; // Do not compare a saved setup against another revision.
+          break;
+        }
+        rows=AlteriaRows(applied.revision.empty()?nullptr:classified.get(),tier,keep);
+        classify(label,known,keep);
+        if(active!="Custom"){
+          if(!known)SelectCurrentPreset("alteria."+std::to_string(tier));
+          break;
+        }
       }
     }
   }
@@ -107,48 +104,35 @@ void DrawCVarPresets(std::string* message){
   if(modified)display+=i18n::Tr(" (modified)");
   ImGui::Text(i18n::Tr("Current preset  %s"),display.c_str());
   ImGui::SetItemTooltip(i18n::Tr("Value edits mark a preset modified. Adding or removing more than %d%% of its CVars (at least two allowed) makes it custom."),25);
-  ImGui::SetNextItemWidth(std::min(200.f,ImGui::GetContentRegionAvail().x*.5f));
-  int chosen=-1;
-  if(ImGui::BeginCombo("##alteria",i18n::Tr("AlteriaX presets"))){
-    for(int i=0;i<5;++i){
-      const auto label=std::string(i18n::Tr("Config "))+std::to_string(i+1)+"###Config"+std::to_string(i+1);
-      if(ImGui::Selectable(label.c_str()))chosen=i;
-      if(ImGui::BeginItemTooltip()){DrawPresetDescription(i);ImGui::EndTooltip();}
-    }
-    ImGui::EndCombo();
-  }
-  if(chosen>=0){
-    cvar_dialog.pending.clear();
-    for(const auto& setting:kAlteriaCVars)if(setting.values[chosen])cvar_dialog.pending.push_back(PresetControl(setting,chosen));
-    cvar_dialog.Open("AlteriaX Config "+std::to_string(chosen+1),false,chosen,"alteria."+std::to_string(chosen));
-  }
+  DrawAlteria(snapshot);
+  skin::SeparatorText(i18n::Tr("Personal presets"));
   static char name[96]{};
   static bool rename=false;
   const auto icon = [](const char8_t* glyph) { return reinterpret_cast<const char*>(glyph); };
   if(!personal.empty()){
     ImGui::SetNextItemWidth(std::min(200.f,ImGui::GetContentRegionAvail().x*.5f));
-    if(ImGui::BeginCombo("##personal",personal[selected].name.c_str())){
+    if(skin::BeginCombo("##personal",personal[selected].name.c_str())){
       for(int i=0;i<int(personal.size());++i){
         ImGui::PushID(i);
-        if(ImGui::Selectable(personal[i].name.c_str(),selected==i))selected=i;
+        if(skin::ComboOption(personal[i].name.c_str(),selected==i))selected=i;
         ImGui::PopID();
       }
       ImGui::EndCombo();
     }
     ImGui::SameLine();
-    if(ImGui::SmallButton(icon(ICON_FK_PLAY)) && ParseCVarSetup(personal[selected].setup.c_str(),&cvar_dialog.pending,message,&cvar_dialog.layout))
+    if(skin::Button(icon(ICON_FK_PLAY)) && ParseCVarSetup(personal[selected].setup.c_str(),&cvar_dialog.pending,message,&cvar_dialog.layout))
       cvar_dialog.Open(personal[selected].name,false,-1,"user."+std::to_string(selected));
     ImGui::SetItemTooltip("%s",i18n::Tr("Apply preset"));
     ImGui::SameLine();
-    if(ImGui::SmallButton(icon(ICON_FK_PENCIL))){
+    if(skin::Button(icon(ICON_FK_PENCIL))){
       strcpy_s(name,personal[selected].name.c_str());rename=true;ImGui::OpenPopup("Name preset");
     }
     ImGui::SetItemTooltip("%s",i18n::Tr("Rename"));ImGui::SameLine();
-    if(ImGui::SmallButton(icon(ICON_FK_TRASH_ALT)))ImGui::OpenPopup("Delete CVar preset");
+    if(skin::Button(icon(ICON_FK_TRASH_ALT)))ImGui::OpenPopup("Delete CVar preset");
     ImGui::SetItemTooltip("%s",i18n::Tr("Delete"));
     if(ImGui::BeginPopupModal(i18n::Label("Delete CVar preset"),nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
       ImGui::Text(i18n::Tr("Delete %s?"),personal[selected].name.c_str());
-      if(ImGui::Button(i18n::Label("Delete"))){
+      if(skin::Button(i18n::Label("Delete"))){
         for(int slot=1;slot<=3;++slot){
           char key[128]{};size_t length=sizeof(key);
           rats::config::Get(kProfileSections[slot],"Preset.Current",key,&length);
@@ -169,12 +153,12 @@ void DrawCVarPresets(std::string* message){
         checked=UINT64_MAX;*message="Preset deleted.";
         ImGui::CloseCurrentPopup();
       }
-      ImGui::SameLine();if(ImGui::Button(i18n::Label("Cancel")))ImGui::CloseCurrentPopup();
+      ImGui::SameLine();if(skin::Button(i18n::Label("Cancel")))ImGui::CloseCurrentPopup();
       ImGui::EndPopup();
     }
     ImGui::SameLine();
   }
-  if(ImGui::SmallButton(icon(ICON_FK_FLOPPY))){name[0]=0;rename=false;ImGui::OpenPopup("Name preset");}
+  if(skin::Button(icon(ICON_FK_FLOPPY))){name[0]=0;rename=false;ImGui::OpenPopup("Name preset");}
   ImGui::SetItemTooltip("%s",i18n::Tr("Save preset"));
   if(ImGui::BeginPopupModal(i18n::Label("Name preset"),nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
     ImGui::InputText(i18n::Label("Name"),name,sizeof(name));
@@ -185,7 +169,7 @@ void DrawCVarPresets(std::string* message){
     auto it=std::find_if(personal.begin(),personal.end(),[&](const auto& p){return !_stricmp(p.name.c_str(),label.c_str());});
     const bool existing=it!=personal.end();
     ImGui::BeginDisabled(label.empty() || (rename?(existing && it!=personal.begin()+selected):(!existing && personal.size()>=128)));
-    if(ImGui::Button(i18n::Label(rename?"Rename":existing?"Overwrite":"Save"))){
+    if(skin::Button(i18n::Label(rename?"Rename":existing?"Overwrite":"Save"))){
       if(rename){
         personal[selected].name=label;
         rats::config::Set(kPresetLibrarySection,("Preset."+std::to_string(selected)+".Name").c_str(),label.c_str());
@@ -203,7 +187,7 @@ void DrawCVarPresets(std::string* message){
       }
       ImGui::CloseCurrentPopup();
     }
-    ImGui::EndDisabled();ImGui::SameLine();if(ImGui::Button(i18n::Label("Cancel")))ImGui::CloseCurrentPopup();
+    ImGui::EndDisabled();ImGui::SameLine();if(skin::Button(i18n::Label("Cancel")))ImGui::CloseCurrentPopup();
     ImGui::EndPopup();
   }
   DrawCVarReview(message);

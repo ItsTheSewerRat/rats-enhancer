@@ -160,6 +160,14 @@ void ResetGraphicsControl(size_t index) {
 }
 #include "cvar_editor.inl"
 
+void InitPresetLibrary(reshade::api::effect_runtime*) {
+  static std::once_flag load;
+  std::call_once(load,[]{
+    rats::config::Get(kPresetLibrarySection,auto_key,auto_presets);
+    alteria::Refresh(auto_presets);
+  });
+}
+
 void LoadEnhancerProfile(int profile){
     ++shortcut_revision;
     enhancer_profile=profile;kConfigSection=kProfileSections[profile];
