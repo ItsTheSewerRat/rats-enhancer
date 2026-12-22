@@ -136,6 +136,12 @@ void UpdateConsoleOverride(ConsoleGraphicsSetting& control,Values& values,Reader
       && ((!control.enabled && !control.owned) || (control.owned && values.value==values.applied));
   control.poll=false;
   if(observation_only && control.original_valid)return;
+  // A priority-only change is not a request to take ownership again. On
+  // release the live value and priority still have to match our last write.
+  if(control.enabled && control.owned && current==values.applied && current==values.value) {
+    control.refresh=false;
+    return;
+  }
   if(!control.original_valid) {
     values.baseline=current;
     if(!control.value_valid){values.value=current;control.value_valid=true;}
@@ -175,8 +181,8 @@ void UpdateConsoleOverride(ConsoleGraphicsSetting& control,Values& values,Reader
 
 void ConsoleGraphicsTick() {
   wuwa::cpu_timing::Scope timing(wuwa::cpu_timing::Feature::CVars);
+  const auto now=GetTickCount64();
   if(cvar_browser.visible_until) {
-    const auto now=GetTickCount64();
     if(now<cvar_browser.visible_until)cvar_browser.Tick(browser_source,graphics_console.manager,now);
     else {
       cvar_browser.visible_until=0;
@@ -186,12 +192,22 @@ void ConsoleGraphicsTick() {
       cvar_browser.SetVisible({});
     }
   }
-  static uint64_t fps_check=0;
-  for(auto& control:console_graphics_settings) {
-    if(control.widget==GraphicsWidget::Unlock && control.enabled && GetTickCount64()>=fps_check) {
+  // The game can restore CVars after the HUD refresh, or reuse the same HUD.
+  // Spread verification across game ticks. Edits and restores never wait for it.
+  static uint64_t next_pass=0;
+  static size_t cursor=0;
+  if(cursor || now>=next_pass) {
+    if(!cursor)next_pass=now+1000;
+    unsigned budget=8;
+    while(cursor<console_graphics_settings.size() && budget) {
+      auto& control=console_graphics_settings[cursor++];
+      if(!control.enabled || !control.owned || control.removed || control.failed || control.refresh)continue;
       control.refresh=true;
-      fps_check=GetTickCount64()+1000;
+      --budget;
     }
+    if(cursor>=console_graphics_settings.size())cursor=0;
+  }
+  for(auto& control:console_graphics_settings) {
     if(control.removed && !control.owned)continue;
     if(control.failed || (!control.poll && !control.refresh && !control.enabled && !control.owned && control.original_valid)
         || (!control.poll && control.enabled && control.owned && !control.refresh && (control.text || control.value==control.applied)))continue;
