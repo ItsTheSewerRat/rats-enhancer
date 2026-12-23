@@ -66,8 +66,8 @@ void SaveUiRule(const HudControl& group) {
   rats::config::Set(kConfigSection,("UI."+group.label+".RevealGroupHover").c_str(),group.configured.reveal_group_hover);
   rats::config::Set(kConfigSection,("UI."+group.label+".RevealQuestTextChange").c_str(),group.configured.reveal_quest);
   rats::config::Set(kConfigSection,("UI."+group.label+".RevealCombat").c_str(),group.configured.reveal_combat);
-  rats::config::Set(kConfigSection,("UI."+group.label+".RevealMechCombat").c_str(),group.configured.reveal_mech_combat);
   rats::config::Set(kConfigSection,("UI."+group.label+".RevealMechFlight").c_str(),group.configured.reveal_mech_flight);
+  rats::config::Set(kConfigSection,("UI."+group.label+".RevealMechCombat").c_str(),group.configured.reveal_mech_combat);
   rats::config::Set(kConfigSection,("UI."+group.label+".RevealChatUpdate").c_str(),group.configured.reveal_chat);
   rats::config::Set(kConfigSection,("UI."+group.label+".RevealConcertoFull").c_str(),group.configured.reveal_concerto);
  }
@@ -161,17 +161,11 @@ void ResetGraphicsControl(size_t index) {
 }
 #include "cvar_editor.inl"
 
-void InitPresetLibrary(reshade::api::effect_runtime*) {
-  static std::once_flag load;
-  std::call_once(load,[]{
-    rats::config::Get(kPresetLibrarySection,auto_key,auto_presets);
-    alteria::Refresh(auto_presets);
-  });
-}
-
 void LoadEnhancerProfile(int profile){
     ++shortcut_revision;
     enhancer_profile=profile;kConfigSection=kProfileSections[profile];
+    preset_update={};
+    check_preset_categories=false;
     LoadBackgroundCursor(profile);
     ConfigureCursorEarlyLoad(background_cursor_requested);
     camera_enabled=profile!=0;
@@ -210,8 +204,8 @@ void LoadEnhancerProfile(int profile){
       LoadUiValue(group,"RevealGroupHover",&group.configured.reveal_group_hover);
       LoadUiValue(group,"RevealQuestTextChange",&group.configured.reveal_quest);
       LoadUiValue(group,"RevealCombat",&group.configured.reveal_combat);
-      LoadUiValue(group,"RevealMechCombat",&group.configured.reveal_mech_combat);
       LoadUiValue(group,"RevealMechFlight",&group.configured.reveal_mech_flight);
+      LoadUiValue(group,"RevealMechCombat",&group.configured.reveal_mech_combat);
       LoadUiValue(group,"RevealChatUpdate",&group.configured.reveal_chat);
       LoadUiValue(group,"RevealConcertoFull",&group.configured.reveal_concerto);
       group.automatic=EffectiveRule(group);
@@ -289,6 +283,9 @@ void LoadEnhancerProfile(int profile){
     char key[128]{};size_t length=sizeof(key);
     rats::config::Get(kConfigSection,"Preset.Current",key,&length);
     current_preset_key=key;++cvar_setup_revision;
+    check_preset_categories=current_preset_key.starts_with("alteria.");
+    if(!settings_initialized && auto_presets)CheckAlteriaUpdates();
+    else if(!alteria::Read().library)alteria::Refresh(false);
     if(camera_enabled && camera_config_enabled && !camera_config_event)render_refresh_needed=true;
     for(size_t i=0;i<3;++i){
       constexpr int defaults[]={120,240,60};int value=defaults[i];bool enabled=false;
@@ -307,6 +304,7 @@ void InitializeSettings(){
   if(settings_initialized)return;
   const std::lock_guard command_lock(probe::callback_mutex);
   hotkey_capture.warn_only=true;
+  rats::config::Get(kPresetLibrarySection,auto_key,auto_presets);
   rats::config::Get(kPresetLibrarySection,"Windowed.Resolution",windowed_resolution);
     for(const auto& rule:kNamedHudRules) {
       if(std::string_view(rule.asset)=="SP_FightIconTime" || std::string_view(rule.asset)=="SP_IconAim" || std::string_view(rule.asset)=="SP_IconLock")continue;
@@ -376,6 +374,7 @@ void Draw(reshade::api::effect_runtime* runtime) {
   const auto theme=appearance::Prepare(runtime);
   const skin::Scope appearance_scope(appearance::active && appearance::owner.load()==runtime?&theme:nullptr);
   rats::ui::Frame frame;
+  DrawAlteriaConflict();
   const auto matches=[&](const std::string& name){return i18n::Matches(name,search);};
   constexpr const char* profile_names[]={"Off","Preset #1","Preset #2","Preset #3"};
   int selected_profile=enhancer_profile;

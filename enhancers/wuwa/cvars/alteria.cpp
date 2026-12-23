@@ -13,6 +13,7 @@ namespace fs = std::filesystem;
 std::mutex guard;
 Snapshot state;
 bool check = false;
+Source requested;
 
 fs::path Cache() {
     PWSTR folder = nullptr;
@@ -62,24 +63,25 @@ bool Save(const fs::path& path, const std::string& sha, const Files& files) {
 
 }
 
-const char* detail::Publish(Snapshot& next, Files files, const fs::path& path) {
+const char* detail::Publish(Snapshot& next, const Files& files, const fs::path& path) {
     auto data = std::make_shared<Library>();
     Files filtered;
     if (!Revision(next.latest) || !Parse(files, *data, &filtered)) return "Unsupported preset format. Update skipped.";
     data->revision = next.latest;
     auto pending = Save(path, next.latest, filtered) ? nullptr : std::make_shared<Files>(std::move(filtered));
+    const bool replacing=bool(next.library);
     next.library = std::move(data);
     next.pending_cache = std::move(pending);
-    return "Up to date";
+    return replacing ? "Preset library updated." : "Preset library downloaded.";
 }
 
-const char* detail::Update(Snapshot& next, bool online, const fs::path& path) {
+const char* detail::Update(Snapshot& next, bool online, const fs::path& path, const Source& applied) {
     next.latest.clear();
     // Retry a failed write even if the next check is offline or returns the same commit.
     if (next.pending_cache && next.library && Save(path, next.library->revision, *next.pending_cache))
         next.pending_cache.reset();
     if (!next.library && !path.empty()) next.library = Load(path);
-    if (!online) return next.library ? "Offline library" : "Bundled presets";
+    if (!online) return next.library ? nullptr : "Bundled presets";
     http::Handle session(WinHttpOpen(L"RatsEnhancer", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0), WinHttpCloseHandle);
     const auto deadline = GetTickCount64() + 30000;
     std::string sha;
@@ -88,15 +90,32 @@ const char* detail::Update(Snapshot& next, bool online, const fs::path& path) {
                 L"Accept: application/vnd.github.sha\r\n") || !Revision(Trim(sha)))
         return "GitHub check failed. Latest version unknown.";
     next.latest = Trim(sha);
-    if (next.library && next.library->revision == next.latest) return "Up to date";
-    const auto root = L"/AlteriaX/WuWa-Configs/" + std::wstring(next.latest.begin(), next.latest.end()) + L"/";
-    Files files;
-    for (size_t i = 0; i < files.size(); ++i) {
-        auto file = L"Config%20" + std::to_wstring(i+1) + L"/Engine.ini";
-        if (!http::Get(session.get(), L"raw.githubusercontent.com", root + file, files[i], limit, deadline))
-            return "Download incomplete. Retry to update.";
+    const auto download=[&](const std::string& revision, size_t tier, std::string* text) {
+        auto file=L"/AlteriaX/WuWa-Configs/"+std::wstring(revision.begin(),revision.end())+
+            L"/Config%20"+std::to_wstring(tier+1)+L"/Engine.ini";
+        return http::Get(session.get(),L"raw.githubusercontent.com",file,*text,limit,deadline);
+    };
+    next.previous.reset();
+    if (next.library && next.library->revision==applied.revision) next.previous=next.library;
+    const char* status="Preset library already up to date.";
+    if (!next.library || next.library->revision!=next.latest) {
+        Files files;
+        for (size_t i=0; i<files.size(); ++i)
+            if (!download(next.latest,i,&files[i])) return "Download incomplete. Retry to update.";
+        status=Publish(next,files,path);
     }
-    return Publish(next, std::move(files), path);
+    // A previous launch may already have cached the new library. Retrieve only
+    // the applied tier at its exact revision, never infer deletions from names.
+    if (next.library && next.library->revision==next.latest && !next.previous &&
+        Revision(applied.revision) && applied.revision!=next.latest && applied.tier>=0 && applied.tier<5) {
+        auto old=std::make_shared<Library>();
+        old->revision=applied.revision;
+        std::string text;
+        if (!download(old->revision,applied.tier,&text) || !ParseTier(text,&old->configs[applied.tier]))
+            return "Could not verify the previous preset. CVars unchanged.";
+        next.previous=std::move(old);
+    }
+    return status;
 }
 
 namespace {
@@ -104,14 +123,16 @@ DWORD WINAPI Worker(void* module) {
     {
         Snapshot next;
         bool online;
+        Source applied;
         {
             std::lock_guard lock(guard);
             next.library = state.library;
             next.pending_cache = state.pending_cache;
             online = check;
+            applied=requested;
         }
-        try { next.status = detail::Update(next, online, Cache()); }
-        catch (...) { next.status = "Could not refresh presets."; }
+        try { next.status = detail::Update(next, online, Cache(), applied); }
+        catch (...) { next.latest.clear(); next.status = "Could not refresh presets."; }
         std::lock_guard lock(guard);
         state = std::move(next);
     }
@@ -123,11 +144,12 @@ Snapshot Read() {
     std::lock_guard lock(guard);
     return state;
 }
-void Refresh(bool online) {
+void Refresh(bool online, const Source& applied) {
     std::lock_guard lock(guard);
     if (state.busy) return;
     HMODULE module = nullptr;
     check = online;
+    requested=applied;
     if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, reinterpret_cast<LPCWSTR>(&Worker), &module)) {
         if (auto thread = CreateThread(nullptr, 0, Worker, module, 0, nullptr)) {
             CloseHandle(thread);
@@ -136,6 +158,7 @@ void Refresh(bool online) {
         }
         FreeLibrary(module);
     }
+    state.latest.clear();
     state.status = "Could not start preset check.";
 }
 }

@@ -126,16 +126,16 @@ struct Source {
     }
 };
 struct Snapshot {
-    std::shared_ptr<const Library> library;
+    std::shared_ptr<const Library> library,previous;
     std::shared_ptr<const Files> pending_cache;
     std::string latest;
     const char* status="Bundled presets";
     bool busy=false;
 };
 namespace detail {
-const char* Publish(Snapshot& next, Files files, const std::filesystem::path& path);
-const char* Update(Snapshot& next, bool online, const std::filesystem::path& path);
+const char* Publish(Snapshot& next, const Files& files, const std::filesystem::path& path);
+const char* Update(Snapshot& next, bool online, const std::filesystem::path& path, const Source& applied={});
 }
 Snapshot Read();
-void Refresh(bool online);
+void Refresh(bool online, const Source& applied={});
 } // namespace wuwa::alteria

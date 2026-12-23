@@ -394,6 +394,7 @@ bool StartProbe() {
 #include "hud/canvas_runtime.inl"
 #include "menu/hotkey_runtime.inl"
 
+void PumpPresetUpdate();
 // Presentation drives background rebinding and cursor input.
 void OnPresent(reshade::api::command_queue*, reshade::api::swapchain* swapchain, const reshade::api::rect*,
                const reshade::api::rect*, uint32_t, const reshade::api::rect*) {
@@ -405,6 +406,7 @@ void OnPresent(reshade::api::command_queue*, reshade::api::swapchain* swapchain,
   const std::unique_lock command_lock(probe::callback_mutex, std::try_to_lock);
   if (!command_lock.owns_lock()) return;
   PumpCameraMotion();
+  PumpPresetUpdate();
   if(ui_enabled && hud_runtime_valid && runtime_ready && inheritance_pending) {
     ApplyInheritancePlan();
   }
@@ -425,7 +427,6 @@ void attach(HMODULE) {
     reshade::register_event<reshade::addon_event::init_device>(wuwa::inspector::StartGraphics);
     reshade::register_event<reshade::addon_event::destroy_device>(wuwa::pipeline_cache::Destroy);
     reshade::register_event<reshade::addon_event::init_device>(wuwa::inspector::StartCameraMotion);
-    reshade::register_event<reshade::addon_event::init_effect_runtime>(wuwa::inspector::InitPresetLibrary);
     reshade::register_event<reshade::addon_event::init_device>(wuwa::inspector::shutdown_compat::Init);
     reshade::register_event<reshade::addon_event::destroy_device>(wuwa::inspector::shutdown_compat::Destroy);
     namespace appearance = wuwa::inspector::appearance;
@@ -457,7 +458,6 @@ void detach(HMODULE) {
     reshade::unregister_event<reshade::addon_event::init_device>(wuwa::inspector::StartGraphics);
     reshade::unregister_event<reshade::addon_event::destroy_device>(wuwa::pipeline_cache::Destroy);
     reshade::unregister_event<reshade::addon_event::init_device>(wuwa::inspector::StartCameraMotion);
-    reshade::unregister_event<reshade::addon_event::init_effect_runtime>(wuwa::inspector::InitPresetLibrary);
     reshade::unregister_event<reshade::addon_event::init_device>(wuwa::inspector::shutdown_compat::Init);
     reshade::unregister_event<reshade::addon_event::destroy_device>(wuwa::inspector::shutdown_compat::Destroy);
     reshade::unregister_event<reshade::addon_event::reshade_open_overlay>(wuwa::inspector::OnHoverOverlay);
