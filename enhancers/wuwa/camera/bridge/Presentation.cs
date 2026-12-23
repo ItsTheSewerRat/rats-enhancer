@@ -17,6 +17,7 @@ public static class Presentation {
     static WindowedModes modes;
     static WindowedResolutions picker;
     static MovementPrompt prompt;
+    static Func<int> mechState;
 
     public static IntPtr BuildWithDisplayState(Type type) {
         if(type?.FullName!="MenuModel")return IntPtr.Zero;
@@ -24,6 +25,49 @@ public static class Presentation {
         return Marshal.GetFunctionPointerForDelegate(callback);
     }
 
+    // Only read existing game state. No controller creation or event subscriptions.
+    static Func<bool> BindMechHover(Assembly assembly,Type team) {
+        // MechaHudHandle.RefreshCurMoveMode distinguishes hover from jet flight.
+        var generated=Array.Find(AppDomain.CurrentDomain.GetAssemblies(),a=>a.GetName().Name=="Aki.Generated");
+        var definitions=generated?.GetType("GameplayTagDefine");
+        var tags=definitions?.GetProperty("EGameplayTagId",Static)?.GetValue(null) as IReadOnlyDictionary<string,int>;
+        if(tags==null || !tags.TryGetValue("行为状态.动作状态.机甲悬浮",out int hover))return null;
+        var component=assembly.GetType("BaseTagComponent",true);
+        var handle=E.Variable(team.GetProperty("GetCurrentEntity",Instance).PropertyType);
+        var entity=E.Field(handle,"Entity");
+        var get=entity.Type.GetMethod("GetComponent",Instance,null,Type.EmptyTypes,null).MakeGenericMethod(component);
+        var tag=E.Variable(component);
+        var has=component.GetMethod("HasTag",Instance,null,new[]{typeof(int)},null);
+        return E.Lambda<Func<bool>>(E.Block(new[]{handle,tag},
+            E.Assign(handle,E.Property(E.Property(null,team,"Instance"),"GetCurrentEntity")),
+            E.AndAlso(E.ReferenceNotEqual(handle,E.Constant(null,handle.Type)),
+                E.AndAlso(E.ReferenceNotEqual(entity,E.Constant(null,entity.Type)),
+                    E.Block(E.Assign(tag,E.Call(entity,get)),E.AndAlso(E.ReferenceNotEqual(tag,E.Constant(null,component)),
+                        E.Call(tag,has,E.Constant(hover)))))))).Compile();
+    }
+
+    static Func<int> BindMechState() {
+        var assembly=menu.Assembly;
+        var team=assembly.GetType("SceneTeamModel",true);
+        var helper=assembly.GetType("MechaFunctionHelper",true);
+        var controller=assembly.GetType("FormationDataController",true);
+        var current=E.Property(null,team,"Instance");
+        var formation=E.Variable(controller);
+        var mounted=E.AndAlso(E.ReferenceNotEqual(current,E.Constant(null,team)),
+            E.Call(helper.GetMethod("CurrentIsOnMecha",Static,null,Type.EmptyTypes,null)));
+        E flying=E.Call(helper.GetMethod("IsMechaFlying",Static,null,Type.EmptyTypes,null));
+        try {
+            var hover=BindMechHover(assembly,team);
+            if(hover!=null)flying=E.OrElse(flying,E.Invoke(E.Constant(hover)));
+        } catch { /* Older builds may only expose the jet flight helper. */ }
+        var fighting=E.Block(new[]{formation},E.Assign(formation,E.Property(null,controller,"Instance")),
+            E.AndAlso(E.ReferenceNotEqual(formation,E.Constant(null,controller)),E.Property(formation,"GlobalIsInFight")));
+        return E.Lambda<Func<int>>(E.Condition(mounted,E.Or(
+            E.Condition(flying,E.Constant(8),E.Constant(0)),
+            E.Condition(fighting,E.Constant(16),E.Constant(0))),E.Constant(0))).Compile();
+    }
+
+    // Only on the verified game thread. Low bits are failures / mode requests, then flight and combat.
     static int Apply(int flags,IntPtr sizes,IntPtr window,ref int selection) {
         if((flags&1)==0)StartupResolution.Finish();
         int failed=0;
@@ -41,6 +85,13 @@ public static class Presentation {
             if((flags&2)!=0 && prompt==null)prompt=new MovementPrompt();
             prompt?.Update((flags&2)!=0);
         } catch {failed|=2;}
+        if((flags&4)!=0) {
+            if(mechState==null) {
+                try { mechState=BindMechState(); }
+                catch { mechState=()=>0; }
+            }
+            try { return failed|mechState(); } catch {}
+        }
         return failed;
     }
 

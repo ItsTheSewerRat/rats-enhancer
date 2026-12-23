@@ -4,7 +4,8 @@ struct TextSignal { HudTarget target; uintptr_t field=0; std::string previous{};
 std::vector<TextSignal> quest_text_signals;
 bool render_combat_valid=false,render_in_battle=false;
 bool combat_valid=false,in_combat=false;
-uint64_t combat_sample_ms=0;
+uint64_t combat_sample_ms=0,mech_sample_ms=0;
+bool mech_flying=false,mech_fighting=false;
 bool render_refresh_needed=false;
 bool combat_binding_refresh_needed=false;
 
@@ -13,6 +14,7 @@ uint64_t signal_sample_ms=0,quest_changed_ms=0,quest_change_count=0,chat_changed
 void ConfigureSignalCapture() {
   render_combat_valid=false;
   combat_valid=false;in_combat=false;combat_sample_ms=0;
+  mech_flying=mech_fighting=false;mech_sample_ms=0;
   auto previous_text_signals=std::move(quest_text_signals);
   quest_text_signals.clear();
   const auto previous_sample_ms=signal_sample_ms;signal_sample_ms=0;
@@ -88,6 +90,8 @@ void SignalTick(bool selected,DWORD thread,uint32_t scheduler,bool context,bool 
 }
 bool SignalReveal(const HudControl& group,uint64_t now) {
   return (group.automatic.reveal_combat && combat_valid && in_combat && now>=combat_sample_ms && now-combat_sample_ms<=500)
+      || (((group.automatic.reveal_mech_flight && mech_flying) || (group.automatic.reveal_mech_combat && mech_fighting))
+          && now>=mech_sample_ms && now-mech_sample_ms<=500)
       || (group.automatic.reveal_chat && group.label=="Chat" && now>=signal_sample_ms && now-signal_sample_ms<=500
           && chat_changed_ms && now>=chat_changed_ms && now-chat_changed_ms<500)
       || (group.automatic.reveal_concerto && PartyIntroReady(group,now))

@@ -66,6 +66,8 @@ void SaveUiRule(const HudControl& group) {
   rats::config::Set(kConfigSection,("UI."+group.label+".RevealGroupHover").c_str(),group.configured.reveal_group_hover);
   rats::config::Set(kConfigSection,("UI."+group.label+".RevealQuestTextChange").c_str(),group.configured.reveal_quest);
   rats::config::Set(kConfigSection,("UI."+group.label+".RevealCombat").c_str(),group.configured.reveal_combat);
+  rats::config::Set(kConfigSection,("UI."+group.label+".RevealMechCombat").c_str(),group.configured.reveal_mech_combat);
+  rats::config::Set(kConfigSection,("UI."+group.label+".RevealMechFlight").c_str(),group.configured.reveal_mech_flight);
   rats::config::Set(kConfigSection,("UI."+group.label+".RevealChatUpdate").c_str(),group.configured.reveal_chat);
   rats::config::Set(kConfigSection,("UI."+group.label+".RevealConcertoFull").c_str(),group.configured.reveal_concerto);
  }
@@ -208,6 +210,8 @@ void LoadEnhancerProfile(int profile){
       LoadUiValue(group,"RevealGroupHover",&group.configured.reveal_group_hover);
       LoadUiValue(group,"RevealQuestTextChange",&group.configured.reveal_quest);
       LoadUiValue(group,"RevealCombat",&group.configured.reveal_combat);
+      LoadUiValue(group,"RevealMechCombat",&group.configured.reveal_mech_combat);
+      LoadUiValue(group,"RevealMechFlight",&group.configured.reveal_mech_flight);
       LoadUiValue(group,"RevealChatUpdate",&group.configured.reveal_chat);
       LoadUiValue(group,"RevealConcertoFull",&group.configured.reveal_concerto);
       group.automatic=EffectiveRule(group);

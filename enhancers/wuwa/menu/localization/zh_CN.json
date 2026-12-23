@@ -297,6 +297,8 @@
   "Reveal on quest update": "任务更新时显示",
   "Show when the tracked quest changes.": "当前追踪的任务内容发生变化时显示。",
   "Reveal in combat": "战斗时显示",
+  "Reveal during mech flight": "机甲飞行时显示",
+  "Reveal in mech combat": "机甲战斗时显示",
   "Show during combat.": "进入战斗状态时自动显示。",
   "Reveal on chat update": "聊天更新时显示",
   "Show when displayed chat text changes.": "聊天栏有新消息时自动显示。",

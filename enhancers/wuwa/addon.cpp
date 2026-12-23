@@ -193,11 +193,12 @@ void AlphaTickAction(bool selected, DWORD thread, uint32_t scheduler) {
     }
     const bool watch_camera_combat=camera_native_in_combat && CameraMotionNeeded();
     bool combat=watch_camera_combat,quest=false,chat=false;
-    bool notifications=false,intro=false;
+    bool notifications=false,intro=false,mech=false;
     if(hud_runtime_valid) {
       for(const auto& group:hud_controls)if(group.automatic.mode==2) {
         notifications|=group.automatic.reveal_notification;
         intro|=group.automatic.reveal_concerto;
+        mech|=group.automatic.reveal_mech_flight || group.automatic.reveal_mech_combat;
         combat|=group.automatic.reveal_combat;quest|=group.automatic.reveal_quest;chat|=group.automatic.reveal_chat;
       }
     }
@@ -224,7 +225,7 @@ void AlphaTickAction(bool selected, DWORD thread, uint32_t scheduler) {
       WholeUiTick();
       if(context && selected){
         GraphicsTick();CameraConfigTick();ApplyCameraFade(camera_motion_binding);
-        const int flags=(expand_windowed?1:0) | (ui_enabled && hide_movement_prompt?2:0);
+        const int flags=(expand_windowed?1:0) | (ui_enabled && hide_movement_prompt?2:0) | (ui_enabled && mech?4:0);
         static uint64_t next_update=0;
         if(camera_motion_binding.presentation && (flags!=presentation_request ||
             ((flags || presentation_failed) && now>=next_update))) {
@@ -238,6 +239,9 @@ void AlphaTickAction(bool selected, DWORD thread, uint32_t scheduler) {
           // The game-thread picker owns manual changes from this point.
           if(wuwa::startup_window::active.load())wuwa::startup_window::active=false;
           presentation_failed=result&7;
+          mech_flying=(result&8)!=0;
+          mech_fighting=(result&16)!=0;
+          mech_sample_ms=now;
           if(selection!=windowed_resolution) {
             windowed_resolution=selection;
             rats::config::Set(kPresetLibrarySection,"Windowed.Resolution",selection);
