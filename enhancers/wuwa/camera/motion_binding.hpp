@@ -23,8 +23,8 @@ struct Binding {
   std::array<void*,6> methods{};
   using Control=int(*)(int);
   Control fade_control=nullptr;
-  int(*presentation)(int,const char*,HWND)=nullptr;
-  bool fade_checked=false;
+  int(*presentation)(int,const char*,HWND,int*)=nullptr;
+  bool fade_checked=false,resolution_checked=false;
   unsigned allocation_attempts=0;bool waiting_allocation=false;
   std::array<void*,6> originals{},targets{};
   Invoke invoke=nullptr;
@@ -35,7 +35,7 @@ struct Binding {
   std::array<std::array<unsigned char,5>,6> vanilla{},patched{};
 };
 // Exported Mono APIs own metadata layout and JIT resolution. No private offsets.
-inline Binding Bind(Binding result={}) {
+inline Binding Bind(Binding result,int selection,HWND (*window)()) {
   result.waiting_allocation=false;
   const auto module=GetModuleHandleW(L"coreclr.dll");if(!module)return result;
 #define MONO(name,signature) const auto name=reinterpret_cast<signature>(GetProcAddress(module,#name));if(!name)return result
@@ -94,6 +94,53 @@ inline Binding Bind(Binding result={}) {
   mono_image_close(image);if(!assembly || status)return result;
   result.status="Camera bridge methods unavailable";
   auto* bridge=mono_class_from_name(mono_assembly_get_image(assembly),"WuWaEnhancer","CameraBridge");if(!bridge)return result;
+  if(selection && !result.resolution_checked) {
+    result.resolution_checked=true;
+    // Bind before the manager restores its cached resolution ID at startup.
+    const auto bind_resolution=[&] {
+      auto* manager=mono_class_from_name(result.game_image,"","GameSettingsManager");
+      auto* startup=mono_class_from_name(mono_assembly_get_image(assembly),"WuWaEnhancer","StartupResolution");
+      if(!manager || !startup)return false;
+      auto* method=mono_class_get_method_from_name(manager,"ApplyValue",3);
+      auto* build=mono_class_get_method_from_name(startup,"Build",3);
+      auto* publish=mono_class_get_method_from_name(startup,"SetOriginal",1);
+      if(!method || !build || !publish || mono_method_get_class(method)!=manager)return false;
+      auto* signature=mono_method_signature(method);
+      if(!signature || !mono_signature_is_instance(signature) || mono_signature_get_param_count(signature)!=3 ||
+         mono_type_get_type(mono_signature_get_return_type(signature))!=2)return false;
+      auto* target=mono_compile_method(method);
+      auto* info=target?mono_jit_info_table_find(domain,target):nullptr;
+      if(!info || mono_jit_info_get_method(info)!=method || mono_jit_info_get_code_start(info)!=target ||
+         mono_jit_info_get_code_size(info)<32)return false;
+      void* exception=nullptr;
+      void* args[]={mono_type_get_object(domain,mono_class_get_type(manager)),&selection,&window};
+      auto* boxed=mono_runtime_invoke(build,nullptr,args,&exception);
+      if(exception || !boxed)return false;
+      void* wrapper=nullptr;
+      std::memcpy(&wrapper,mono_object_unbox(boxed),sizeof(wrapper));
+      MEMORY_BASIC_INFORMATION region{};
+      if(!wrapper || !VirtualQuery(wrapper,&region,sizeof(region)) || region.State!=MEM_COMMIT ||
+         !(region.Protect&(PAGE_EXECUTE|PAGE_EXECUTE_READ|PAGE_EXECUTE_READWRITE)))return false;
+      const std::lock_guard lock(inline_hook::mutex);
+      const auto first=*static_cast<const unsigned char*>(target);
+      if(first==0xe9 || first==0xeb || first==0xff)return false;
+      const bool initialize=!inline_hook::hooks && !inline_hook::startup_slot;
+      if(initialize && MH_Initialize()!=MH_OK)return false;
+      void* original=nullptr;
+      if(MH_CreateHook(target,wrapper,&original)==MH_OK) {
+        void* forward[]={&original};
+        mono_runtime_invoke(publish,nullptr,forward,&exception);
+        if(!exception && MH_EnableHook(target)==MH_OK) {
+          ++inline_hook::hooks;
+          return true;
+        }
+        MH_RemoveHook(target);
+      }
+      if(initialize)MH_Uninitialize();
+      return false;
+    };
+    if(!bind_resolution())reshade::log::message(reshade::log::level::warning,"WuWa startup resolution unavailable. Using normal window restore.");
+  }
   if(!result.ui_roots_checked) {
     result.ui_roots_checked=true;
     auto* layer=mono_class_from_name(result.game_image,"CSharpScript.Game.Ui","UiLayer");
@@ -125,7 +172,7 @@ inline Binding Bind(Binding result={}) {
     result.fade_checked=true;
     auto* menu=mono_class_from_name(result.game_image,"","MenuModel");
     auto* settings=mono_class_from_name(mono_assembly_get_image(assembly),"WuWaEnhancer","Presentation");
-    auto* setup=settings?mono_class_get_method_from_name(settings,"BuildWithModes",1):nullptr;
+    auto* setup=settings?mono_class_get_method_from_name(settings,"BuildWithDisplayState",1):nullptr;
     if(menu && setup) {
       void* exception=nullptr;void* args[]={mono_type_get_object(domain,mono_class_get_type(menu))};
       auto* boxed=mono_runtime_invoke(setup,nullptr,args,&exception);

@@ -11,27 +11,31 @@ public static class Presentation {
     const BindingFlags Static=BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Static;
     const BindingFlags Instance=BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Instance;
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    delegate int Control(int flags,IntPtr sizes,IntPtr window);
+    delegate int Control(int flags,IntPtr sizes,IntPtr window,ref int selection);
     static readonly Control callback=Apply;
     static Type menu;
     static WindowedModes modes;
     static WindowedResolutions picker;
     static MovementPrompt prompt;
 
-    public static IntPtr BuildWithModes(Type type) {
+    public static IntPtr BuildWithDisplayState(Type type) {
         if(type?.FullName!="MenuModel")return IntPtr.Zero;
         menu=type;
         return Marshal.GetFunctionPointerForDelegate(callback);
     }
 
-    // Called only on the verified game thread. Return one failure bit per feature.
-    static int Apply(int flags,IntPtr sizes,IntPtr window) {
+    static int Apply(int flags,IntPtr sizes,IntPtr window,ref int selection) {
+        if((flags&1)==0)StartupResolution.Finish();
         int failed=0;
         try {
             if((flags&1)!=0 && modes==null)modes=new WindowedModes();
             modes?.Update((flags&1)!=0);
-            if(modes!=null && modes.Active && picker==null)picker=new WindowedResolutions(menu.Assembly,modes.windowed);
-            if(picker!=null && picker.Update((flags&1)!=0,modes.Active,sizes,window))failed|=4;
+            if(modes!=null && modes.Active && picker==null)
+                picker=new WindowedResolutions(menu.Assembly,modes.windowed,selection);
+            if(picker!=null) {
+                if(picker.Update((flags&1)!=0,modes.Active,sizes,window,modes.Stock))failed|=4;
+                selection=picker.Selection;
+            }
         } catch {failed|=1;}
         try {
             if((flags&2)!=0 && prompt==null)prompt=new MovementPrompt();
@@ -40,11 +44,12 @@ public static class Presentation {
         return failed;
     }
 
-    sealed class WindowedModes {
+    internal sealed class WindowedModes {
         readonly FieldInfo model,renderer,allowed,x,y;
         readonly MethodInfo list;
         internal readonly Func<bool> windowed;
         internal bool Active => owner!=null;
+        internal readonly HashSet<WindowedResolutions.Size> Stock=new HashSet<WindowedResolutions.Size>();
         object owner,source;
         List<int> original,expanded;
 
@@ -61,6 +66,10 @@ public static class Presentation {
                pair.FullName!="UnrealEngine.FIntPoint" || list.ReturnType!=typeof(List<>).MakeGenericType(pair) ||
                x.FieldType!=typeof(int) || y.FieldType!=typeof(int))throw new InvalidOperationException();
 
+            windowed=BindWindowed(pair);
+        }
+
+        internal static Func<bool> BindWindowed(Type pair) {
             var settings=pair.Assembly.GetType("UnrealEngine.UGameUserSettings",true);
             var get=settings.GetMethod("GetGameUserSettings",Static,null,Type.EmptyTypes,null);
             var mode=settings.GetMethod("GetFullscreenMode",Instance,null,Type.EmptyTypes,null);
@@ -68,7 +77,7 @@ public static class Presentation {
             if(get.ReturnType!=settings || kind.FullName!="UnrealEngine.EWindowMode" ||
                mode.ReturnType.GetGenericTypeDefinition().FullName!="UnrealEngine.TEnumAsByte`1")throw new InvalidOperationException();
             var value=E.Variable(settings);
-            windowed=E.Lambda<Func<bool>>(E.Block(new[]{value},E.Assign(value,E.Call(get)),
+            return E.Lambda<Func<bool>>(E.Block(new[]{value},E.Assign(value,E.Call(get)),
                 E.AndAlso(E.ReferenceNotEqual(value,E.Constant(null,settings)),
                     E.Equal(E.Convert(E.Call(value,mode),kind),E.Constant(Enum.Parse(kind,"Windowed"),kind))))).Compile();
         }
@@ -93,8 +102,10 @@ public static class Presentation {
             var ratios=new HashSet<float>();
             for(int i=1;i<current.Count;i+=2)if(current[i]>0)ratios.Add((float)current[i-1]/current[i]);
             var copy=new List<int>(current);
+            Stock.Clear();
             foreach(var pair in entries) {
                 int width=(int)x.GetValue(pair),height=(int)y.GetValue(pair);
+                Stock.Add(new WindowedResolutions.Size(width,height));
                 if(width<=0 || height<=0 || !ratios.Add((float)width/height))continue;
                 copy.Add(width);copy.Add(height);
             }

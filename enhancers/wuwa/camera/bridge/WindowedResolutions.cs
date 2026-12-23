@@ -26,7 +26,11 @@ internal sealed class WindowedResolutions {
     ResolutionGuard guard;
     ResolutionLabel label;
     bool enabled,configured;
-    Size extra,requested,previous;
+    Size extra,requested,previous,preferred;
+    readonly Func<bool> loadingApplied;
+    bool loaded,restorePending,firstActivation=true;
+    int? verifyAt;
+    internal int Selection=>preferred.Valid ? (preferred.width<<16)|preferred.height : 0;
     int requestedAt;
     HashSet<Size> nativeSizes;
     bool retryReturn;
@@ -63,7 +67,8 @@ internal sealed class WindowedResolutions {
     struct Rect {internal int left,top,right,bottom;}
     [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr window,out Rect bounds);
 
-    bool FitsDisplay(Size size) {
+    bool FitsDisplay(Size size)=>FitsDisplay(gameWindow,size);
+    internal static bool FitsDisplay(IntPtr gameWindow,Size size) {
         if(gameWindow==IntPtr.Zero)return false;
         var monitor=MonitorFromWindow(gameWindow,2); // MONITOR_DEFAULTTONEAREST
         var info=new MonitorInfo{size=Marshal.SizeOf<MonitorInfo>()};
@@ -80,7 +85,18 @@ internal sealed class WindowedResolutions {
         throw new MissingFieldException(type.FullName,name);
     }
 
-    internal WindowedResolutions(Assembly assembly,Func<bool> inWindow) {
+    internal WindowedResolutions(Assembly assembly,Func<bool> inWindow,int selection) {
+        preferred=new Size(selection>>16,selection&0xffff);
+        // OnOpenLoading reapplies the game's saved mode ID before setting this flag.
+        // Read the existing manager only. Its Instance property can create one.
+        var settings=assembly.GetType("GameSettingsManager");
+        var instance=settings?.GetField("_instance",Static);
+        var applied=settings?.GetField("IsGameSettingsAppliedOnOpenLoading",Instance);
+        if(instance!=null && instance.FieldType==settings && applied?.FieldType==typeof(bool)) {
+            var owner=E.Variable(settings);
+            loadingApplied=E.Lambda<Func<bool>>(E.Block(new[]{owner},E.Assign(owner,E.Field(null,instance)),
+                E.AndAlso(E.ReferenceNotEqual(owner,E.Constant(null,settings)),E.Field(owner,applied)))).Compile();
+        }
         windowed=inWindow;
         var controller=assembly.GetType("GameSettingsController");
         settingsController=controller?.GetProperty("Instance",Static);
@@ -146,9 +162,26 @@ internal sealed class WindowedResolutions {
     }
 
     // Request Windows modes only once the game has populated a new list.
-    internal bool Update(bool feature,bool active,IntPtr sizes,IntPtr window) {
+    internal bool Update(bool feature,bool active,IntPtr sizes,IntPtr window,HashSet<Size> modes) {
         bool replaced=gameWindow!=window;
-        bool resume=active && !enabled && extra.Valid;
+        if(active) {
+            bool applied=loadingApplied!=null && loadingApplied();
+            if(preferred.Valid && (firstActivation || (applied && !loaded))) {
+                restorePending=true;
+                // The native resize can land after the settings flag changes.
+                // Recheck once, then leave ordinary window resizing alone.
+                verifyAt=unchecked(Environment.TickCount+1000);
+            } else if(verifyAt.HasValue && unchecked(Environment.TickCount-verifyAt.Value)>=0) {
+                verifyAt=null;
+                if(!requested.Valid && editor==null)restorePending=true;
+            } else if(!enabled && extra.Valid && extra.Same(preferred))restorePending=true;
+            loaded=applied;
+            firstActivation=false;
+        } else {
+            verifyAt=null;
+            if(!feature)restorePending=false;
+        }
+        nativeSizes=modes;
         if((enabled && !active) || replaced)++generation;
         gameWindow=window;
         configured=feature;
@@ -169,10 +202,24 @@ internal sealed class WindowedResolutions {
             }
         }
         if(!active)return false;
-        if(resume) {
-            // The game can reapply its last fullscreen ID on return to windowed.
-            if(!Request(extra,null)) {extra=default;guard?.Restore();}
-        } else if(requested.Valid)CheckResize();
+        if(requested.Valid)CheckResize();
+        if(restorePending && !requested.Valid && window!=IntPtr.Zero && editor==null && target==null) {
+            var actual=DisplayedSize();
+            if(actual.Valid) {
+                restorePending=false;
+                if(FitsDisplay(preferred)) {
+                    var stored=Read(current.Invoke(get.Invoke(null,null),null));
+                    if(!actual.Same(preferred) || !stored.Same(preferred))Request(preferred,null);
+                    else if(!nativeSizes.Contains(preferred)) {
+                        (guard??=new ResolutionGuard(this)).Protect(preferred);
+                        extra=preferred;
+                    }
+                }
+            }
+        }
+        // Keep the early guard until a real viewport has been checked or
+        // the player opens the picker. Never compete with manual selection.
+        if(!restorePending || target!=null)StartupResolution.Finish();
         // The parent can be visible again while the closing picker is still registered.
         try { (label??=new ResolutionLabel(this)).Refresh(target); } catch {}
         if(target==null)return false;
@@ -270,7 +317,7 @@ internal sealed class WindowedResolutions {
         }
     }
 
-    struct Size {
+    internal struct Size {
         internal int width,height;
         internal Size(int x,int y){width=x;height=y;}
         // Below the game's minimum window, Windows can deliver a different
@@ -292,7 +339,8 @@ internal sealed class WindowedResolutions {
 
     // WuWa maps a window resize back to a fullscreen mode ID. An unlisted
     // size returns -1, which ApplyResolution clamps to the largest mode.
-    // Reject only that writeback, before the game also saves the invalid ID.
+    // Also reject the automatic replay of a stale ID if the window already
+    // has the verified preference. Always forward explicit menu selections.
     sealed class ResolutionGuard {
         readonly WindowedResolutions ui;
         readonly object setting;
@@ -320,16 +368,21 @@ internal sealed class WindowedResolutions {
             var source=E.Parameter(reason);
             var invalid=E.AndAlso(E.Equal(index,E.Constant(-1)),
                 E.Equal(source,E.Constant(Enum.Parse(reason,"AnyTime"),reason)));
-            var reject=E.AndAlso(invalid,E.Call(E.Constant(this),typeof(ResolutionGuard).GetMethod(nameof(Matches),Instance)));
+            var automatic=E.OrElse(
+                E.Equal(source,E.Constant(Enum.Parse(reason,"WhenGameStart"),reason)),
+                E.Equal(source,E.Constant(Enum.Parse(reason,"WhenLoading"),reason)));
+            var reject=E.AndAlso(E.OrElse(invalid,automatic),
+                E.Call(E.Constant(this),typeof(ResolutionGuard).GetMethod(nameof(Matches),Instance),automatic));
             filtered=E.Lambda(signature,E.AndAlso(E.Not(reject),E.Invoke(E.Constant(original,signature),index,source)),
                 index,source).Compile();
         }
 
-        bool Matches() {
+        bool Matches(bool automatic) {
             if(!requested.Valid || !ui.configured || Environment.CurrentManagedThreadId!=thread)return false;
             try {
                 if(!ui.windowed())return false;
                 var size=ui.Read(ui.current.Invoke(ui.get.Invoke(null,null),null));
+                if(automatic)return requested.Same(ui.preferred) && size.Same(requested) && ui.FitsDisplay(requested);
                 return size.Valid && (size.Same(requested) || size.Same(ui.extra) ||
                     (ui.requested.Valid && size.Same(ui.DisplayedSize())));
             } catch {return false;}
@@ -361,6 +414,7 @@ internal sealed class WindowedResolutions {
         requestedAt=Environment.TickCount;
         retryReturn=done==null;
         completed=done;
+        if(done!=null)verifyAt=null;
         try {
             setMode.Invoke(settings,new[]{windowMode});
             request.Invoke(null,new object[]{"r.SetRes",size.ToString()+"w"});
@@ -377,7 +431,7 @@ internal sealed class WindowedResolutions {
         var elapsed=unchecked(Environment.TickCount-requestedAt);
         bool match=actual.Same(requested);
         // A display-mode transition may consume the first resize while it
-        // reapplies its own ID. Only a return to windowed gets a single retry.
+        // reapplies its own ID. Only automatic restores get a single retry.
         if(!match && elapsed<2000) {
             if(retryReturn && elapsed>=500) {
                 retryReturn=false;
@@ -403,6 +457,11 @@ internal sealed class WindowedResolutions {
             // dimensions from the -1 writeback without accepting the request.
             extra=nativeSizes.Contains(actual)?default:actual;
             ok=match && Read(current.Invoke(settings,null)).Same(actual);
+            // Only a confirmed user choice may replace the persisted preference.
+            if(ok && completed!=null) {
+                preferred=actual;
+                restorePending=false;
+            }
             // A resize notification can precede SetScreenResolution. Ask the game
             // to reconcile verified stock modes using its own index on the next tick.
             if(ok && !extra.Valid && !stored.Same(actual) && notifySettings?.ReturnType==typeof(void)) {
@@ -517,7 +576,7 @@ internal sealed class WindowedResolutions {
                 if(size.Valid && size.width<=maximum.width && size.height<=maximum.height && seen.Add(size))
                     rows.Add(size);
             }
-            ui.nativeSizes=new HashSet<Size>();
+            ui.nativeSizes.Clear();
             foreach(var value in stock) {
                 var size=ui.Read(value);
                 ui.nativeSizes.Add(size);

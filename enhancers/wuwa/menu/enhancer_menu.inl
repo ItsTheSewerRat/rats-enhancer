@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-constexpr const char* kPresetLibrarySection="wuwa-enhancer";
 constexpr const char* kProfileSections[]={"wuwa-enhancer-off",kPresetLibrarySection,"wuwa-enhancer-preset2","wuwa-enhancer-preset3"};
 int enhancer_profile=1;
 const char* kConfigSection=kPresetLibrarySection;
@@ -304,6 +303,7 @@ void InitializeSettings(){
   if(settings_initialized)return;
   const std::lock_guard command_lock(probe::callback_mutex);
   hotkey_capture.warn_only=true;
+  rats::config::Get(kPresetLibrarySection,"Windowed.Resolution",windowed_resolution);
     for(const auto& rule:kNamedHudRules) {
       if(std::string_view(rule.asset)=="SP_FightIconTime" || std::string_view(rule.asset)=="SP_IconAim" || std::string_view(rule.asset)=="SP_IconLock")continue;
       auto existing=std::find_if(hud_controls.begin(),hud_controls.end(),[&](const auto& group){return group.label==rule.label;});
