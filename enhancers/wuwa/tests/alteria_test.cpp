@@ -65,6 +65,19 @@ int main(int argc,char** argv){
         invalid[4].insert(invalid[4].find("r.A="),std::string(bad)+"\n");
         assert(!Parse(invalid,data) && data.configs[0].size()==11);
     }
+    auto expanded=files;
+    expanded[4].insert(expanded[4].find("r.A="),"kuro.BirdFlock.Enable=0\nother.Unrelated=skip\n");
+    Library filtered,reloaded;
+    Files cleaned;
+    assert(Parse(expanded,filtered,&cleaned) && filtered.configs[4].size()==12);
+    assert(cleaned[4].starts_with("[SystemSettings]\n") && cleaned[4].find("kuro.BirdFlock.Enable=0\n")!=std::string::npos);
+    for(const auto token:{"Paths","r.RayTracing.LoadConfig","[LogFiles]","other.Unrelated","r.VRS.Enable"})
+        assert(cleaned[4].find(token)==std::string::npos);
+    assert(Parse(cleaned,reloaded) && reloaded.configs[4].size()==12);
+    const auto tier=AlteriaRows(&reloaded,4,{});
+    assert(std::any_of(tier.begin(),tier.end(),[](const auto& row){
+        return row.name=="kuro.BirdFlock.Enable" && row.widget==GraphicsWidget::Toggle && row.enabled && row.value==0;
+    }));
     Snapshot offline;
     offline.latest=std::string(40,'b');
     detail::Publish(offline,files,{});

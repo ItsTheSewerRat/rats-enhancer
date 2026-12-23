@@ -64,9 +64,10 @@ bool Save(const fs::path& path, const std::string& sha, const Files& files) {
 
 const char* detail::Publish(Snapshot& next, Files files, const fs::path& path) {
     auto data = std::make_shared<Library>();
-    if (!Revision(next.latest) || !Parse(files, *data)) return "Unsupported preset format. Update skipped.";
+    Files filtered;
+    if (!Revision(next.latest) || !Parse(files, *data, &filtered)) return "Unsupported preset format. Update skipped.";
     data->revision = next.latest;
-    auto pending = Save(path, next.latest, files) ? nullptr : std::make_shared<Files>(std::move(files));
+    auto pending = Save(path, next.latest, filtered) ? nullptr : std::make_shared<Files>(std::move(filtered));
     next.library = std::move(data);
     next.pending_cache = std::move(pending);
     return "Up to date";

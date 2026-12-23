@@ -472,6 +472,7 @@
   "0 Off\n1 Retention\n2 Loading\n3 Retention and loading": "0 关闭\n1 保留\n2 加载\n3 保留与加载",
   "Static mesh LOD distance scale": "静态网格 LOD 距离倍率",
   "Model detail": "模型细节",
+  "Bird flocks": "鸟群",
   "Planned grid loading range scale": "网格预加载范围倍率",
   "Skeletal mesh LOD reference FOV": "骨骼网格 LOD 参考 FOV",
   "Light shaft scattering": "光柱散射",

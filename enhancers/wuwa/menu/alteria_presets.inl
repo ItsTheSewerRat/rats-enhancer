@@ -70,6 +70,7 @@ constexpr PresetCVar kAlteriaCVars[]={
   {"r.Streaming.RenderAssetMinKuroBoostFactor","Minimum streaming boost","Texture streaming",GraphicsWidget::Slider,false,0,4,"",{}},
   {"r.Kuro.LandscapeCaptureSize","Landscape capture size","Model detail",GraphicsWidget::Slider,true,0,2,"",{}},
   {"wp.Runtime.PlannedLoadingRangeScaleExtra","Extra grid loading range","World streaming",GraphicsWidget::Slider,false,0.1,4,"",{}},
+  {"kuro.BirdFlock.Enable","Bird flocks","Model detail",GraphicsWidget::Toggle,true,0,1,"",{}},
   {"r.VRS.BasePass","Base pass","Variable rate shading",GraphicsWidget::Toggle,true,0,1,"",{}},
   {"r.VRS.Decals","Decals","Variable rate shading",GraphicsWidget::Toggle,true,0,1,"",{}},
   {"r.VRS.Lights","Lights","Variable rate shading",GraphicsWidget::Toggle,true,0,1,"",{}},
