@@ -219,7 +219,8 @@ struct ImportReview {
 };
 
 ImportReview ReviewCVarImport(std::vector<SharedCVar>* rows,bool append,bool overwrite,
-                              const std::set<std::string>& preserve={}){
+                              const std::set<std::string>& preserve={},
+                              const std::set<std::string>* detach=nullptr){
   ImportReview review;
   std::set<size_t> matched;
   // Partial presets can leave an entire linked group under the user's control.
@@ -252,7 +253,8 @@ ImportReview ReviewCVarImport(std::vector<SharedCVar>* rows,bool append,bool ove
       else action=ImportAction::Keep;
       if(action!=ImportAction::Keep && ((it->variable && (it->kind==console::Kind::String)!=row.is_text)
           || (action==ImportAction::Value && bool(it->text)!=row.is_text)))review.error="Value type conflict: "+row.name;
-      if(action==ImportAction::Update && preserved_groups.count(group(row.destination)))
+      if(action==ImportAction::Update && preserved_groups.count(group(row.destination)) &&
+          !(detach && detach->contains(it->name)))
         review.error="Replace would change a preserved group. Use Append or unlink: "+row.name;
     }
     if(action==ImportAction::Keep)review.keep.push_back(row.destination);
@@ -296,6 +298,24 @@ ImportReview ReviewCVarImport(std::vector<SharedCVar>* rows,bool append,bool ove
     }
   }
   return review;
+}
+
+// Promote a remaining linked member without moving its control slot.
+void DetachCVarGroupLeader(size_t i) {
+  auto& entry=console_graphics_settings[i];
+  auto& control=graphics_controls[kConsoleGraphicsControlBase+i];
+  for(size_t replacement=0;replacement<console_graphics_settings.size();++replacement) {
+    auto& next=console_graphics_settings[replacement];
+    if(next.linked_to!=i)continue;
+    next.linked_to=SIZE_MAX;next.combined=true;next.group_value=entry.group_value;
+    next.label=entry.label;next.category=entry.category;next.widget=entry.widget;
+    next.group_description=std::move(entry.group_description);
+    next.minimum=entry.minimum;next.maximum=entry.maximum;next.options=entry.options;next.whole_numbers=entry.whole_numbers;
+    graphics_controls[kConsoleGraphicsControlBase+replacement]=control;
+    for(auto& linked:console_graphics_settings)if(linked.linked_to==i)linked.linked_to=replacement;
+    break;
+  }
+  entry.combined=false;entry.group_description.clear();entry.label=entry.name;control.hotkey=0;hotkey_capture.Cancel();
 }
 
 void ImportCVarSetup(std::vector<SharedCVar>* rows,const ImportReview& review) {
@@ -392,15 +412,33 @@ void DrawCVarSharing(std::string* message) {
   ImGui::SetItemTooltip("%s",i18n::Tr("Copy a setup to the clipboard first."));
 }
 void DrawPresetDescription(size_t tier);
-void DrawCVarReview(std::string* message){
+void DrawCVarReview(std::string* message,bool themed=false){
+  namespace skin=rats::ui::skin;
+  themed=themed && skin::current;
+  if(themed) {
+    ImGui::PushStyleColor(ImGuiCol_PopupBg,skin::current->panel);
+    ImGui::PushStyleColor(ImGuiCol_Border,skin::current->rim);
+    ImGui::PushStyleColor(ImGuiCol_TableHeaderBg,ImVec4(.15f,.15f,.14f,1.f));
+    ImGui::PushStyleColor(ImGuiCol_TableRowBgAlt,ImVec4(1.f,.96f,.86f,.05f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,ImVec2(12,10));
+    ImGui::PushStyleVar(ImGuiStyleVar_CellPadding,ImVec2(8,4));
+  }
   auto& [pending,review,title,key,tier,append,overwrite,layout,import_layout,allow_sharing,preserve]=cvar_dialog;
-  if(ImGui::BeginPopupModal(i18n::Label("Review CVar setup"),nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
-    ImGui::TextUnformatted(key.empty()?i18n::Tr(title.c_str()):title.c_str());
+  if(ImGui::BeginPopupModal(i18n::Label("Review CVar setup"),nullptr,ImGuiWindowFlags_AlwaysAutoResize |
+      (themed?ImGuiWindowFlags_NoTitleBar:0))){
+    const auto toggle=[themed](const char* label,bool* value){
+      return themed?skin::SettingCheckbox(label,value):skin::Checkbox(label,value);
+    };
+    const char* caption=key.empty()?i18n::Tr(title.c_str()):title.c_str();
+    if(themed){
+      skin::SeparatorText(i18n::Tr("Review CVar setup"));
+      ImGui::TextColored(skin::current->accent,"%s",caption);
+    }else ImGui::TextUnformatted(caption);
     if(tier>=0)DrawPresetDescription(tier);
-    if(rats::ui::skin::Checkbox(i18n::Label("Append"),&append))cvar_dialog.Refresh();
-    if(append && rats::ui::skin::Checkbox(i18n::Label("Overwrite existing values"),&overwrite))cvar_dialog.Refresh();
+    if(toggle(i18n::Label("Append"),&append))cvar_dialog.Refresh();
+    if(append && toggle(i18n::Label("Overwrite existing values"),&overwrite))cvar_dialog.Refresh();
     if(layout.present) {
-      rats::ui::skin::Checkbox(i18n::Label("Import sorting and order"),&import_layout);
+      toggle(i18n::Label("Import sorting and order"),&import_layout);
       ImGui::SetItemTooltip("%s",i18n::Tr("Use the shared layout. Unlisted controls and categories follow it."));
     }
     ImGui::TextUnformatted(i18n::Tr(append?(overwrite?"Update matching values. Keep existing switches and hotkeys.":"Add missing controls. Keep existing controls unchanged."):
@@ -413,6 +451,7 @@ void DrawCVarReview(std::string* message){
         ImVec2(std::min(750.f,screen.x*.9f),screen.y*.35f))){
       ImGui::TableSetupColumn(i18n::Label("Change"),ImGuiTableColumnFlags_WidthFixed,ImGui::CalcTextSize(i18n::Tr("Unchanged")).x);
       ImGui::TableSetupColumn(i18n::Label("Control"),ImGuiTableColumnFlags_WidthStretch);
+      if(themed){ImGui::TableSetupScrollFreeze(0,1);ImGui::TableHeadersRow();}
       const auto show=[](const char* action,const std::string& name){
         ImGui::TableNextRow();ImGui::TableNextColumn();ImGui::TextUnformatted(i18n::Tr(action));
         ImGui::TableNextColumn();ImGui::TextWrapped(i18n::Tr("%s"),name.c_str());
@@ -452,7 +491,7 @@ void DrawCVarReview(std::string* message){
     if(!review.shared_hotkeys.empty()) {
       if(hotkey_capture.warn_only)
         ImGui::TextColored(ImVec4(1.f,.78f,.36f,1.f),"%s",i18n::Tr("Some hotkeys will toggle multiple actions."));
-      else rats::ui::skin::Checkbox(i18n::Label("Allow the listed actions to share hotkeys"),&allow_sharing);
+      else toggle(i18n::Label("Allow the listed actions to share hotkeys"),&allow_sharing);
     }
     ImGui::BeginDisabled(!cvar_dialog.CanApply() || (key.empty() && !review.added && !review.updated && review.remove.empty() && !import_layout));
     if(rats::ui::skin::Button(i18n::Label(append?"Append controls":"Replace CVars"))){
@@ -493,4 +532,5 @@ void DrawCVarReview(std::string* message){
     if(rats::ui::skin::Button(i18n::Label("Cancel"))){pending.clear();ImGui::CloseCurrentPopup();}
     ImGui::EndPopup();
   }
+  if(themed){ImGui::PopStyleVar(2);ImGui::PopStyleColor(4);}
 }

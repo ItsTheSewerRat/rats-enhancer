@@ -41,53 +41,64 @@ inline bool Excluded(const std::string& name) {
 }
 // Import only the live numeric settings. Engine.ini also contains paths,
 // launch-time renderer switches and logging directives.
-inline bool Parse(const Files& files, Library& dest) {
-    Library next;
-    for (size_t i=0; i<files.size(); ++i) {
-        std::string_view text=files[i];
-        if (text.empty() || text.size()>limit || text.find('\0')!=text.npos) return false;
-        if (text.starts_with("\xef\xbb\xbf")) text.remove_prefix(3);
-        auto& rows=next.configs[i];
-        std::set<std::string,NameLess> seen;
-        bool system=false,renderer=false,found=false;
-        while (!text.empty()) {
-            auto line=text.substr(0,text.find('\n'));
-            text.remove_prefix(line.size()+(line.size()<text.size()));
-            line=Trim(line.substr(0,line.find_first_of(";#")));
-            if (line.empty()) continue;
-            if (line.front()=='[') {
-                if (line.back()!=']') return false;
-                system=line=="[SystemSettings]";
-                renderer=line=="[/Script/Engine.RendererSettings]";
-                if (system && found) return false;
-                found|=system;
-                continue;
-            }
-            if (!system && !renderer) continue;
-            const size_t split=line.find('=');
-            if (split==line.npos) return false;
-            const auto key=Trim(line.substr(0,split));
-            if (renderer && key!="r.MaxAnisotropy") continue;
-            if (key.size()<3 || key.size()>96 || key.back()=='.' ||
-                !(key.starts_with("r.") || key.starts_with("wp.Runtime.") || key.starts_with("foliage.") ||
-                  key.starts_with("a.URO.")) ||
-                key.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._")!=key.npos) return false;
-            std::string name(key);
-            if (Excluded(name)) continue;
-            if (!seen.insert(name).second || rows.size()>=256) return false;
-            auto literal=Trim(line.substr(split+1));
-            if (literal=="true" || literal=="True") literal="1";
-            if (literal=="false" || literal=="False") literal="0";
-            if (literal.empty() || literal.size()>32) return false;
-            double number=0;
-            const char* end=literal.data()+literal.size();
-            const auto result=std::from_chars(literal.data(),end,number);
-            if (result.ec!=std::errc{} || result.ptr!=end || !std::isfinite(number) || std::abs(number)>1000000) return false;
-            rows.push_back({std::move(name),number,literal.find_first_of(".eE")!=literal.npos});
+inline bool ParseTier(std::string_view text, std::vector<Value>* values, std::string* filtered=nullptr) {
+    std::vector<Value> rows;
+    if (text.empty() || text.size()>limit || text.find('\0')!=text.npos) return false;
+    if (text.starts_with("\xef\xbb\xbf")) text.remove_prefix(3);
+    std::string settings;
+    if (filtered) settings="[SystemSettings]\n";
+    std::set<std::string,NameLess> seen;
+    bool system=false,renderer=false,found=false;
+    while (!text.empty()) {
+        auto line=text.substr(0,text.find('\n'));
+        text.remove_prefix(line.size()+(line.size()<text.size()));
+        line=Trim(line.substr(0,line.find_first_of(";#")));
+        if (line.empty()) continue;
+        if (line.front()=='[') {
+            if (line.back()!=']') return false;
+            system=line=="[SystemSettings]";
+            renderer=line=="[/Script/Engine.RendererSettings]";
+            if (system && found) return false;
+            found|=system;
+            continue;
         }
-        // An empty or truncated download must never replace a complete library.
-        if (!found || rows.size()<10 || !seen.contains("r.MaxAnisotropy")) return false;
+        if (!system && !renderer) continue;
+        const size_t split=line.find('=');
+        if (split==line.npos) return false;
+        const auto key=Trim(line.substr(0,split));
+        if (renderer && key!="r.MaxAnisotropy") continue;
+        if (key.size()<3 || key.size()>96 || key.back()=='.' ||
+            key.find('.')==key.npos ||
+            key.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._")!=key.npos) return false;
+        // Unknown namespaces are not live graphics overrides. In particular,
+        // do not forward arbitrary engine settings or reject the other tiers.
+        if (!(key.starts_with("r.") || key.starts_with("wp.Runtime.") || key.starts_with("foliage.") ||
+              key.starts_with("a.URO.") || key=="kuro.BirdFlock.Enable")) continue;
+        std::string name(key);
+        if (Excluded(name)) continue;
+        if (!seen.insert(name).second || rows.size()>=256) return false;
+        auto literal=Trim(line.substr(split+1));
+        if (literal=="true" || literal=="True") literal="1";
+        if (literal=="false" || literal=="False") literal="0";
+        if (literal.empty() || literal.size()>32) return false;
+        double number=0;
+        const char* end=literal.data()+literal.size();
+        const auto result=std::from_chars(literal.data(),end,number);
+        if (result.ec!=std::errc{} || result.ptr!=end || !std::isfinite(number) || std::abs(number)>1000000) return false;
+        if (filtered) settings.append(key).append("=").append(literal).append("\n");
+        rows.push_back({std::move(name),number,literal.find_first_of(".eE")!=literal.npos});
     }
+    // An empty or truncated download must never replace a complete library.
+    if (!found || rows.size()<10 || !seen.contains("r.MaxAnisotropy")) return false;
+    if (filtered) *filtered=std::move(settings);
+    *values=std::move(rows);
+    return true;
+}
+
+inline bool Parse(const Files& files, Library& dest, Files* filtered=nullptr) {
+    Library next;
+    for (size_t i=0; i<files.size(); ++i)
+        if (!ParseTier(files[i],&next.configs[i],filtered?&(*filtered)[i]:nullptr)) return false;
     dest=std::move(next);
     return true;
 }
@@ -115,16 +126,16 @@ struct Source {
     }
 };
 struct Snapshot {
-    std::shared_ptr<const Library> library;
+    std::shared_ptr<const Library> library,previous;
     std::shared_ptr<const Files> pending_cache;
     std::string latest;
     const char* status="Bundled presets";
     bool busy=false;
 };
 namespace detail {
-const char* Publish(Snapshot& next, Files files, const std::filesystem::path& path);
-const char* Update(Snapshot& next, bool online, const std::filesystem::path& path);
+const char* Publish(Snapshot& next, const Files& files, const std::filesystem::path& path);
+const char* Update(Snapshot& next, bool online, const std::filesystem::path& path, const Source& applied={});
 }
 Snapshot Read();
-void Refresh(bool online);
+void Refresh(bool online, const Source& applied={});
 } // namespace wuwa::alteria

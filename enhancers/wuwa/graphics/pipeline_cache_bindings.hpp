@@ -30,8 +30,8 @@ inline std::vector<uintptr_t> NamedRoots(const hdr::Metadata& m,const wchar_t* n
   }
   return {roots.begin(),roots.end()};
 }
-inline bool Resolve(Binding* output) {
-  *output={};hdr::Metadata m;if(!m.Load())return false;Binding b;
+inline bool Resolve(const hdr::Metadata& m,Binding* output) {
+  *output={};Binding b;
   b.precompile=m.Named(L"FShaderPipelineCache::Precompile PSO Hash:%u");
   hdr::Body precompile;if(!b.precompile || !precompile.Load(b.precompile) || !precompile.Text(L"DX11PrecompileShader") || !precompile.Text(L"D3D11"))return false;
   // The native startup routine accepts complete descriptors. Do not bind a

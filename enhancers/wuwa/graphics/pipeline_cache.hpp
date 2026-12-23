@@ -237,13 +237,16 @@ inline void Shutdown() {
   enabled=false;
   if(installed && inline_hook::Change(binding.precompile,&original,&Compile,false))installed=false;
 }
-inline void Init(reshade::api::device* device) {
-  if(device->get_api()!=reshade::api::device_api::d3d12)return;
+inline bool Begin(reshade::api::device* device) {
+  if(device->get_api()!=reshade::api::device_api::d3d12)return false;
   d3d12_devices.fetch_add(1,std::memory_order_relaxed);
-  if(attempted.exchange(true))return;
+  if(attempted.exchange(true))return false;
   status="Unavailable: cache metadata";
+  return true;
+}
+inline void Init(const hdr::Metadata& image) {
   try {
-    if(!Resolve(&binding)){status=binding.failure;return;}
+    if(!Resolve(image,&binding)){status=binding.failure;return;}
     enabled=true;
     if(!(installed=inline_hook::Change(binding.precompile,&original,&Compile,true))){
       enabled=false;status="Unavailable: cache hook";return;

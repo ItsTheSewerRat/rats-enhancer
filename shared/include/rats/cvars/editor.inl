@@ -177,6 +177,7 @@ bool DrawCVarEditor(const char* search) {
   ImGui::SetNextWindowSize(ImVec2(760,0),ImGuiCond_Appearing);
   if(ImGui::BeginPopupModal(i18n::Label("Add CVars"),nullptr,ImGuiWindowFlags_AlwaysAutoResize)) {
     ImGui::InputText(i18n::Label("Category"),category,sizeof(category));
+    ImGui::SetItemTooltip("%s",i18n::Tr("Use Category / Subcategory to nest controls."));
     const bool can_link=drafts.size()>1 && std::none_of(drafts.begin(),drafts.end(),[](const auto& d){return d.text;});
     ImGui::BeginDisabled(!can_link);
     rats::ui::skin::Checkbox(i18n::Label("Link into one control"),&link);
@@ -329,6 +330,7 @@ bool DrawCVarEditor(const char* search) {
   // Show groups in the order configured, without reordering stable hotkey indices.
   static uint64_t layout_revision=UINT64_MAX;
   static std::vector<std::string> groups;
+  static std::unordered_map<std::string,std::string> category_parents;
   static std::vector<size_t> rows,visible_rows;
   static std::unordered_map<std::string,std::vector<size_t>> grouped_rows;
   static std::unordered_map<size_t,std::vector<size_t>> members;
@@ -349,8 +351,10 @@ bool DrawCVarEditor(const char* search) {
   // Settings/profile revisions invalidate labels, categories and sort order.
   // Membership is checked separately because a pending removal can finish on
   // the native tick without a settings edit. Stable native indices never move.
-  const bool rebuild=save || layout_revision!=cvar_setup_revision || current_rows!=visible_rows;
+  static bool arranging=false;
+  const bool rebuild=save || arranging!=arrange || layout_revision!=cvar_setup_revision || current_rows!=visible_rows;
   if(rebuild) {
+    arranging=arrange;
     visible_rows=current_rows;rows=visible_rows;groups.clear();
     // Links change with the setup. Runtime failures and poll requests stay live.
     members.clear();
@@ -384,6 +388,29 @@ bool DrawCVarEditor(const char* search) {
     });
     if(cvar_category_reverse)std::reverse(groups.begin(),groups.end());
     if(cvar_control_reverse)std::reverse(rows.begin(),rows.end());
+    category_parents.clear();
+    if(!arrange) {
+      // Preserve the sorted order within a parent and keep its children together.
+      for(const auto& group:groups) {
+        const auto root=CVarCategoryRoot(group);
+        if(root!=group) {
+          category_parents.emplace(group,root);
+          category_parents.emplace(root,root);
+        }
+      }
+      if(!category_parents.empty()) {
+        const auto parent=[](const auto& group)->const std::string&{
+          auto it=category_parents.find(group);
+          return it==category_parents.end()?group:it->second;
+        };
+        std::unordered_map<std::string,size_t> rank;
+        for(const auto& group:groups)rank.try_emplace(parent(group),rank.size());
+        std::stable_sort(groups.begin(),groups.end(),[&](const auto& a,const auto& b){
+          const auto& left=parent(a);const auto& right=parent(b);
+          return left==right ? a==left && b!=right : rank.at(left)<rank.at(right);
+        });
+      }
+    }
     layout_revision=cvar_setup_revision;
   }
   static std::string last_search,last_filter;
@@ -405,18 +432,54 @@ bool DrawCVarEditor(const char* search) {
   }
   lock.unlock();
   const auto& style=ImGui::GetStyle();
-  const float width=ImGui::GetContentRegionAvail().x;
+  const bool filtering=*filter || *search;
   const bool label_first=rats::ui::skin::current && !arrange;
   const float fixed=ImGui::GetFrameHeight()*4.f+96.f+style.ItemSpacing.x*3.f+style.CellPadding.x*6.f;
-  const bool stacked=width<std::max(ImGui::GetFontSize()*32.f,fixed+ImGui::GetFontSize()*12.f);
   // Keep the active edit or popup submitted even if the user scrolls past it.
   static size_t active_row=SIZE_MAX;
   const size_t previous_active=active_row;
   active_row=SIZE_MAX;
   std::vector<size_t> variable;
+  std::string_view last_parent;
+  bool expanded=true;
   for(const auto& group:groups) {
     const auto found=grouped_rows.find(group);
     if(found==grouped_rows.end())continue;
+    const auto path=category_parents.find(group);
+    const bool nested=path!=category_parents.end();
+    const auto& parent=nested?path->second:group;
+    const char* heading=parent.empty()?i18n::Tr("Custom"):parent.c_str();
+    if(arrange && !filtering && cvar_category_sort==0) {
+      ImGui::PushID(group.c_str());ImGui::Separator();
+      save|=DrawCVarOrder(&cvar_category_order,groups,static_cast<size_t>(&group-groups.data()));
+      ImGui::TextUnformatted(heading);ImGui::PopID();
+    } else {
+      if(!nested || last_parent!=parent) {
+        last_parent=parent;
+        if(filtering)rats::ui::skin::SeparatorText(heading);
+        else {
+          ImGui::PushID(parent.empty()?"cvar_uncategorized":"cvar_parent");
+          ImGui::SetNextItemOpen(true,ImGuiCond_Once);
+          expanded=rats::ui::skin::CollapsingHeader(heading);
+          ImGui::PopID();
+        }
+      }
+      if(!expanded && !filtering)continue;
+    }
+    const float gutter=std::min(ImGui::GetFontSize()*1.45f,ImGui::GetContentRegionAvail().x*.06f);
+    if(nested) {
+      if(parent!=group) {
+        ImGui::PushID(group.c_str());
+        const auto* child=group.c_str()+parent.size()+kCVarCategorySeparator.size();
+        const bool open=rats::ui::skin::Subsection(child,gutter,filtering);
+        ImGui::PopID();
+        if(!open)continue;
+      }
+      ImGui::Indent(gutter);
+    }
+    const auto origin=ImGui::GetCursorScreenPos();
+    const float width=ImGui::GetContentRegionAvail().x;
+    const bool stacked=width<std::max(ImGui::GetFontSize()*32.f,fixed+ImGui::GetFontSize()*12.f);
     const auto& filtered=found->second;
     variable.clear();
     std::vector<std::string> group_rows;
@@ -436,11 +499,6 @@ bool DrawCVarEditor(const char* search) {
       if(extra)variable.push_back(position);
     }
     lock.unlock();
-    if(arrange && !*filter && !*search && cvar_category_sort==0) {
-      ImGui::PushID(group.c_str());ImGui::Separator();
-      save|=DrawCVarOrder(&cvar_category_order,groups,static_cast<size_t>(&group-groups.data()));
-      ImGui::TextUnformatted(group.empty()?i18n::Tr("Custom"):group.c_str());ImGui::PopID();
-    } else rats::ui::skin::SeparatorText(group.empty()?i18n::Tr("Custom"):group.c_str());
     const auto draw_row=[&](size_t position) {
       const auto i=filtered[position];
       const bool poll=read_live && ImGui::IsRectVisible({width,ImGui::GetFrameHeight()*(stacked?2.f:1.f)});
@@ -548,6 +606,7 @@ bool DrawCVarEditor(const char* search) {
         if(linked_group)save|=EditCVarDescription(&entry.group_description);
         else save|=EditCVarDescription(&entry.custom_description,&entry.show_game_description);
         if(ImGui::InputText(i18n::Label("Category"),category,sizeof(category))){entry.category=category;save=true;}
+        ImGui::SetItemTooltip("%s",i18n::Tr("Use Category / Subcategory to nest controls."));
         if(entry.text)ImGui::LabelText(i18n::Label("Data type"),"%s",i18n::Tr("String"));
         else {
           int widget=static_cast<int>(entry.widget);
@@ -581,20 +640,7 @@ bool DrawCVarEditor(const char* search) {
               member.linked_scale=scale;member.linked_offset=offset;ApplyLinkedCVars(i);save=true;
             }
             if(ImGui::SmallButton(i18n::Label("Unlink"))) {
-              if(member_index==i) {
-                for(size_t replacement=0;replacement<console_graphics_settings.size();++replacement) {
-                  auto& next=console_graphics_settings[replacement];
-                  if(next.linked_to!=i)continue;
-                  next.linked_to=SIZE_MAX;next.combined=true;next.group_value=entry.group_value;
-                  next.label=entry.label;next.category=entry.category;next.widget=entry.widget;
-                  next.group_description=std::move(entry.group_description);
-                  next.minimum=entry.minimum;next.maximum=entry.maximum;next.options=entry.options;next.whole_numbers=entry.whole_numbers;
-                  graphics_controls[kConsoleGraphicsControlBase+replacement]=control;
-                  for(auto& linked:console_graphics_settings)if(linked.linked_to==i)linked.linked_to=replacement;
-                  break;
-                }
-                entry.combined=false;entry.group_description.clear();entry.label=entry.name;control.hotkey=0;hotkey_capture.Cancel();
-              }
+              if(member_index==i)DetachCVarGroupLeader(i);
               member.linked_to=SIZE_MAX;member.enabled=false;member.refresh=true;member.failed=false;
               auto& detached=graphics_controls[kConsoleGraphicsControlBase+member_index];
               detached.enabled=false;detached.value=member.value;save=true;
@@ -665,6 +711,18 @@ bool DrawCVarEditor(const char* search) {
       }
       if(end<filtered.size())draw_row(end);
       start=end+1;
+    }
+    if(nested) {
+      ImGui::Unindent(gutter);
+      auto* draw=ImGui::GetWindowDrawList();
+      const float x=origin.x-gutter*.5f;
+      const float y1=std::max(origin.y,draw->GetClipRectMin().y);
+      const float y2=std::min(ImGui::GetCursorScreenPos().y-style.ItemSpacing.y,draw->GetClipRectMax().y);
+      if(y2>y1){
+        const auto* theme=rats::ui::skin::current;
+        const auto color=theme?ImGui::GetColorU32(theme->accent):ImGui::GetColorU32(ImGuiCol_Text);
+        draw->AddLine({x,y1},{x,y2},ImGui::GetColorU32(color,.24f));
+      }
     }
   }
   if(save){const std::lock_guard edit_lock(probe::callback_mutex);SaveCVars();}

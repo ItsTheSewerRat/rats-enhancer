@@ -4,6 +4,7 @@
 #include <cassert>
 #include <cstdio>
 #include <sstream>
+#include <map>
 
 namespace console { enum class Kind { Integer, Float, String, Boolean }; }
 constexpr char kCVarWaitingStatus[]="Waiting";
@@ -34,9 +35,13 @@ int main(int argc,char** argv){
     const auto rows=AlteriaRows(&data,0,{});
     assert(rows.size()==18 && rows[0].name=="r.Shadow.MaxCSMResolution");
     assert(rows[7].name=="r.Shadow.DistanceScale" && rows[7].value==3);
+    Library incoming_vrs;
+    incoming_vrs.configs[0].push_back({"r.VRS.EnableImage",0,false});
+    assert(AlteriaRows(&incoming_vrs,0,{}).back().category=="AlteriaX / Variable rate shading");
     assert(rows[8].widget==GraphicsWidget::Toggle);
     assert(rows[9].widget==GraphicsWidget::Slider && !rows[9].whole_numbers);
-    for(const auto& row:rows)assert(!Excluded(row.name));
+    for(const auto& row:rows)assert(!Excluded(row.name) && CVarCategoryRoot(row.category)=="AlteriaX");
+    assert(rows[0].category=="AlteriaX / Shadows" && CVarCategoryRoot("AlteriaX custom")!="AlteriaX");
     console_graphics_settings.resize(2);
     for(auto& c:console_graphics_settings)c.saved=true;
     console_graphics_settings[0].name="r.A";
@@ -65,19 +70,79 @@ int main(int argc,char** argv){
         invalid[4].insert(invalid[4].find("r.A="),std::string(bad)+"\n");
         assert(!Parse(invalid,data) && data.configs[0].size()==11);
     }
+    auto expanded=files;
+    expanded[4].insert(expanded[4].find("r.A="),"kuro.BirdFlock.Enable=0\nother.Unrelated=skip\n");
+    Library filtered,reloaded;
+    Files cleaned;
+    assert(Parse(expanded,filtered,&cleaned) && filtered.configs[4].size()==12);
+    assert(cleaned[4].starts_with("[SystemSettings]\n") && cleaned[4].find("kuro.BirdFlock.Enable=0\n")!=std::string::npos);
+    for(const auto token:{"Paths","r.RayTracing.LoadConfig","[LogFiles]","other.Unrelated","r.VRS.Enable"})
+        assert(cleaned[4].find(token)==std::string::npos);
+    assert(Parse(cleaned,reloaded) && reloaded.configs[4].size()==12);
+    const auto tier=AlteriaRows(&reloaded,4,{});
+    assert(std::any_of(tier.begin(),tier.end(),[](const auto& row){
+        return row.name=="kuro.BirdFlock.Enable" && row.widget==GraphicsWidget::Toggle && row.enabled && row.value==0;
+    }));
+    Library retired;
+    const auto withoutExtra=AlteriaRows(&retired,0,{},&data);
+    assert(std::none_of(withoutExtra.begin(),withoutExtra.end(),[](const auto& row){
+        return row.name=="r.Shadow.DistanceScale";
+    }));
+    // Retire only old preset entries. Existing personal controls, linked
+    // controls, changed values and a user-deleted entry must remain untouched.
+    console_graphics_settings.clear();
+    std::vector<SharedCVar> before,after;
+    for(const char* name:{"r.Old","r.Updated","r.Edited","r.Linked","r.Personal","r.Collision"}){
+        auto& entry=console_graphics_settings.emplace_back();
+        entry.name=name;entry.saved=true;
+        entry.category=entry.name=="r.Collision" || entry.name=="r.Personal"?"Custom":"AlteriaX / Shadows";
+        if(entry.name=="r.Linked")entry.combined=true;
+    }
+    for(const char* name:{"r.Old","r.Updated","r.Edited","r.Linked","r.Deleted"})before.emplace_back().name=name;
+    for(const char* name:{"r.Updated","r.Edited","r.Collision","r.Deleted","r.New"})after.emplace_back().name=name;
+    std::set<std::string> preserve;
+    const auto incoming=after;
+    std::vector<AlteriaConflict> conflicts;
+    PlanAlteriaUpdate(before,&after,&preserve,[](size_t i,const auto&){return i!=2;},false,&conflicts);
+    assert(conflicts.size()==1 && conflicts.front().name=="r.Collision" && conflicts.front().category=="Custom");
+    assert(preserve.size()==4 && preserve.contains("r.Personal") && preserve.contains("r.Collision")
+        && preserve.contains("r.Linked") && preserve.contains("r.Edited") && !preserve.contains("r.Old"));
+    assert(after.size()==2 && after[0].name=="r.Updated" && after[1].name=="r.New");
+    after=incoming;
+    conflicts.clear();preserve.clear();
+    PlanAlteriaUpdate(before,&after,&preserve,[](size_t,const auto&){return false;},true,&conflicts);
+    assert(conflicts.size()==1 && preserve.contains("r.Collision") && !preserve.contains("r.Edited"));
+    assert(std::any_of(after.begin(),after.end(),[](const auto& row){return row.name=="r.Deleted";}));
+    before.emplace_back().name="r.Personal";
+    after=incoming;
+    conflicts.clear();preserve.clear();
+    PlanAlteriaUpdate(before,&after,&preserve,[](size_t,const auto&){return true;},false,&conflicts,{"r.Collision"});
+    assert(conflicts.empty() && preserve.contains("r.Personal") && !preserve.contains("r.Collision"));
+    assert(std::any_of(after.begin(),after.end(),[](const auto& row){return row.name=="r.Collision";}));
     Snapshot offline;
     offline.latest=std::string(40,'b');
-    detail::Publish(offline,files,{});
-    assert(offline.library && offline.pending_cache);
+    const auto download=detail::Publish(offline,files,{});
+    assert(!std::strcmp(download,"Preset library downloaded.") && offline.library && offline.pending_cache);
+    offline.latest=std::string(40,'c');
+    const auto update=detail::Publish(offline,expanded,{});
+    assert(!std::strcmp(update,"Preset library updated.") && offline.library->revision==offline.latest);
     auto previous=offline.library;
     files[4].clear();
     detail::Publish(offline,files,{});
     assert(offline.library==previous);
+    assert(detail::Update(offline,false,{})==nullptr && offline.library && offline.pending_cache);
     if(argc>1) {
         Snapshot online,cached;
-        const auto status=detail::Update(online,true,argv[1]);
+        Source applied;
+        if(argc>2 && !applied.Load(argv[2]))return 1;
+        const auto status=detail::Update(online,true,argv[1],applied);
         std::printf("%s %s\n",status,online.latest.c_str());
         if(!online.library || online.latest.empty() || online.pending_cache)return 1;
+        if(!applied.revision.empty() && applied.revision!=online.latest) {
+            assert(online.previous && online.previous->revision==applied.revision);
+            assert(!online.previous->configs[applied.tier].empty());
+            std::printf("Verified applied Config %d at %s\n",applied.tier+1,applied.revision.c_str());
+        }
         detail::Update(cached,false,argv[1]);
         assert(cached.library && cached.library->revision==online.latest);
         for(int i=0;i<5;++i){

@@ -72,6 +72,7 @@
 #include "graphics/fps_limiter.hpp"
 #include "graphics/native_hdr.hpp"
 #include "graphics/pipeline_cache.hpp"
+#include "graphics/startup_window.hpp"
 
 #pragma comment(lib, "shell32.lib")
 
@@ -84,7 +85,8 @@ bool ui_enabled=true,settings_initialized=false;
 bool hud_runtime_valid=false;
 std::atomic<bool> disable_camera_fade{false};
 bool disable_npc_fade=false,expand_windowed=false,hide_movement_prompt=false;
-int presentation_request=0,presentation_failed=0;
+constexpr const char* kPresetLibrarySection="wuwa-enhancer";
+int presentation_request=0,presentation_failed=0,windowed_resolution=0;
 bool CameraConfigNeeded();
 bool CameraMotionNeeded();
 uint64_t last_selected_tick_ms=0;
@@ -129,6 +131,35 @@ std::atomic_flag alpha_action_busy = ATOMIC_FLAG_INIT;
 #include "camera/character_fade.inl"
 #include "graphics/graphics_runtime.inl"
 #include "camera/config_runtime.inl"
+// Both features inspect the immutable game image once, before the first
+// swapchain. Temporary adapter probes must not restart window restoration.
+int StartupSelection() {
+  static const int saved=[] {
+    int profile=1,selection=0;
+    rats::config::Get(kPresetLibrarySection,"Enhancer.Preset",profile);
+    if(profile>=1 && profile<=3)rats::config::Get(kPresetLibrarySection,"Windowed.Resolution",selection);
+    return selection;
+  }();
+  return saved;
+}
+void StartGraphics(reshade::api::device* device) {
+  const bool cache=wuwa::pipeline_cache::Begin(device);
+  static std::atomic<bool> attempted=false;
+  const int saved=StartupSelection();
+  const rats::windowed::Size size{saved>>16,saved&65535};
+  const bool window=size.Valid() && size.width>=800 && size.height>=600 && !attempted.exchange(true);
+  if(!cache && !window)return;
+  wuwa::hdr::Metadata image;
+  try { if(!image.Load())return; } catch(...) {return;}
+  if(cache)wuwa::pipeline_cache::Init(image);
+  if(window) {
+    bool ready=false;
+    try { ready=wuwa::startup_window::Start(image,size,&wuwa::fps::game_window); } catch(...) {}
+    if(!ready)reshade::log::message(reshade::log::level::warning,
+        "WuWa startup window setter unavailable. Using normal window restore.");
+  }
+}
+
 #include "camera/motion_runtime.inl"
 
 void AlphaTickAction(bool selected, DWORD thread, uint32_t scheduler) {
@@ -162,11 +193,12 @@ void AlphaTickAction(bool selected, DWORD thread, uint32_t scheduler) {
     }
     const bool watch_camera_combat=camera_native_in_combat && CameraMotionNeeded();
     bool combat=watch_camera_combat,quest=false,chat=false;
-    bool notifications=false,intro=false;
+    bool notifications=false,intro=false,mech=false;
     if(hud_runtime_valid) {
       for(const auto& group:hud_controls)if(group.automatic.mode==2) {
         notifications|=group.automatic.reveal_notification;
         intro|=group.automatic.reveal_concerto;
+        mech|=group.automatic.reveal_mech_flight || group.automatic.reveal_mech_combat;
         combat|=group.automatic.reveal_combat;quest|=group.automatic.reveal_quest;chat|=group.automatic.reveal_chat;
       }
     }
@@ -193,15 +225,26 @@ void AlphaTickAction(bool selected, DWORD thread, uint32_t scheduler) {
       WholeUiTick();
       if(context && selected){
         GraphicsTick();CameraConfigTick();ApplyCameraFade(camera_motion_binding);
-        const int flags=(expand_windowed?1:0) | (ui_enabled && hide_movement_prompt?2:0);
+        const int flags=(expand_windowed?1:0) | (ui_enabled && hide_movement_prompt?2:0) | (ui_enabled && mech?4:0);
         static uint64_t next_update=0;
         if(camera_motion_binding.presentation && (flags!=presentation_request ||
             ((flags || presentation_failed) && now>=next_update))) {
           const auto window=wuwa::fps::game_window.load();
-          presentation_failed=camera_motion_binding.presentation(flags,nullptr,window);
-          if(presentation_failed&4) {
+          int selection=windowed_resolution;
+          int result=camera_motion_binding.presentation(flags,nullptr,window,&selection);
+          if(result&4) {
             static rats::windowed::Display display;
-            presentation_failed=camera_motion_binding.presentation(flags,display.List(window),window);
+            result=camera_motion_binding.presentation(flags,display.List(window),window,&selection);
+          }
+          // The game-thread picker owns manual changes from this point.
+          if(wuwa::startup_window::active.load())wuwa::startup_window::active=false;
+          presentation_failed=result&7;
+          mech_flying=(result&8)!=0;
+          mech_fighting=(result&16)!=0;
+          mech_sample_ms=now;
+          if(selection!=windowed_resolution) {
+            windowed_resolution=selection;
+            rats::config::Set(kPresetLibrarySection,"Windowed.Resolution",selection);
           }
           presentation_request=flags;
           next_update=now+(presentation_failed?1000:200);
@@ -351,6 +394,7 @@ bool StartProbe() {
 #include "hud/canvas_runtime.inl"
 #include "menu/hotkey_runtime.inl"
 
+void PumpPresetUpdate();
 // Presentation drives background rebinding and cursor input.
 void OnPresent(reshade::api::command_queue*, reshade::api::swapchain* swapchain, const reshade::api::rect*,
                const reshade::api::rect*, uint32_t, const reshade::api::rect*) {
@@ -362,6 +406,7 @@ void OnPresent(reshade::api::command_queue*, reshade::api::swapchain* swapchain,
   const std::unique_lock command_lock(probe::callback_mutex, std::try_to_lock);
   if (!command_lock.owns_lock()) return;
   PumpCameraMotion();
+  PumpPresetUpdate();
   if(ui_enabled && hud_runtime_valid && runtime_ready && inheritance_pending) {
     ApplyInheritancePlan();
   }
@@ -379,7 +424,7 @@ void attach(HMODULE) {
     wuwa::inspector::InitializeBackgroundCursor();
     wuwa::hzb_compat::Use(true);
     wuwa::inline_hook::Reserve(reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)));
-    reshade::register_event<reshade::addon_event::init_device>(wuwa::pipeline_cache::Init);
+    reshade::register_event<reshade::addon_event::init_device>(wuwa::inspector::StartGraphics);
     reshade::register_event<reshade::addon_event::destroy_device>(wuwa::pipeline_cache::Destroy);
     reshade::register_event<reshade::addon_event::init_device>(wuwa::inspector::StartCameraMotion);
     reshade::register_event<reshade::addon_event::init_device>(wuwa::inspector::shutdown_compat::Init);
@@ -387,7 +432,6 @@ void attach(HMODULE) {
     namespace appearance = wuwa::inspector::appearance;
     reshade::register_event<reshade::addon_event::init_device>(appearance::Load);
     reshade::register_event<reshade::addon_event::init_effect_runtime>(appearance::Init);
-    reshade::register_event<reshade::addon_event::init_effect_runtime>(wuwa::inspector::InitPresetLibrary);
     reshade::register_event<reshade::addon_event::destroy_effect_runtime>(appearance::Destroy);
     reshade::register_event<reshade::addon_event::copy_buffer_to_texture>(appearance::Copy);
     reshade::register_event<reshade::addon_event::reshade_overlay>(appearance::Overlay);
@@ -403,15 +447,15 @@ void detach(HMODULE) {
     appearance::Disconnect();
     reshade::unregister_event<reshade::addon_event::init_device>(appearance::Load);
     reshade::unregister_event<reshade::addon_event::init_effect_runtime>(appearance::Init);
-    reshade::unregister_event<reshade::addon_event::init_effect_runtime>(wuwa::inspector::InitPresetLibrary);
     reshade::unregister_event<reshade::addon_event::destroy_effect_runtime>(appearance::Destroy);
     reshade::unregister_event<reshade::addon_event::copy_buffer_to_texture>(appearance::Copy);
     reshade::unregister_event<reshade::addon_event::reshade_overlay>(appearance::Overlay);
     wuwa::fps::Use(false);
     wuwa::hzb_compat::Use(false);
+    wuwa::startup_window::Shutdown();
     wuwa::pipeline_cache::Shutdown();
     wuwa::inline_hook::ReleaseUnusedReservation();
-    reshade::unregister_event<reshade::addon_event::init_device>(wuwa::pipeline_cache::Init);
+    reshade::unregister_event<reshade::addon_event::init_device>(wuwa::inspector::StartGraphics);
     reshade::unregister_event<reshade::addon_event::destroy_device>(wuwa::pipeline_cache::Destroy);
     reshade::unregister_event<reshade::addon_event::init_device>(wuwa::inspector::StartCameraMotion);
     reshade::unregister_event<reshade::addon_event::init_device>(wuwa::inspector::shutdown_compat::Init);

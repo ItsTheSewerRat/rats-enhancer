@@ -19,6 +19,11 @@ int ReadCombatUi(wuwa::camera_motion::CombatUiEntry* entries,int capacity) {
 struct CameraMotionResult {wuwa::camera_motion::Binding binding;bool applied=false,configured=false;};
 std::future<CameraMotionResult> camera_motion_pending;
 bool camera_motion_started=false;
+// Read the current window at apply time. Initial adapter probes can predate the game window.
+HWND StartupWindow() {
+  const auto window=wuwa::fps::game_window.load();
+  return window && IsWindow(window)?window:GetActiveWindow();
+}
 // Start independently of presentation/HUD discovery so nearby JIT memory is
 // reserved while the game assemblies load, before gameplay fills the address space.
 void StartCameraMotion(reshade::api::device*) {
@@ -28,11 +33,12 @@ void StartCameraMotion(reshade::api::device*) {
   if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_PIN,
       reinterpret_cast<LPCWSTR>(&StartCameraMotion),&pinned))return;
   camera_motion_started=true;
-  camera_motion_pending=std::async(std::launch::async,[]{
+  const int selection=StartupSelection();
+  camera_motion_pending=std::async(std::launch::async,[selection]{
     wuwa::camera_motion::Binding binding;
     const auto deadline=GetTickCount64()+300000;
     do {
-      binding=wuwa::camera_motion::Bind(std::move(binding));
+      binding=wuwa::camera_motion::Bind(std::move(binding),selection,&StartupWindow);
       if(binding.ready || (!binding.waiting_runtime && !binding.waiting_allocation))break;
       Sleep(binding.waiting_allocation?500:100);
     } while(GetTickCount64()<deadline);

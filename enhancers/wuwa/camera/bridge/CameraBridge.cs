@@ -218,8 +218,8 @@ public static class CameraBridge {
         return config.DisableSkill && GetCurrentThreadId()==config.Thread && animation!=null && camera!=null
             && ReferenceEquals(camera,owner.Target) && gameplay(camera);
     }
-    // Guard only the named camera entry. Forward all arguments through managed calli unchanged.
-    private static void GuardedEntry(TypeBuilder type,MethodInfo method,int index,MethodInfo guard,int[] args,int rejected) {
+    // Forward all arguments through managed calli unchanged unless the guard handles the call.
+    internal static void GuardedEntry(TypeBuilder type,MethodInfo method,int index,MethodInfo guard,int[] args,int rejected) {
         var parameters=method.GetParameters();var types=new Type[parameters.Length+1];types[0]=method.DeclaringType;
         for(int i=0;i<parameters.Length;++i)types[i+1]=parameters[i].ParameterType;
         var entry=type.DefineMethod("Guard"+index,MethodAttributes.Public|MethodAttributes.Static,method.ReturnType,types);

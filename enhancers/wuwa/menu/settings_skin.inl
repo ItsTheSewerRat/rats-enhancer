@@ -380,8 +380,17 @@ inline bool Slider(const char* label,ImGuiDataType type,void* value,const void* 
                          (type==ImGuiDataType_S32 && (fmt=="%d%%" || fmt=="%d FPS" || fmt=="%d")) ||
                          ((real || type==ImGuiDataType_S32) && !fmt.empty() && fmt.find('%')==fmt.npos);
     const float em=ImGui::GetFontSize(), w=ImGui::CalcItemWidth(), h=ImGui::GetFrameHeight();
+    const auto compact=[&] {
+        ImGui::PushStyleColor(ImGuiCol_SliderGrab,Color(gold,.60f));
+        ImGui::PushStyleColor(ImGuiCol_SliderGrabActive,Color(gold));
+        ImGui::PushStyleColor(ImGuiCol_FrameBgHovered,Color(white,.08f));
+        ImGui::PushStyleColor(ImGuiCol_FrameBgActive,Color(white,.14f));
+        const bool changed=ImGui::SliderScalar(label,type,value,low,high,format,flags);
+        ImGui::PopStyleColor(4);
+        return changed;
+    };
     if (!supported || (flags & ImGuiSliderFlags_Logarithmic) || label[0]!='#' || w<7*em)
-        return ImGui::SliderScalar(label,type,value,low,high,format,flags);
+        return compact();
     const auto number=[type](const void* input)->double {
         if (type==ImGuiDataType_S32) return *static_cast<const int*>(input);
         if (type==ImGuiDataType_Float) return *static_cast<const float*>(input);
@@ -393,7 +402,7 @@ inline bool Slider(const char* label,ImGuiDataType type,void* value,const void* 
         room=std::max(room,(literal.width ? literal.width : ImGui::CalcTextSize(format).x)+.85f*em);
     }
     const float width=w-room;
-    if (width<3.6f*em) return ImGui::SliderScalar(label,type,value,low,high,format,flags);
+    if (width<3.6f*em) return compact();
     ImGui::BeginGroup();
     const auto p=ImGui::GetCursorScreenPos();
     const float cy=p.y+h*.5f;

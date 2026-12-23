@@ -8,6 +8,14 @@ constexpr size_t kMaxCVarDescription=1023;
 struct CVarText {
   std::string value,original,baseline,current,applied;
 };
+// Keep paths in the existing category field so saved layouts and clipboard
+// transfers retain their order without a second category registry.
+constexpr std::string_view kCVarCategorySeparator=" / ";
+std::string_view CVarCategoryRoot(std::string_view category) {
+  const size_t split=category.find(kCVarCategorySeparator);
+  return split && split!=category.npos && split+kCVarCategorySeparator.size()<category.size()
+      ? category.substr(0,split) : category;
+}
 struct CVarConfiguration {
   std::string name,label,category,literal;
   std::vector<CVarOption> options;

@@ -4,7 +4,9 @@
 #include <cmath>
 #include <rats/widget_visibility.hpp>
 namespace wuwa::automation {
-using Rule = rats::ui::widgets::Rule;
+struct Rule : rats::ui::widgets::Rule {
+  bool reveal_mech_flight=false,reveal_mech_combat=false;
+};
 struct FullGauge {
   bool seen_not_full=false;
   unsigned full_samples=0;

@@ -109,7 +109,12 @@ struct __declspec(uuid("14B870DA-3A7C-46F6-B35B-0D79DBA65B3D")) Swapchain {
   Pacer pacer;
   unsigned resume=120;
 };
-inline void Init(reshade::api::swapchain* swapchain,bool) {swapchain->create_private_data<Swapchain>();++swapchain_count;retry.store(true);}
+inline void Init(reshade::api::swapchain* swapchain,bool) {
+  swapchain->create_private_data<Swapchain>();++swapchain_count;retry.store(true);
+  // Startup settings can run before the first Present.
+  HWND empty=nullptr;
+  if(auto window=static_cast<HWND>(swapchain->get_hwnd()))game_window.compare_exchange_strong(empty,window);
+}
 inline void Destroy(reshade::api::swapchain* swapchain,bool) {swapchain->destroy_private_data<Swapchain>();if(--swapchain_count==0)Stop();}
 inline void Present(reshade::api::command_queue*,reshade::api::swapchain* swapchain,const reshade::api::rect*,const reshade::api::rect*,uint32_t,const reshade::api::rect*) {
   cpu_timing::Scope timing(cpu_timing::Feature::FPS);

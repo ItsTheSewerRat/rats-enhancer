@@ -105,7 +105,7 @@ void DrawCVarPresets(std::string* message,bool library=false){
   if(modified)display+=i18n::Tr(" (modified)");
   ImGui::Text(i18n::Tr("Current preset  %s"),display.c_str());
   ImGui::SetItemTooltip(i18n::Tr("Value edits mark a preset modified. Adding or removing more than %d%% of its CVars (at least two allowed) makes it custom."),25);
-  if(!library){DrawCVarReview(message);return;}
+  if(!library){DrawCVarReview(message,skin::current!=nullptr);return;}
   DrawHdrPreset(message);
   DrawAlteria(snapshot);
   skin::SeparatorText(i18n::Tr("Personal presets"));
@@ -193,5 +193,5 @@ void DrawCVarPresets(std::string* message,bool library=false){
     ImGui::EndDisabled();ImGui::SameLine();if(skin::Button(i18n::Label("Cancel")))ImGui::CloseCurrentPopup();
     ImGui::EndPopup();
   }
-  DrawCVarReview(message);
+  DrawCVarReview(message,skin::current!=nullptr);
 }
