@@ -361,6 +361,7 @@
   "Paste is too large; split it into smaller batches.": "粘贴内容过长，请分批添加。",
   "Add CVars": "添加 CVar",
   "Category": "分类",
+  "Use Category / Subcategory to nest controls.": "使用“类别 / 子类别”对控件进行分组。",
   "Description": "描述",
   "Group description": "组描述",
   "Use game description": "使用游戏描述",

@@ -882,6 +882,55 @@ inline bool CollapsingHeader(const char* label) {
     ImGui::PopStyleColor(2);
     return open;
 }
+// Secondary headings keep the parent artwork unique. The leading marker
+// and the guide beside the controls share the same gutter.
+inline bool Subsection(const char* label, float gutter, bool filtering) {
+    const auto p=ImGui::GetCursorScreenPos();
+    const float w=ImGui::GetContentRegionAvail().x, h=ImGui::GetFrameHeight();
+    bool open=true;
+    if (filtering) ImGui::Dummy({w,h});
+    else {
+        for (auto color : {ImGuiCol_Text,ImGuiCol_Header,ImGuiCol_HeaderHovered,ImGuiCol_HeaderActive})
+            ImGui::PushStyleColor(color,0u);
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize,0.f);
+        open=ImGui::CollapsingHeader("##subsection",ImGuiTreeNodeFlags_DefaultOpen);
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor(4);
+    }
+    if (!ImGui::IsItemVisible() || w<gutter+h) return open;
+
+    const bool hot=!filtering && ImGui::IsItemHovered();
+    const float em=ImGui::GetFontSize(), mid=p.y+h*.5f, right=p.x+w;
+    const auto accent=current ? ImGui::GetColorU32(current->accent) : ImGui::GetColorU32(ImGuiCol_Text);
+    const auto ink=ImGui::GetColorU32(accent,hot ? 1.f : .89f);
+    auto* list=ImGui::GetWindowDrawList();
+    if (hot) list->AddRectFilled(p,{right,p.y+h},ImGui::GetColorU32(accent,.07f),2.f);
+    const float x=p.x+gutter*.5f, r=em*.24f;
+    const ImVec2 diamond[]={{x-r,mid},{x,mid-r},{x+r,mid},{x,mid+r}};
+    list->AddPolyline(diamond,4,ink,ImDrawFlags_Closed,1.f);
+    if (open) list->AddCircleFilled({x,mid},r*.44f,ink,8);
+    const float left=p.x+gutter, end=right-h;
+    const Label title(label,false,em);
+    const float width=title.width>0 ? title.width : ImGui::CalcTextSize(label).x;
+    list->PushClipRect({left,p.y},{end,p.y+h},true);
+    if (title.width>0) title.Draw(left,mid,ink);
+    else list->AddText({left,mid-em*.5f},ink,label);
+    list->PopClipRect();
+    if (width>end-left && hot) ImGui::SetItemTooltip("%s",label);
+    const float line=left+width+em*.8f;
+    if (line<end) {
+        const auto start=ImGui::GetColorU32(accent,.30f), fade=ImGui::GetColorU32(accent,.05f);
+        const float y=static_cast<float>(static_cast<int>(mid));
+        list->AddRectFilledMultiColor({line,y},{end,y+1},start,fade,fade,start);
+    }
+    if (!filtering) {
+        const float cx=right-h*.55f, dy=open ? -r*.5f : r*.5f;
+        const ImVec2 arrow[]={{cx-r,mid-dy},{cx,mid+dy},{cx+r,mid-dy}};
+        list->AddPolyline(arrow,3,ink,0,1.5f);
+    }
+    return open;
+}
+
 inline bool SliderScalar(const char* label, ImGuiDataType type, void* value, const void* low, const void* high,
                          const char* format, ImGuiSliderFlags flags) {
     if (current && current->decoration)

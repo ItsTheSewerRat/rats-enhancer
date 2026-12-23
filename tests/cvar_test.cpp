@@ -343,13 +343,25 @@ int main() {
     rats::ui::skin::Skin theme{};
     theme.letters=2;
     for(auto& face:theme.faces)face.advance.fill(18);
-    const auto draw=[&](const char* search,float scroll,float w=960.f) {
+    const auto draw=[&](const char* search,float scroll,float w=960.f,int shadows=-1,int hdr=-1) {
         ImGui::NewFrame();
         ImGui::SetNextWindowSize({w,620});
         ImGui::SetNextWindowScroll({0,scroll});
         ImGui::Begin("Saved controls");
         const rats::ui::skin::Scope scope(&theme);
+        if(hdr>=0) {
+            ImGui::PushID("cvar_parent");
+            ImGui::GetStateStorage()->SetInt(ImGui::GetID("HDR"),hdr);
+            ImGui::PopID();
+        }
+        if(shadows>=0) {
+            ImGui::PushID("Example / Shadows");
+            ImGui::GetStateStorage()->SetInt(ImGui::GetID("##subsection"),shadows);
+            ImGui::PopID();
+        }
+        const float start=ImGui::GetCursorPosX();
         DrawCVarEditor(search);
+        assert(std::abs(ImGui::GetCursorPosX()-start)<1.f);
         const float total=ImGui::GetCursorPosY();
         if(scroll>0)assert(ImGui::GetScrollY()>=std::min(scroll,ImGui::GetScrollMaxY())-1.f);
         ImGui::End();
@@ -368,6 +380,33 @@ int main() {
     const auto empty_height=draw("no matches",0);
     assert(empty_height<draw("r.Waiting",0));
     assert(draw("",0,380)>extent);
+    console_graphics_settings[7].category="HDR";
+    console_graphics_settings[1].category="Example / Shadows";
+    console_graphics_settings[3].category="Example / Water";
+    console_graphics_settings[5].category="Example";
+    ++cvar_setup_revision;
+    const auto nested=draw("Example / ",0);
+    assert(nested>empty_height && nested<620);
+    assert(draw("Example / Shadows",0)<nested);
+    // Search reveals matches temporarily. Clearing it restores the section
+    // state, and the next category must not inherit the previous indent.
+    const auto open=draw("",0,960,1);
+    const auto collapsed=draw("",0,960,0);
+    assert(open>collapsed);
+    assert(draw("Example / ",0)==nested);
+    assert(draw("",0)==collapsed);
+    assert(draw("",0,960,1)==open);
+    const auto without_hdr=draw("",0,960,1,0);
+    assert(without_hdr<open);
+    assert(draw("HDR",0)>empty_height);
+    assert(draw("",0)==without_hdr);
+    assert(draw("",0,960,0,0)<without_hdr);
+    assert(draw("",0,960,1,1)==open);
+    assert(draw("",0,380)>open);
+    std::vector<SharedCVar> nested_rows;
+    const auto exported=ExportCVarSetup();
+    assert(ParseCVarSetup(exported.c_str(),&nested_rows,&error));
+    assert(std::any_of(nested_rows.begin(),nested_rows.end(),[](const auto& row){return row.category=="Example / Water";}));
     ImGui::DestroyContext();
     std::puts("Shared CVar batch, persistence, clipboard, links, clipping and hotkey review: PASS");
 }
