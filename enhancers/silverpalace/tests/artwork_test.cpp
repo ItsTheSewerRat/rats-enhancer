@@ -176,7 +176,9 @@ int wmain(int argc, wchar_t** argv) {
     Skin theme{};
     DisplayType type;
     type.Load(L"Segoe UI", L"Georgia");
-    assert(!type.atlas.pixels.empty());
+    assert(!type.atlas.pixels.empty() && type.atlas.white_mask);
+    for (size_t i = 0; i < type.atlas.pixels.size(); i += 4)
+        assert(type.atlas.pixels[i] == 255 && type.atlas.pixels[i+1] == 255 && type.atlas.pixels[i+2] == 255);
     theme.letters = 19;
     theme.faces = type.faces;
     {
@@ -187,12 +189,14 @@ int wmain(int argc, wchar_t** argv) {
         assert(!Label("Camera\xc3\xa9",true,18.f).Fits(200));
     }
     silverpalace::artwork::Illustrate(theme, 73);
-    assert(theme.panorama && theme.wordmark && theme.trim && theme.backdrop);
-    assert(theme.backdrop.texture == 73 && theme.backdrop.end.x < theme.trim.begin.x);
-    assert(theme.backdrop.begin.y > theme.panorama.end.y && theme.backdrop.aspect > 2.f);
-    assert(theme.panorama.begin.x > theme.wordmark.end.x && theme.panorama.end.y < theme.trim.begin.y);
+    assert(theme.panorama && theme.wordmark && theme.trim && !theme.backdrop);
+    for (const auto& item : {silverpalace::artwork::dial,silverpalace::artwork::star,silverpalace::artwork::glow}) {
+        const auto ornament = silverpalace::artwork::Region(73,item.crop);
+        assert(ornament && ornament.begin.y >= theme.panorama.end.y && ornament.end.y <= 1.f);
+    }
+    assert(theme.panorama.end.y < theme.wordmark.begin.y && theme.panorama.end.y < theme.trim.begin.y);
     assert(theme.panorama.texture == 73 && theme.wordmark.texture == 73 && theme.trim.texture == 73);
-    assert(theme.caption_crop.x > 0);
+    assert(theme.caption_crop.x == 0);
     const auto panorama = theme.panorama;
     for (int i = 0; i < int(std::size(silverpalace::artwork::headers)); ++i) {
         silverpalace::artwork::Illustrate(theme, 73, i);
@@ -204,13 +208,153 @@ int wmain(int argc, wchar_t** argv) {
             assert(same == (&item == &silverpalace::artwork::headers[i]));
         }
         assert(!theme.atlas_region(73,"missing"));
-        assert(theme.framed && theme.panorama && theme.panorama.end.y < theme.backdrop.begin.y);
-        assert((theme.caption_crop.x > 0) == (std::string_view(silverpalace::artwork::headers[i].name) == "Original panorama"));
+        assert(theme.framed && theme.panorama && theme.panorama.end.y <= 1.f);
+        assert(theme.panorama.end.y < theme.trim.begin.y || i == silverpalace::artwork::default_header);
+        assert(theme.caption_crop.x == 0);
     }
+    assert(!theme.sprites[Wallpaper]);
+    int portraits = 0;
+    for (const auto& item : silverpalace::artwork::headers) {
+        const auto banner = theme.atlas_region(73,item.id);
+        for (float aspect : {1.5f,2.4f,4.6f,5.5f,7.f,10.f}) {
+            const auto view = silverpalace::artwork::FrameHeader(banner,aspect);
+            assert(view && view.texture == banner.texture);
+            assert(view.begin.y >= banner.begin.y && view.end.y <= banner.end.y);
+            if (std::string_view(item.id)=="tinsley") {
+                assert(view.end.x==banner.end.x);
+                continue;
+            }
+            if (!item.portrait.x) {
+                assert(view.begin.x >= banner.begin.x && view.end.x <= banner.end.x);
+                continue;
+            }
+            const float center = (item.portrait.x+silverpalace::artwork::Portrait::width*.5f)
+                               / silverpalace::artwork::poster_width;
+            const float position = (center-view.begin.x)/(view.end.x-view.begin.x);
+            if (std::string_view(item.id)=="tinsley_focus") {
+                assert(position>.56f && position<.94f);
+                assert(view.begin.y==banner.begin.y && view.end.y==banner.end.y);
+            } else assert(position>.56f && position<.59f);
+            assert(view.begin.x >= 0 && view.end.x <= 1.f && view.end.y < theme.wordmark.begin.y);
+            if (aspect >= 5.5f) assert(view.aspect > banner.aspect);
+        }
+        if (!item.portrait.x) continue;
+        ++portraits;
+        for (float aspect : {1.5f,2.f,4.f}) {
+            const auto portrait = silverpalace::artwork::Region(73,item.portrait.Crop(aspect));
+            assert(portrait && portrait.texture == 73);
+            assert(portrait.begin.x >= 0 && portrait.end.x <= 1.f);
+            assert(portrait.begin.y >= 0 && portrait.end.y < theme.trim.begin.y);
+        }
+    }
+    assert(portraits == 8);
+    assert(theme.atlas_region(73,"alf") && theme.atlas_region(73,"tinsley"));
     silverpalace::artwork::Illustrate(theme, 73, 999);
+    assert(!theme.sprites[Wallpaper]);
     assert(theme.framed && theme.panorama.begin.x == panorama.begin.x);
     silverpalace::artwork::Illustrate(theme, 0);
     assert(!theme.panorama && !theme.wordmark && !theme.trim && !theme.backdrop);
+    namespace art = silverpalace::artwork;
+    for (int i=0;i<int(art::composite_headers.size());++i) {
+        art::Illustrate(theme,73,i,true);
+        const auto& item = art::Catalog(theme)[i];
+        assert(art::Composite(theme) && item.id==art::headers[i].id);
+        assert(item.crop[0]>=0 && item.crop[1]>=0 && item.crop[2]<=art::poster_width && item.crop[3]<=art::panorama::height);
+        assert(theme.atlas_region(73,item.id).begin.x==theme.panorama.begin.x);
+        assert(bool(art::GroupScene(theme.panorama,true))==!item.portrait.x);
+        for (float aspect : {1.f,2.4f,4.6f,7.f}) {
+            const auto view=art::FrameHeader(theme.panorama,aspect,true);
+            assert(view.begin.x>=0 && view.end.x<=1 && view.end.y<theme.wordmark.begin.y);
+            if (std::string_view(item.id)=="tinsley") {
+                assert(view.end.x==theme.panorama.end.x);
+                if (aspect>=4.f) assert(view.end.x-view.begin.x>.5f);
+            } else if (item.portrait.x) {
+                // Center in the visible art, allowing for the shared title fade.
+                const float face=(item.portrait.x+art::Portrait::width*.5f)/art::poster_width;
+                const float position=(face-view.begin.x)/(view.end.x-view.begin.x);
+                if (std::string_view(item.id)=="tinsley_focus") {
+                    assert(position>.56f && position<.90f);
+                    assert(view.begin.y==theme.panorama.begin.y && view.end.y==theme.panorama.end.y);
+                    if (aspect>=4.f) assert((view.end.x-view.begin.x)*art::poster_width>800);
+                } else assert(position>.56f && position<.59f);
+                if (std::string_view(item.id)=="alf" || std::string_view(item.id)=="feys") {
+                    const float rows=(view.end.y-view.begin.y)*art::atlas_height;
+                    assert(rows>=170 && rows<=190);
+                }
+            }
+            if (i==art::default_header) {
+                assert(view.begin.y*art::atlas_height<700 && view.end.y*art::atlas_height>1296);
+                assert(view.begin.x*art::poster_width<785 && view.end.x*art::poster_width>2050);
+            } else if (std::string_view(item.id)=="original_panorama") {
+                assert(view.begin.y*art::atlas_height<110 && view.end.y*art::atlas_height>650);
+                assert(view.begin.x*art::poster_width<870 && view.end.x*art::poster_width>1760);
+            }
+            if (item.portrait.x) {
+                const auto center=(item.portrait.x+155.f)/art::poster_width;
+                assert(center>view.begin.x && center<view.end.x);
+            }
+        }
+    }
+    // A matching footprint only admits the candidate. A different texture of
+    // the same size must not become a layer, even with no debug object name.
+    namespace scene = silverpalace::scenery;
+    for (int id = -1; id <= 4; ++id) assert(scene::LandscapeIndex(id) == -1);
+    for (int id = 5; id <= 8; ++id) assert(scene::LandscapeIndex(id) == id-5);
+    assert(scene::LandscapeIndex(9) == -1);
+    // Preserve all existing IDs, including payloads with a short last word.
+    Image bytes;
+    for (unsigned n = 0; n < 32; ++n) {
+        uint64_t expected = 14695981039346656037ull ^ static_cast<uint32_t>(bytes.format);
+        for (size_t j = 0; j < bytes.pixels.size(); j += 8) {
+            uint64_t word = 0;
+            for (size_t k = j; k < std::min(j+8,bytes.pixels.size()); ++k)
+                word |= uint64_t(bytes.pixels[k]) << (8*(k-j));
+            expected = (expected ^ word) * 1099511628211ull;
+        }
+        assert(bytes.Fingerprint() == expected);
+        bytes.pixels.push_back(static_cast<uint8_t>(n+1));
+    }
+    Uploads live;
+    const auto identify = +[](std::string_view,const Image& im) { return scene::Identify(im); };
+    live.Configure({},false,true,identify);
+    for (unsigned i = 0; i < scene::Count; ++i) {
+        const auto& src = scene::sources[i];
+        const auto path = scene::ObjectPath(i);
+        assert(path.starts_with(i < scene::City ? "/Game/UI/Common/Atlas/Sprites/CommonSubModule/MainMenu/" :
+                                                 "/Game/UI/Common/Atlas/Icon/Loading/"));
+        assert(path.ends_with(std::string(src.name)+"."+src.name));
+        Image im;
+        im.width = src.width;
+        im.height = src.height;
+        im.pitch = im.width*4;
+        im.format = reshade::api::format::bc3_unorm;
+        assert(scene::Identify(im).variant);
+        assert(!scene::Identify(im,~0u));
+        im.pixels.resize(16,123);
+        assert(!scene::Identify(im));
+        im.id = src.id;
+        assert(scene::Identify(im).variant == i+1);
+        // Remember must recompute the fingerprint from the actual bytes.
+        live.Remember(std::make_shared<Image>(im),identify);
+        im.format = reshade::api::format::bc1_unorm;
+        assert(!scene::Identify(im));
+    }
+    assert(live.Snapshot().images.empty());
+    // A partial disk cache stays idle until a new live upload arrives.
+    scene::Cache partial;
+    partial.images[scene::Sky] = std::make_shared<Image>();
+    partial.Collect(live);
+    assert(partial.loaded == 1 && partial.revision == live.Revision());
+    partial.next_poll = 0;
+    partial.Collect(live);
+    assert(!partial.next_poll);
+    const auto tower = +[](std::string_view,const Image&) -> Match { return {Wallpaper,2,scene::Tower+1}; };
+    auto incoming = std::make_shared<Image>();
+    incoming->pixels.assign(8,19);
+    live.Remember(incoming,tower);
+    partial.Collect(live);
+    assert(partial.images[scene::Tower] == incoming && partial.loaded == (1u | (1u << scene::Tower)));
+    assert(partial.revision == live.Revision());
     Image button;
     button.width = 120; button.height = 24;
     button.format = reshade::api::format::b8g8r8a8_unorm;

@@ -3,36 +3,62 @@ namespace appearance {
 namespace skin = rats::ui::skin;
 namespace api = reshade::api;
 skin::Uploads uploads;
+// Negative until the enabled theme has finished reading its disk cache.
+std::atomic_int pending_layers{-1};
 std::shared_ptr<artwork::Poster> poster;
 bool enabled = true;
-int header = artwork::default_header;
-struct PageHeader {
-    std::string name, key;
-    int choice = -1;
-};
-std::vector<PageHeader> page_headers;
+bool release_pending = false;
+#include "assignments.inl"
 
-int PageArtwork(std::string_view name) {
-    for (const auto& page : page_headers)
-        if (page.name == name) return page.choice < 0 ? header : page.choice;
-    // Keep third-party tab titles out of INI syntax, including '=' and newlines.
-    uint64_t hash = 14695981039346656037ull;
-    for (unsigned char c : name) hash = (hash ^ c) * 1099511628211ull;
-    auto& page = page_headers.emplace_back(PageHeader{std::string(name),"Appearance.Header." + std::to_string(hash)});
-    rats::config::Get(kConfigSection,page.key.c_str(),page.choice);
-    if (page.choice < 0 || page.choice >= int(std::size(artwork::headers))) page.choice = -1;
-    return page.choice < 0 ? header : page.choice;
+// The game thread requests paths individually using the same one-based
+// indices as the upload cache. Never expose a game object to the renderer.
+int ArtworkList(void* state) {
+    const auto& player = dialogue::player;
+    const int missing = dialogue::active.load() ? pending_layers.load() : -1;
+    const int args = player.top(state);
+    if (!args) {
+        player.push_integer(state,missing);
+        return 1;
+    }
+    if (missing <= 0) return 0;
+    int valid = 0;
+    if (args == 2) {
+        const auto count = player.to_integer(state,1,&valid);
+        const auto error = player.to_integer(state,2,&valid);
+        char message[144];
+        std::snprintf(message,sizeof(message),
+                      "Theme: %d of %u textures missing after preload (%lld resolved, result %lld)",
+                      std::popcount(unsigned(missing)),unsigned(scenery::Count),
+                      static_cast<long long>(count),static_cast<long long>(error));
+        reshade::log::message(reshade::log::level::warning,message);
+        return 0;
+    }
+    if (args != 1) return 0;
+    const auto index = player.to_integer(state,1,&valid);
+    if (!valid || index < 1 || index > scenery::Count || !(unsigned(missing) & (1u << (index-1)))) return 0;
+    try {
+        player.push_string(state,scenery::ObjectPath(unsigned(index-1)).c_str());
+        return 1;
+    } catch (const std::bad_alloc&) { return 0; }
 }
 
 void Configure() {
+    pending_layers = -1;
     poster = enabled ? artwork::Poster::Start() : nullptr;
-    uploads.Configure({}, false, true, enabled ? artwork::Identify : nullptr);
+    // Retain the bounded upload cache across toggles. Some native sprites
+    // are uploaded only once during startup. GPU views are released by Overlay.
+    uploads.Configure({},false,false,enabled ? +[](std::string_view label,const skin::Image& image) {
+        const int missing = pending_layers.load(std::memory_order_relaxed);
+        if (!missing) return artwork::Identify(label,image);
+        if (const auto layer = scenery::Identify(image,missing < 0 ? 0u : scenery::all ^ unsigned(missing))) return layer;
+        return artwork::Identify(label,image);
+    } : nullptr);
 }
 
 void Load() {
+    dialogue::player.artwork_list = ArtworkList;
     rats::config::Get(kConfigSection, "Appearance.Enabled", enabled);
-    rats::config::Get(kConfigSection, "Appearance.Header", header);
-    if (header < 0 || header >= int(std::size(artwork::headers))) header = artwork::default_header;
+    LoadArtwork();
     if (enabled) Configure();
 }
 bool Copy(api::command_list* cmd, api::resource src, uint64_t offset, uint32_t w, uint32_t h,
@@ -47,34 +73,63 @@ void ReleaseViews(api::effect_runtime* runtime) {
     }
 }
 
-inline constexpr skin::Skin palette{
-    .rim = {.79f,.75f,.61f,.66f}, .accent = {1.f,.94f,.77f,1.f}, .panel = {.036f,.036f,.052f,1.f},
-    .panel_opacity = .90f};
+using theme_ui::palette;
 
-skin::Skin Prepare(api::effect_runtime* runtime, const char* page = rats::addon::name) {
-    auto theme = palette;
+// A layer is shared by the wallpaper, category bands and addon consumers.
+// Create its GPU view only when one of them actually asks for it.
+skin::Sprite LoadLayer(api::effect_runtime* runtime, size_t index) {
+    if (!poster || !poster->ready.load(std::memory_order_acquire) || index >= scenery::Count) return {};
+    const auto& image = poster->scenery.images[index];
+    if (!image) return {};
     auto* views = runtime->get_private_data<skin::Views>();
+    if (!views || index >= views->layers.size()) return {};
+    auto& sprite = views->layers[index];
+    if (!sprite) {
+        const auto view = views->Get(runtime->get_device(),image.get());
+        sprite = {view,{0,0},{1,1},float(image->width)/image->height};
+    }
+    return sprite;
+}
+
+skin::Skin Prepare(api::effect_runtime* runtime, const char* page = rats::addon::name, int menu = -1) {
+    auto theme = palette;
+    theme.named_sprite = theme_ui::NamedSprite;
     if (!enabled) return theme;
+    auto* views = runtime->get_private_data<skin::Views>();
     if (!views) views = runtime->create_private_data<skin::Views>();
+    release_pending = true;
+    const auto selected = PageArtwork(page,menu);
     views->Refresh(runtime);
     auto* dev = runtime->get_device();
     if (poster && poster->ready.load(std::memory_order_acquire)) {
-        if (!poster->image.pixels.empty()) artwork::Illustrate(theme, views->Get(dev, &poster->image), PageArtwork(page));
+        if (!poster->image.pixels.empty()) artwork::Illustrate(theme, views->Get(dev, &poster->image), selected.header,poster->composite);
+        if (views->layers.empty()) views->layers.resize(scenery::Count);
+        theme.layers = views->layers;
+        theme.runtime = runtime;
+        theme.load_layer = LoadLayer;
+        // The V1 backdrop slot exposes the active base image. A missing
+        // landscape falls back to the composed sky until it arrives.
+        theme.backdrop = theme_ui::Backdrop(theme,selected.background);
         if (!poster->type.atlas.pixels.empty()) {
             theme.letters = views->Get(dev, &poster->type.atlas);
             theme.faces = poster->type.faces;
         }
     }
-    theme.sprites[skin::Emblem] = {views->Get(dev), {0,0}, {1,1}, 1.f};
-    const auto matched = uploads.Selected();
-    for (size_t i = 0; i < matched.size(); ++i) {
-        if (!matched[i]) continue;
-        const auto& image = *matched[i];
-        const auto view = views->Get(dev, &image);
-        const skin::Sprite sprite{view, {0,0}, {1,1}, float(image.width) / image.height};
-        if (sprite) theme.sprites[i] = sprite;
+    const auto revision = uploads.Revision();
+    if (views->sprite_revision != revision) {
+        const auto matched = uploads.Selected();
+        views->sprites = {};
+        views->sprites[skin::Emblem] = {views->Get(dev), {0,0}, {1,1}, 1.f};
+        for (size_t i = 0; i < matched.size(); ++i) {
+            if (!matched[i] || i == skin::Wallpaper) continue;
+            const auto& image = *matched[i];
+            const auto view = views->Get(dev, &image);
+            if (view) views->sprites[i] = {view, {0,0}, {1,1}, float(image.width) / image.height};
+        }
+        if (!views->sprites[skin::SelectedTab]) views->sprites[skin::SelectedTab] = views->sprites[skin::Tab];
+        views->sprite_revision = revision;
     }
-    if (!theme.sprites[skin::SelectedTab]) theme.sprites[skin::SelectedTab] = theme.sprites[skin::Tab];
+    theme.sprites = views->sprites;
     return theme;
 }
 
@@ -88,20 +143,20 @@ EndWindow end_window = nullptr;
 
 bool Begin(const char* name, bool* open, ImGuiWindowFlags flags) {
     auto* runtime = shortcut_runtime.load();
-    const bool active = runtime && overlay_open.load() && name;
-    if (active && panels.IsTooltip(name) && enabled)
+    // ReShade can recreate its runtime with the overlay still visible. The
+    // open event only reports transitions, so use the host windows themselves.
+    if (!runtime || !enabled || !name) return begin_window(name,open,flags);
+    if (panels.IsTooltip(name))
         return panels.BeginTooltip(skin::current ? *skin::current : palette,begin_window,name,open,flags);
-    const bool dock = active && skin::HostPanels::IsDock(name);
-    const bool page = active && !dock && panels.IsPage(name,open,flags) && enabled;
-    if (page) {
-        auto fill = palette.panel;
-        fill.w = palette.panel_opacity;
-        ImGui::PushStyleColor(ImGuiCol_WindowBg,fill);
+    if (skin::HostPanels::IsDock(name)) {
+        const bool visible = begin_window(name,open,flags);
+        panels.Start(palette,name);
+        return visible;
     }
-    const bool visible = begin_window(name,open,flags);
-    if (page) ImGui::PopStyleColor();
-    if (dock && enabled) panels.Start(palette,name);
-    else if (page && visible && std::strcmp(name,rats::addon::name) != 0) {
+    if (!panels.IsPage(name,open,flags)) return begin_window(name,open,flags);
+    if (!overlay_open.load()) overlay_open.store(true);
+    const bool visible = theme_ui::BeginFramed(begin_window,name,open,flags,palette.panel_opacity);
+    if (visible && std::strcmp(name,rats::addon::name) != 0) {
         try { panels.Start(Prepare(runtime,name),name,runtime); }
         catch (const std::bad_alloc&) { /* Keep the native page usable. */ }
     }
@@ -149,115 +204,41 @@ void Connect() {
 void Overlay(api::effect_runtime* runtime) {
     if (runtime != shortcut_runtime.load()) return;
     if (enabled && !attempted) Connect();
+    // Collect even with the overlay closed. Only the overlay thread touches
+    // the poster once ready. The D3D12 observer sees a bit mask, never an SRV.
+    const int missing = pending_layers.load(std::memory_order_relaxed);
+    if (poster && missing && poster->ready.load(std::memory_order_acquire)) {
+        auto& cache = poster->scenery;
+        try { cache.Collect(uploads); }
+        catch (const std::bad_alloc&) { /* Continue with memory-only artwork. */ }
+        const int remaining = int(scenery::all ^ cache.loaded);
+        if (remaining != missing) pending_layers.store(remaining,std::memory_order_relaxed);
+    }
     if (installed) panels.Finish(enabled);
     if (!enabled) {
         // The last themed frame still references the artwork at this point.
         // Wait until the next overlay callback before releasing its views.
         if (attempted) Disconnect();
-        else ReleaseViews(runtime);
+        else if (release_pending) {
+            ReleaseViews(runtime);
+            release_pending = false;
+        }
     }
 }
 
-void AssetBrowser(const skin::Skin& theme) {
-    using namespace rats::overlay::detail;
-    static const char* copied = nullptr;
-    if (skin::Button("Asset browser")) {
-        copied = nullptr;
-        ImGui::OpenPopup("##theme_assets");
-    }
-    ImGui::PushStyleColor(ImGuiCol_PopupBg,theme.panel);
-    const bool open = ImGui::BeginPopup("##theme_assets");
-    ImGui::PopStyleColor();
-    if (!open) return;
-    const auto assets = skin::ThemeAssets(theme);
-    const float em = ImGui::GetFontSize();
-    const auto display = ImGui::GetIO().DisplaySize;
-    ImGui::TextColored(theme.accent,"Asset browser");
-    if (copied) ImGui::Text("Copied %s", copied);
-    else ImGui::TextDisabled("Click a name to copy its identifier");
-    if (ImGui::BeginChild("##sprites", {std::min(36.f*em,display.x*.85f),std::min(29.f*em,display.y*.65f)})) {
-        const float col = ImGui::GetContentRegionAvail().x*.48f;
-        const auto identifier = [&](const char* name, float height) {
-            if (ImGui::Selectable(name,copied == name,ImGuiSelectableFlags_NoAutoClosePopups,{col,height})) {
-                ImGui::SetClipboardText(name);
-                copied = name;
-            }
-            ImGui::SameLine();
-        };
-        skin::SeparatorText("Controls and icons");
-        static int selected = 2;
-        static constexpr const char* options[]{"Low","Medium","High"};
-        identifier("dropdown",ImGui::GetFrameHeight());
-        Combo("##preview_combo",-1.f,&selected,options,int(std::size(options)));
-        static float level = .65f, off = 0.f, on = 1.f, toggle = 1.f, number = 4096.f;
-        for (const auto& entry : drawings) {
-            ImGui::PushID(entry.name);
-            identifier(entry.name,ImGui::GetFrameHeight());
-            auto* value = entry.field == Field::Number ? &number : entry.slot == skin::Track ? &level : entry.slot == skin::Checked ? &on :
-                          entry.slot == skin::Count ? &toggle : &off;
-            entry.Draw(entry.example,std::max(1.f,ImGui::GetContentRegionAvail().x),value,0.f,1.f);
-            ImGui::PopID();
-        }
-        skin::SeparatorText("Artwork");
-        const auto preview = [&](const char* name, const rats::overlay::SpriteV1& sprite) {
-            if (!sprite || sprite.aspect <= 0) return;
-            ImGui::PushID(name);
-            identifier(name,3.4f*em);
-            const float width = std::max(1.f,ImGui::GetContentRegionAvail().x);
-            const float h = std::min(3.f*em, width/sprite.aspect);
-            const float w = h*sprite.aspect;
-            const auto p = ImGui::GetCursorScreenPos();
-            const float x = p.x+width*.5f, y = p.y+1.7f*em;
-            ImGui::Dummy({width,3.4f*em});
-            if (ImGui::IsItemVisible())
-                ImGui::GetWindowDrawList()->AddImage(ImTextureRef(sprite.texture), {x-w*.5f,y-h*.5f}, {x+w*.5f,y+h*.5f},
-                    {sprite.u0,sprite.v0}, {sprite.u1,sprite.v1});
-            ImGui::PopID();
-        };
-        if (theme.atlas_region)
-            for (const auto& item : artwork::headers)
-                preview(item.id,skin::ExportSprite(theme.atlas_region(theme.panorama.texture,item.id)));
-        for (const auto& entry : textures) {
-            if (entry.sprite != &rats::overlay::AssetsV1::panorama)
-                preview(entry.name,assets.*entry.sprite);
-        }
-    }
-    ImGui::EndChild();
-    ImGui::EndPopup();
-}
+#include "assets.inl"
 
 void Draw() {
-    if (!skin::CollapsingHeader("Overlay appearance")) return;
+    if (skin::current || !enabled)
+        theme_ui::ChapterHeading(theme_ui::Panel::Appearance,theme_ui::illustrations::Appearance,"Overlay appearance",
+                                 "Choose the background and header artwork.");
+    else if (!skin::CollapsingHeader("Overlay appearance")) return;
     if (skin::SettingCheckbox("Use Silver Palace Theme", &enabled)) {
         rats::config::Set(kConfigSection, "Appearance.Enabled", enabled);
         Configure();
     }
-    if (!enabled) return;
-    static int target = 0;
-    ImGui::TextUnformatted("Apply header to");
-    ImGui::SetNextItemWidth(-1.f);
-    if (skin::BeginCombo("##header_target",target ? page_headers[target-1].name.c_str() : "Default for all tabs")) {
-        if (skin::ComboOption("Default for all tabs",target == 0)) target = 0;
-        for (int i = 0; i < int(page_headers.size()); ++i) {
-            ImGui::PushID(i);
-            if (skin::ComboOption(page_headers[i].name.c_str(),target == i+1)) target = i+1;
-            ImGui::PopID();
-        }
-        ImGui::EndCombo();
-    }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Open an addon's tab once to add it to this list.");
-    ImGui::TextUnformatted("Header artwork");
-    auto& choice = target ? page_headers[target-1].choice : header;
-    ImGui::SetNextItemWidth(-1.f);
-    if (skin::BeginCombo("##header_art", choice < 0 ? "Use default" : artwork::headers[choice].name)) {
-        for (int i = target ? -1 : 0; i < int(std::size(artwork::headers)); ++i) {
-            if (skin::ComboOption(i < 0 ? "Use default" : artwork::headers[i].name, i == choice)) {
-                choice = i;
-                rats::config::Set(kConfigSection, target ? page_headers[target-1].key.c_str() : "Appearance.Header", choice);
-            }
-        }
-        ImGui::EndCombo();
-    }
-    if (skin::current) AssetBrowser(*skin::current);
+    if (!enabled || !skin::current) return;
+    DrawAssignments();
+    AssetBrowser(*skin::current);
 }
 } // namespace appearance

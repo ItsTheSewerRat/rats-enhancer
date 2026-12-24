@@ -6,7 +6,8 @@
 #include <rats/skin_dock.hpp>
 #include <rats/overlay_exports.inl>
 #include "menu/artwork.hpp"
-#include "menu/launcher.hpp"
+#include "menu/navigation.hpp"
+#include "menu/photos.hpp"
 #include <rats/config.hpp>
 #include <rats/windowed.hpp>
 #include <rats/ui_visibility.hpp>
@@ -108,9 +109,15 @@ void Draw(reshade::api::effect_runtime* runtime) {
     rats::ui::SystemExtensions extensions{};
     extensions.runtime_rows = DrawRuntime;
     extensions.runtime_search = "Live CVar editor";
-    const auto theme = appearance::Prepare(runtime);
+    static_assert(pages.size()+1 == std::size(appearance::menu_names));
+    const auto theme = appearance::Prepare(runtime,rats::addon::name,menu.ActivePage());
     const rats::ui::skin::Scope skin(appearance::enabled ? &theme : nullptr);
-    menu.Draw(runtime, pages, extensions);
+    if (appearance::enabled) {
+        extensions.overview = [](const rats::ui::RuntimeOverview& data) { theme_ui::Overview(data,runtime_status.load()); };
+        extensions.credits = theme_ui::Credits;
+        extensions.notice = theme_ui::Notice;
+    }
+    menu.Draw(runtime, pages, extensions, theme_ui::Navigate);
 }
 // Observe the first device before the swap chain and effect runtime are ready.
 void InitDevice(reshade::api::device*) {

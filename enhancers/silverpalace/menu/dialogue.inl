@@ -17,7 +17,8 @@ bool DrawDialogue(reshade::api::effect_runtime*, const char* search) {
     if (*search && std::search(keywords.begin(), keywords.end(), search, search + std::strlen(search),
         [](unsigned char a, unsigned char b) { return std::tolower(a) == std::tolower(b); }) == keywords.end()) return false;
     const std::lock_guard lock(probe::callback_mutex);
-    rats::ui::skin::SeparatorText("Autoplay");
+    if (*search) rats::ui::skin::SeparatorText("Spoken lines");
+    else theme_ui::FeatureBand(theme_ui::illustrations::Lines, "Spoken lines", "Auto advances after each voice line.");
     rats::ui::skin::SettingLabel("Extra time between spoken lines");
     float seconds = dialogue::milliseconds.load() / 1000.0f;
     if (rats::ui::skin::SliderFloat("##autoplay_delay", &seconds, 0.0f, 2.0f, "%.1f s", ImGuiSliderFlags_AlwaysClamp)) {
@@ -27,6 +28,10 @@ bool DrawDialogue(reshade::api::effect_runtime*, const char* search) {
     }
     ImGui::SetItemTooltip("Extend translated voice timing for Auto. Lines with character movement may use a shorter delay. Set to 0 for normal timing.");
     bool manual = dialogue::manual_choice.load();
+    if (rats::ui::skin::current) ImGui::Spacing();
+    if (*search) rats::ui::skin::SeparatorText("Dialogue choices");
+    else theme_ui::FeatureBand(theme_ui::illustrations::Replies, "Dialogue choices", manual ? "Auto waits for you to choose a reply." :
+        "Auto selects a reply when the countdown ends.");
     if (rats::ui::skin::SettingCheckbox("Wait for my dialogue choice", &manual)) {
         dialogue::manual_choice = manual;
         rats::config::Set(kConfigSection, dialogue::choice_key, manual);

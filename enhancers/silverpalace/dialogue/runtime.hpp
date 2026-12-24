@@ -49,8 +49,9 @@ struct Player {
     int (*pcall)(void*, int, int, int, intptr_t, Continuation) = nullptr;
     resolutions::Lua::PushString push_string = nullptr;
     resolutions::Lua::ToInteger to_integer = nullptr;
-    std::string source, gameplay_source, outline_source, font_source, dpad_source, resolution_source;
+    std::string source, gameplay_source, outline_source, font_source, dpad_source, resolution_source, artwork_source;
     Callback resolutions_list = nullptr;
+    Callback artwork_list = nullptr;
     Callback gameplay = nullptr;
     int (*text_layout)(void*, bool) = nullptr;
 
@@ -108,6 +109,7 @@ struct Player {
         font_source = script(404);
         dpad_source = script(405);
         resolution_source = script(406);
+        artwork_source = script(407);
         gameplay = on_gameplay;
         if (source.empty()) return "Embedded dialogue script unavailable";
         top = reinterpret_cast<decltype(top)>(count);
@@ -278,6 +280,8 @@ inline int Player::Attach(void* state) {
     };
     if (player.resolutions_list && !player.resolution_source.empty())
         run(player.resolution_source, "=Silver Palace resolutions", player.resolutions_list);
+    if (player.artwork_list && !player.artwork_source.empty())
+        run(player.artwork_source, "=Silver Palace artwork", player.artwork_list);
     if (player.gameplay && !player.gameplay_source.empty())
         run(player.gameplay_source, "=Silver Palace gameplay", player.gameplay);
     if (!player.outline_source.empty())

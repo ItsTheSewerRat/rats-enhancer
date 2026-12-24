@@ -56,11 +56,11 @@ void DrawPresets() {
     const float reserve = ImGui::CalcTextSize("Presets").x + 2*ImGui::GetStyle().FramePadding.x + ImGui::GetStyle().ItemSpacing.x;
     const bool inline_actions = ImGui::GetContentRegionAvail().x > reserve + 10*ImGui::GetFontSize();
     ImGui::SetNextItemWidth(inline_actions ? -reserve : -FLT_MIN);
-    if (ImGui::BeginCombo("##sound_preset",display.c_str())) {
+    if (rats::ui::skin::BeginCombo("##sound_preset",display.c_str())) {
         for (int i = 0; i < static_cast<int>(presets.size()); ++i) {
             if (i == 2) ImGui::Separator();
             ImGui::PushID(i);
-            if (ImGui::Selectable(presets[i].name.c_str(),i == selected)) {
+            if (rats::ui::skin::ComboOption(presets[i].name.c_str(),i == selected)) {
                 selected = i;
                 mix.settings = presets[i].settings;
                 mix.enabled = true;
@@ -96,7 +96,7 @@ void DrawPresets() {
     }
     if (dialog) ImGui::OpenPopup(dialog);
     for (bool rename : {false,true}) {
-        if (!ImGui::BeginPopupModal(rename ? "Rename audio preset" : "Save audio preset",nullptr,ImGuiWindowFlags_AlwaysAutoResize)) continue;
+        if (!rats::ui::skin::BeginPopupModal(rename ? "Rename audio preset" : "Save audio preset",nullptr,ImGuiWindowFlags_AlwaysAutoResize)) continue;
         if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
         ImGui::InputTextWithHint("##name","Preset name",name,sizeof(name));
         std::string label(name);
@@ -119,7 +119,7 @@ void DrawPresets() {
         ImGui::EndPopup();
     }
     for (bool erase : {false,true}) {
-        if (!ImGui::BeginPopupModal(erase ? "Delete audio preset" : "Overwrite audio preset",nullptr,ImGuiWindowFlags_AlwaysAutoResize)) continue;
+        if (!rats::ui::skin::BeginPopupModal(erase ? "Delete audio preset" : "Overwrite audio preset",nullptr,ImGuiWindowFlags_AlwaysAutoResize)) continue;
         ImGui::Text("%s %s?",erase ? "Delete" : "Overwrite",presets[selected].name.c_str());
         if (rats::ui::skin::Button(erase ? "Delete" : "Overwrite") && selected >= 2) {
             if (erase) {
@@ -171,7 +171,13 @@ bool DrawSound(reshade::api::effect_runtime*, const char* search) {
         if (!search_match) query.clear();
     }
     ImGui::PushID("Sound");
-    rats::ui::skin::SeparatorText("Mixer");
+    using theme_ui::Panel;
+    constexpr char routing[] = "Audio channel routing", global[] = "Global mix settings";
+    if (rats::ui::skin::current && theme_ui::visible == Panel::Routing)
+        theme_ui::FeatureBand(theme_ui::illustrations::Speakers,routing,"Check levels and adjust each speaker.");
+    else if (rats::ui::skin::current && theme_ui::visible == Panel::Global)
+        theme_ui::FeatureBand(theme_ui::illustrations::Mix,global,"Audio HDR and game state changes take effect after restart.");
+    else theme_ui::ChapterHeading(Panel::Mixer,theme_ui::illustrations::Mixer,"Mixer","Adjust the volume and filters for each sound group.");
     DrawFeature(AudioMix,"Toggle live mix changes. Audio HDR and game states require a restart.");
     DrawPresets();
     if (!mix.enabled) rats::ui::StatusText("Live mix disabled.");
@@ -189,7 +195,10 @@ bool DrawSound(reshade::api::effect_runtime*, const char* search) {
             ImGui::TableNextRow();
             ImGui::TableSetColumnIndex(0);
             ImGui::AlignTextToFramePadding();
-            ImGui::TextWrapped("%s",label);
+            const rats::ui::skin::Label caption(label,false,em);
+            if (caption.Fits(ImGui::GetContentRegionAvail().x))
+                rats::ui::skin::RowLabel(label,caption,!wide);
+            else ImGui::TextWrapped("%s",label);
             if (hint && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
                 ImGui::SetTooltip("%s%s",hint,known ? "" : "\nWaiting for this group to load.");
             if (wide) ImGui::TableSetColumnIndex(1);
@@ -207,7 +216,13 @@ bool DrawSound(reshade::api::effect_runtime*, const char* search) {
         });
         ImGui::EndTable();
     };
-    if (rats::ui::skin::CollapsingHeader("Audio channel routing")) {
+    const auto section = [](Panel target, const char* title) {
+        if (!theme_ui::Showing(target)) return false;
+        if (!rats::ui::skin::current) return rats::ui::skin::CollapsingHeader(title);
+        if (theme_ui::visible == Panel::All) rats::ui::skin::SeparatorText(title);
+        return true;
+    };
+    if (section(Panel::Routing,routing)) {
         ImGui::PushID("Channels");
         const auto now=GetTickCount64();
         channels.visible_until=now+350;
@@ -218,12 +233,18 @@ bool DrawSound(reshade::api::effect_runtime*, const char* search) {
             const int bass=(mask&8)!=0;
             const int floor=std::popcount(mask)-heights-bass;
             const bool center=(mask&7)==7;
-            if (heights) ImGui::Text("Wwise %d.%d.%d",floor,bass,heights);
-            else ImGui::Text("Wwise %d.%d",floor,bass);
-            ImGui::SameLine();
-            rats::ui::StatusText(channels.meter==sound::Channels::Meter::none ? "Peak levels unavailable" :
+            const char* peaks = channels.meter==sound::Channels::Meter::none ? "Peak levels unavailable" :
                 !channels.received ? "Waiting for peak levels" :
-                channels.meter==sound::Channels::Meter::bus ? "Master bus peaks (dBFS)" : "Output peaks (dBFS)");
+                channels.meter==sound::Channels::Meter::bus ? "Master bus peaks (dBFS)" : "Output peaks (dBFS)";
+            char layout[32];
+            if (heights) std::snprintf(layout,sizeof(layout),"%d.%d.%d",floor,bass,heights);
+            else std::snprintf(layout,sizeof(layout),"%d.%d",floor,bass);
+            if (rats::ui::skin::current) theme_ui::Facts({{"Wwise channels",layout},{"Meters",peaks}});
+            else {
+                ImGui::Text("Wwise %s",layout);
+                ImGui::SameLine();
+                rats::ui::StatusText(peaks);
+            }
             if (!center) rats::ui::StatusText("This output has no separate front center.");
             auto& target=m.channels;
             const auto& original=base.channels;
@@ -265,32 +286,34 @@ bool DrawSound(reshade::api::effect_runtime*, const char* search) {
         ImGui::PopID();
     }
     const auto& tree=browser.mixer;
-    if (!browser.group) {
-        rats::ui::StatusText(catalog.buses.empty() ? "Waiting for Wwise audio groups" : "Reading Wwise group names...");
-    } else {
-        if (tree.flat) rats::ui::StatusText("Only loaded outputs are available. The routing bank has not been captured.");
-        const bool split=ImGui::GetContentRegionAvail().x>=em*45.f;
-        const auto editor=[&] {
-            const auto& group=tree.entries.at(browser.group);
-            ImGui::TextWrapped("%s",group.title.c_str());
-            ImGui::SetItemTooltip("%s [%u]%s",group.name.c_str(),browser.group,group.NamingNote());
-            browser.DrawTarget();
-            changed |= DrawRoute(browser,base,rows);
-        };
-        if (split && ImGui::BeginTable("##mixer",2,ImGuiTableFlags_SizingStretchProp|ImGuiTableFlags_NoSavedSettings)) {
-            ImGui::TableSetupColumn("Groups",ImGuiTableColumnFlags_WidthStretch,.95f);
-            ImGui::TableSetupColumn("Controls",ImGuiTableColumnFlags_WidthStretch,1.f);
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(0);
-            const bool found=browser.DrawGroups(query,ImGui::GetTextLineHeightWithSpacing()*17);
-            ImGui::TableSetColumnIndex(1);
-            if (found) editor();
-            ImGui::EndTable();
-        } else if (!split) {
-            if (browser.DrawGroups(query,ImGui::GetTextLineHeightWithSpacing()*9)) editor();
+    if (theme_ui::Showing(Panel::Mixer)) {
+        if (!browser.group) {
+            rats::ui::StatusText(catalog.buses.empty() ? "Waiting for Wwise audio groups" : "Reading Wwise group names...");
+        } else {
+            if (tree.flat) rats::ui::StatusText("Only loaded outputs are available. The routing bank has not been captured.");
+            const bool split=ImGui::GetContentRegionAvail().x>=em*45.f;
+            const auto editor=[&] {
+                const auto& group=tree.entries.at(browser.group);
+                ImGui::TextWrapped("%s",group.title.c_str());
+                ImGui::SetItemTooltip("%s [%u]%s",group.name.c_str(),browser.group,group.NamingNote());
+                browser.DrawTarget();
+                changed |= DrawRoute(browser,base,rows);
+            };
+            if (split && ImGui::BeginTable("##mixer",2,ImGuiTableFlags_SizingStretchProp|ImGuiTableFlags_NoSavedSettings)) {
+                ImGui::TableSetupColumn("Groups",ImGuiTableColumnFlags_WidthStretch,.95f);
+                ImGui::TableSetupColumn("Controls",ImGuiTableColumnFlags_WidthStretch,1.f);
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex(0);
+                const bool found=browser.DrawGroups(query,ImGui::GetTextLineHeightWithSpacing()*17);
+                ImGui::TableSetColumnIndex(1);
+                if (found) editor();
+                ImGui::EndTable();
+            } else if (!split) {
+                if (browser.DrawGroups(query,ImGui::GetTextLineHeightWithSpacing()*9)) editor();
+            }
         }
     }
-    if (rats::ui::skin::CollapsingHeader("Global mix settings")) {
+    if (section(Panel::Global,global)) {
         changed |= rats::ui::skin::SettingCheckbox("Keep game-driven EQ and compression",&m.keep_curves);
         ImGui::SetItemTooltip("Wwise can still adjust EQ gain and compressor thresholds during playback.");
         rats::ui::skin::SeparatorText("Audio HDR");
@@ -314,7 +337,8 @@ bool DrawSound(reshade::api::effect_runtime*, const char* search) {
             slider("Focus gain",m.init.focus_gain,base.init.focus_gain,-24,0,"%+.1f dB");
         });
         ImGui::EndDisabled();
-        rats::ui::StatusText("Audio HDR and game state changes take effect after restart.");
+        if (!rats::ui::skin::current || theme_ui::visible != Panel::Global)
+            rats::ui::StatusText("Audio HDR and game state changes take effect after restart.");
     }
     if (changed) QueueMix();
     if (*sound_controls::status) rats::ui::StatusText(sound_controls::status);
