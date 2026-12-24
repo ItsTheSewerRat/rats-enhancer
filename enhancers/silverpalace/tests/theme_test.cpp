@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include <imgui.h>
 #include "../menu/navigation.hpp"
+#include "../menu/overlay_sync.hpp"
 #include "../menu/photos.hpp"
 #include <rats/skin_dock.hpp>
 #include <rats/overlay_exports.inl>
@@ -26,6 +27,69 @@ namespace theme = silverpalace::theme_ui;
 using theme::Panel;
 
 int main() {
+    {
+        using namespace reshade::api;
+        struct Runtime {
+            unsigned buffers = 6, signals = 0, waits = 0, releases = 0;
+            uint64_t completed = 0, waited = 0;
+            bool timeout = false, fail_signal = false;
+            Runtime* get_device() { return this; }
+            Runtime* get_command_queue() { return this; }
+            unsigned get_back_buffer_count() { return buffers; }
+            device_api get_api() { return device_api::d3d12; }
+            bool create_fence(uint64_t, fence_flags, fence* out) { out->handle = 1; return true; }
+            void destroy_fence(fence f) { assert(f.handle == 1); ++releases; }
+            uint64_t get_completed_fence_value(fence) { return completed; }
+            bool wait(fence, uint64_t value, uint64_t ns) {
+                assert(value > completed && ns > 0 && ns <= 50'000'000);
+                ++waits;
+                waited = value;
+                if (!timeout) completed = value;
+                return !timeout;
+            }
+            bool signal(fence f, uint64_t) { assert(f.handle == 1); ++signals; return !fail_signal; }
+        } rt;
+        silverpalace::OverlaySync sync;
+        const auto draw = [&](bool open) {
+            sync.BeforeUpload(&rt,open);
+            sync.AfterDraw(&rt);
+        };
+        for (int i = 0; i < 10; ++i) draw(false);
+        assert(!rt.signals && !rt.waits);
+        for (int i = 0; i < 4; ++i) draw(true);
+        assert(rt.signals == 4 && !rt.waits);
+        std::thread([&] { draw(true); }).join();
+        assert(rt.waits == 1 && rt.waited == 11);
+        rt.completed = 13;
+        draw(false);
+        draw(false);
+        assert(rt.waits == 1);
+        draw(false);
+        draw(false);
+        assert(rt.waits == 3 && rt.waited == 15 && rt.signals == 5);
+        for (int i = 0; i < 10; ++i) draw(false);
+        assert(rt.waits == 3 && rt.signals == 5);
+        sync.Reset(&rt);
+        assert(rt.releases == 1);
+        rt = {};
+        rt.timeout = true;
+        for (int i = 0; i < 10; ++i) draw(true);
+        assert(rt.waits == 1 && rt.waited == 1);
+        rt.completed = 4;
+        rt.timeout = false;
+        draw(true);
+        assert(rt.waits == 2 && rt.waited == 7);
+        rt.fail_signal = true;
+        draw(true);
+        draw(true);
+        assert(rt.signals == 12);
+        sync.Reset(&rt);
+        rt = {};
+        rt.buffers = 3;
+        for (int i = 0; i < 10; ++i) draw(true);
+        sync.Reset(&rt);
+        assert(!rt.signals && !rt.waits && !rt.releases);
+    }
     namespace panel = silverpalace::appearance;
     constexpr auto name = rats::addon::name;
     rats::config::Set("test",("Appearance.Header"+panel::TabSuffix(name)).c_str(),3);
@@ -361,6 +425,17 @@ int main() {
         ImGui::End();
         ImGui::Render();
         assert(ImGui::GetDrawData()->TotalVtxCount < 25000);
+        for (const auto* list : ImGui::GetDrawData()->CmdLists) {
+            for (const auto& cmd : list->CmdBuffer) {
+                assert(cmd.IdxOffset+cmd.ElemCount <= unsigned(list->IdxBuffer.Size));
+                for (unsigned i = 0; i < cmd.ElemCount; ++i) {
+                    const auto vertex = cmd.VtxOffset+list->IdxBuffer[cmd.IdxOffset+i];
+                    assert(vertex < unsigned(list->VtxBuffer.Size));
+                    const auto p = list->VtxBuffer[vertex].pos;
+                    assert(std::isfinite(p.x) && std::isfinite(p.y));
+                }
+            }
+        }
     };
     const auto click = [&](ImVec2 pos) {
         io.AddMousePosEvent(pos.x,pos.y);

@@ -7,6 +7,7 @@
 #include <rats/overlay_exports.inl>
 #include "menu/artwork.hpp"
 #include "menu/navigation.hpp"
+#include "menu/overlay_sync.hpp"
 #include "menu/photos.hpp"
 #include <rats/config.hpp>
 #include <rats/windowed.hpp>
@@ -85,6 +86,7 @@ const char* Items(const char* text) { return text; }
 #include "menu/appearance.inl"
 #include "menu/ui.inl"
 std::unordered_set<reshade::api::effect_runtime*> active_runtimes;
+OverlaySync overlay_sync;
 void Init(reshade::api::effect_runtime* runtime);
 
 void DrawRuntime(reshade::api::effect_runtime*) {
@@ -185,7 +187,10 @@ void Init(reshade::api::effect_runtime* runtime) {
     if (!windowed::window.load()) windowed::window.store(static_cast<HWND>(runtime->get_hwnd()));
 }
 void Destroy(reshade::api::effect_runtime* runtime) {
-    if (runtime == shortcut_runtime.load()) appearance::Disconnect();
+    if (runtime == shortcut_runtime.load()) {
+        overlay_sync.Reset(runtime);
+        appearance::Disconnect();
+    }
     appearance::ReleaseViews(runtime);
     // Unreal overrides restore on the game thread. Wwise accepts queued bus changes directly.
     const std::lock_guard lock(probe::callback_mutex);
@@ -212,6 +217,7 @@ void Destroy(reshade::api::effect_runtime* runtime) {
     if (active_runtimes.empty()) cvar_pending = true;
 }
 void Present(reshade::api::effect_runtime* runtime) {
+    if (runtime == shortcut_runtime.load()) overlay_sync.AfterDraw(runtime);
     hdr::Finish(runtime);
     std::vector<std::string> lines;
     {
@@ -242,6 +248,7 @@ void Present(reshade::api::effect_runtime* runtime) {
 void DrawOverlay(reshade::api::effect_runtime* runtime) {
     PollHotkeys(runtime);
     appearance::Overlay(runtime);
+    if (runtime == shortcut_runtime.load()) overlay_sync.BeforeUpload(runtime,overlay_open.load());
     static rats::ui::StartupUpdate notice;
     if (runtime != shortcut_runtime.load() || notice.Finished()) return;
     const auto* update = rats::updates::Available(rats::addon::slug, rats::addon::version);
