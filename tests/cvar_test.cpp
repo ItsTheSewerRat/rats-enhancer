@@ -6,6 +6,22 @@ void DrawCVarPresets(std::string*){}
 #include <rats/cvars/editor.inl>
 
 int main() {
+    {
+        CVarCategoryTree tree;
+        tree.Add("Photo / Lighting / Indoor / Shadows / Distance",{1,2});
+        tree.Add("Other",{3});
+        tree.Add("Photo / Lighting / Outdoor",{4});
+        tree.Add("Photo / Lighting",{5});
+        tree.Add("Photo / Lighting / Indoor / Shadows / Quality",{6});
+        const auto& lighting=tree.nodes.at(tree.paths.at("Photo / Lighting"));
+        assert(lighting.depth==2 && lighting.direct==std::vector<size_t>{5});
+        assert((lighting.visible==std::vector<size_t>{1,2,4,5,6}));
+        std::vector<std::string> seen;
+        tree.Visit([&](const auto& node){seen.push_back(node.title);return node.title!="Indoor";});
+        assert((seen==std::vector<std::string>{"Photo","Lighting","Indoor","Outdoor","Other"}));
+        assert(CVarCategoryContains("Photo / Lighting","Photo / Lighting / Indoor / Shadows"));
+        assert(!CVarCategoryContains("Photo / Light","Photo / Lighting"));
+    }
     std::vector<CVarDraft> drafts;
     std::string error;
     assert(ParseCVarBatch("r.Color.OutputSaturation=0.25, r.Color.OutputContrast 1.2\ns.Example=1,2,3",&drafts,&error));
@@ -338,10 +354,12 @@ int main() {
     console_graphics_settings[1].category="Example / Shadows";
     console_graphics_settings[3].category="Example / Water";
     console_graphics_settings[5].category="Example";
+    console_graphics_settings[9].category="Example / Shadows / Quality / Near / Detail";
     ++cvar_setup_revision;
     const auto nested=draw("Example / ",0);
     assert(nested>empty_height && nested<620);
     assert(draw("Example / Shadows",0)<nested);
+    assert(draw("Example / Shadows / Quality",0)<draw("Example / Shadows",0));
     // Search reveals matches temporarily. Clearing it restores the section
     // state, and the next category must not inherit the previous indent.
     const auto open=draw("",0,960,CVarView::All,1);
@@ -361,6 +379,9 @@ int main() {
     const auto exported=ExportCVarSetup();
     assert(ParseCVarSetup(exported.c_str(),&nested_rows,&error));
     assert(std::any_of(nested_rows.begin(),nested_rows.end(),[](const auto& row){return row.category=="Example / Water";}));
+    assert(std::any_of(nested_rows.begin(),nested_rows.end(),[](const auto& row){
+        return row.category=="Example / Shadows / Quality / Near / Detail";
+    }));
     cvar_dialog.pending=std::move(nested_rows);
     for(int frame=0;frame<4;++frame){
         ImGui::NewFrame();

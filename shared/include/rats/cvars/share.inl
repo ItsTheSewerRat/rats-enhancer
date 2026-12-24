@@ -14,43 +14,64 @@ struct SharedCVarLayout {
   std::vector<std::string> controls,categories;
 };
 
-std::string ExportCVarSetup() {
+SharedCVar SnapshotCVar(size_t i) {
+  const auto& entry=console_graphics_settings[i];
+  SharedCVar row;
+  static_cast<CVarConfiguration&>(row)=entry;
+  row.added_order=entry.added_order;
+  row.hotkey=graphics_controls[kConsoleGraphicsControlBase+i].hotkey;
+  if(entry.text){row.is_text=true;row.text=entry.text->value;}
+  if(entry.linked_to<console_graphics_settings.size())row.parent=console_graphics_settings[entry.linked_to].name;
+  return row;
+}
+
+void WriteSharedCVar(std::ostream& out,const SharedCVar& e,bool descriptions) {
+    out<<std::quoted(e.name)<<' '<<std::quoted(e.label)<<' '<<std::quoted(e.category)<<' '
+       <<int(e.widget)<<' '<<e.whole_numbers<<' '<<e.minimum<<' '<<e.maximum<<' '<<e.value<<' '
+       <<e.value_valid<<' '<<e.enabled<<' '<<e.is_text<<' '<<std::quoted(e.is_text?e.text:e.literal)<<' '
+       <<e.combined<<' '<<e.group_value<<' '<<std::quoted(e.parent)<<' '<<e.linked_scale<<' '<<e.linked_offset<<' '
+       <<e.migration_scale<<' '<<e.migration_cap<<' '<<e.hotkey<<' '<<e.options.size()<<' ';
+    for(const auto& option:e.options)out<<std::quoted(option.label)<<' '<<option.value<<' ';
+    out<<e.added_order<<' ';
+    if(descriptions)out<<std::quoted(e.custom_description)<<' '<<e.show_game_description<<' '<<std::quoted(e.group_description)<<' ';
+}
+
+// A subset must export only its own layout entries. The parser rejects
+// references to controls or categories missing from the payload.
+inline std::string ExportCVarSetup(const std::vector<SharedCVar>& rows,
+                                   const std::vector<std::string>& categories=cvar_category_order) {
+  if(rows.empty())return {};
   std::ostringstream out;
   out.imbue(std::locale::classic());
-  const bool descriptions=std::any_of(console_graphics_settings.begin(),console_graphics_settings.end(),[](const auto& e){
-    return e.saved && !e.removed && e.widget!=GraphicsWidget::Unlock && (!e.custom_description.empty() || !e.group_description.empty());
+  const bool descriptions=std::any_of(rows.begin(),rows.end(),[](const auto& e){
+    return !e.custom_description.empty() || !e.group_description.empty();
   });
-  out<<kCVarSharePrefix<<(descriptions?"/3 ":"/2 ")<<std::setprecision(17);
-  const auto count=std::count_if(console_graphics_settings.begin(),console_graphics_settings.end(),
-      [](const auto& e){return e.saved && !e.removed && e.widget!=GraphicsWidget::Unlock;});
-  out<<count<<' ';
+  out<<kCVarSharePrefix<<(descriptions?"/3 ":"/2 ")<<std::setprecision(17)<<rows.size()<<' ';
   out<<cvar_control_sort<<' '<<cvar_category_sort<<' '<<cvar_control_reverse<<' '<<cvar_category_reverse<<' ';
-  for(const auto* order:{&cvar_control_order,&cvar_category_order}) {
+  for(const bool controls:{true,false}) {
     std::vector<std::string> available,ordered;
     std::set<std::string_view> remaining;
-    for(const auto& e:console_graphics_settings)if(e.saved && !e.removed && e.widget!=GraphicsWidget::Unlock && e.linked_to==SIZE_MAX) {
-      const auto& name=order==&cvar_control_order?e.name:e.category;
+    for(const auto& e:rows)if(e.parent.empty()) {
+      const auto& name=controls?e.name:e.category;
       if(remaining.insert(name).second)available.push_back(name);
     }
-    for(const auto& name:*order)if(remaining.erase(name))ordered.push_back(name);
+    for(const auto& name:controls?cvar_control_order:categories)if(remaining.erase(name))ordered.push_back(name);
     for(const auto& name:available)if(remaining.erase(name))ordered.push_back(name);
     out<<ordered.size()<<' ';
     for(const auto& name:ordered)out<<std::quoted(name)<<' ';
   }
+  for(const auto& row:rows)WriteSharedCVar(out,row,descriptions);
+  return std::move(out).str();
+}
+
+std::string ExportCVarSetup() {
+  std::vector<SharedCVar> rows;
+  rows.reserve(console_graphics_settings.size());
   for(size_t i=0;i<console_graphics_settings.size();++i) {
     const auto& e=console_graphics_settings[i];
-    if(!e.saved || e.removed || e.widget==GraphicsWidget::Unlock)continue;
-    const std::string parent=e.linked_to<console_graphics_settings.size()?console_graphics_settings[e.linked_to].name:"";
-    out<<std::quoted(e.name)<<' '<<std::quoted(e.label)<<' '<<std::quoted(e.category)<<' '
-       <<int(e.widget)<<' '<<e.whole_numbers<<' '<<e.minimum<<' '<<e.maximum<<' '<<e.value<<' '
-       <<e.value_valid<<' '<<e.enabled<<' '<<bool(e.text)<<' '<<std::quoted(e.text?e.text->value:e.literal)<<' '
-       <<e.combined<<' '<<e.group_value<<' '<<std::quoted(parent)<<' '<<e.linked_scale<<' '<<e.linked_offset<<' '
-       <<e.migration_scale<<' '<<e.migration_cap<<' '<<graphics_controls[kConsoleGraphicsControlBase+i].hotkey<<' '<<e.options.size()<<' ';
-    for(const auto& option:e.options)out<<std::quoted(option.label)<<' '<<option.value<<' ';
-    out<<e.added_order<<' ';
-    if(descriptions)out<<std::quoted(e.custom_description)<<' '<<e.show_game_description<<' '<<std::quoted(e.group_description)<<' ';
+    if(e.saved && !e.removed && e.widget!=GraphicsWidget::Unlock)rows.push_back(SnapshotCVar(i));
   }
-  return count?out.str():std::string{};
+  return ExportCVarSetup(rows);
 }
 
 constexpr size_t kMaxCVarSetupBytes=128u<<20;
@@ -79,7 +100,7 @@ bool ParseCVarSetup(const char* clipboard,std::vector<SharedCVar>* rows,std::str
       std::set<std::string> seen;
       for(size_t n=0;n<size;++n) {
         std::string name;
-        if(!field(name,255) || !seen.insert(name).second)return false;
+        if(!field(name,order==&parsed.categories?kMaxCVarCategory:255) || !seen.insert(name).second)return false;
         order->push_back(std::move(name));
       }
     }
@@ -91,7 +112,7 @@ bool ParseCVarSetup(const char* clipboard,std::vector<SharedCVar>* rows,std::str
     int widget=0;
     size_t options=0;
     if(!field(e.name,191) || !ValidCVarName(e.name)
-        || !field(e.label,255) || !field(e.category,255)
+        || !field(e.label,255) || !field(e.category,kMaxCVarCategory)
         || !(in>>widget>>e.whole_numbers>>e.minimum>>e.maximum>>e.value>>e.value_valid>>e.enabled>>e.is_text)
         || !field(e.text,kMaxCVarText) || !(in>>e.combined>>e.group_value) || !field(e.parent,191)
         || !(in>>e.linked_scale>>e.linked_offset>>e.migration_scale>>e.migration_cap>>e.hotkey>>options)
@@ -180,28 +201,33 @@ bool SameCVarNumber(const ConsoleGraphicsSetting& entry,double value){
       && static_cast<float>(entry.value)==static_cast<float>(value));
 }
 
-// Return the first meaningful change, ignoring inactive widget fields.
-const char* ControlDifference(size_t index,const SharedCVar& target){
-  const auto& e=console_graphics_settings[index];
-  if(e.enabled!=target.enabled || e.value_valid!=target.value_valid || bool(e.text)!=target.is_text ||
-      (target.value_valid && (e.text?e.text->value!=target.text:!SameCVarNumber(e,target.value))))return "Value or override";
+const char* ConfigurationDifference(const CVarConfiguration& e,const char* parent,const SharedCVar& target){
   if(e.label!=target.label)return "Label";
   if(e.custom_description!=target.custom_description || e.show_game_description!=target.show_game_description
       || e.group_description!=target.group_description)return "Description";
   if(e.category!=target.category)return "Category";
   if(e.widget!=target.widget)return "Control type";
-  if(e.widget!=GraphicsWidget::Toggle && !e.text && e.whole_numbers!=target.whole_numbers)return "Number format";
+  if(e.widget!=GraphicsWidget::Toggle && !target.is_text && e.whole_numbers!=target.whole_numbers)return "Number format";
   if(e.widget==GraphicsWidget::Slider && (e.minimum!=target.minimum || e.maximum!=target.maximum))return "Slider range";
   if(e.widget==GraphicsWidget::Dropdown && (e.options.size()!=target.options.size() ||
       !std::equal(e.options.begin(),e.options.end(),target.options.begin(),[](const auto& a,const auto& b){
         return a.value==b.value && a.label==b.label;
       })))return "Dropdown options";
-  const char* parent=e.linked_to==SIZE_MAX?"":console_graphics_settings[e.linked_to].name.c_str();
   if(_stricmp(parent,target.parent.c_str()) || e.combined!=target.combined ||
       (e.combined && e.group_value!=target.group_value) ||
-      ((e.combined || e.linked_to!=SIZE_MAX) && (e.linked_scale!=target.linked_scale || e.linked_offset!=target.linked_offset)))return "Linked group";
-  if(graphics_controls[kConsoleGraphicsControlBase+index].hotkey!=target.hotkey)return "Hotkey";
+      ((e.combined || *parent) && (e.linked_scale!=target.linked_scale || e.linked_offset!=target.linked_offset)))return "Linked group";
   if(e.migration_cap!=target.migration_cap || e.migration_scale!=target.migration_scale)return "Scale";
+  return nullptr;
+}
+
+// Return the first meaningful change, ignoring inactive widget fields.
+const char* ControlDifference(size_t index,const SharedCVar& target){
+  const auto& e=console_graphics_settings[index];
+  if(e.enabled!=target.enabled || e.value_valid!=target.value_valid || bool(e.text)!=target.is_text ||
+      (target.value_valid && (e.text?e.text->value!=target.text:!SameCVarNumber(e,target.value))))return "Value or override";
+  const char* parent=e.linked_to==SIZE_MAX?"":console_graphics_settings[e.linked_to].name.c_str();
+  if(auto difference=ConfigurationDifference(e,parent,target))return difference;
+  if(graphics_controls[kConsoleGraphicsControlBase+index].hotkey!=target.hotkey)return "Hotkey";
   if(!e.variable && !e.text && e.literal!=target.literal)return "Input text";
   return nullptr;
 }
@@ -355,7 +381,7 @@ void ImportCVarSetup(std::vector<SharedCVar>* rows,const ImportReview& review) {
 }
 
 enum class PresetMatch {Custom, Exact, Modified};
-PresetMatch ClassifyPreset(const ImportReview& review,size_t preset_size,bool source){
+inline PresetMatch ClassifyPreset(const ImportReview& review,size_t preset_size,bool source){
   const size_t membership_changes=review.added+review.remove.size();
   if(!membership_changes && !review.updated)return PresetMatch::Exact;
   // Allow two membership edits on small setups, then one per four original CVars.
@@ -411,8 +437,26 @@ void DrawCVarSharing(std::string* message) {
   }
   ImGui::SetItemTooltip("%s",i18n::Tr("Copy a setup to the clipboard first."));
 }
+std::string CVarChangeDetails(ImportAction action,const SharedCVar& row) {
+  if(action==ImportAction::Update && row.difference && std::strcmp(row.difference,"Value or override")!=0)
+    return i18n::Tr(row.difference);
+  const auto describe=[](bool enabled,double value,const std::string* text){
+    std::ostringstream out;out<<i18n::Tr(enabled?"On":"Off")<<"  ";
+    if(text)out<<*text;else out<<std::setprecision(9)<<value;
+    return out.str();
+  };
+  bool enabled=row.enabled;
+  std::string details;
+  if(action!=ImportAction::Add) {
+    const auto& e=console_graphics_settings[row.destination];
+    details=describe(e.enabled,e.value,e.text?&e.text->value:nullptr)+" -> ";
+    if(action==ImportAction::Value)enabled=e.enabled;
+  }
+  return details+describe(enabled,row.value,row.is_text?&row.text:nullptr);
+}
+
 void DrawPresetDescription(size_t tier);
-void DrawCVarReview(std::string* message,bool themed=false){
+void DrawCVarReview(std::string* message,bool themed=false,void (*on_replace)()=nullptr){
   namespace skin=rats::ui::skin;
   themed=themed && skin::current;
   if(themed) {
@@ -465,23 +509,7 @@ void DrawCVarReview(std::string* message,bool themed=false){
         const auto action=review.actions[i];const auto& row=pending[i];
         if(action==ImportAction::Keep)continue;
         show(action==ImportAction::Add?"Add":action==ImportAction::Value?"Set value":"Update",row.name);
-        const auto describe=[](bool enabled,double value,const std::string* text){
-          std::ostringstream out;out<<i18n::Tr(enabled?"On":"Off")<<"  ";
-          if(text)out<<*text;else out<<std::setprecision(9)<<value;
-          return out.str();
-        };
-        if(action==ImportAction::Update && row.difference && std::strcmp(row.difference,"Value or override")!=0){
-          ImGui::TextDisabled(i18n::Tr("%s changes"),i18n::Tr(row.difference));continue;
-        }
-        bool enabled=row.enabled;
-        std::string details;
-        if(action!=ImportAction::Add){
-          const auto& e=console_graphics_settings[row.destination];
-          details=describe(e.enabled,e.value,e.text?&e.text->value:nullptr)+" -> ";
-          if(action==ImportAction::Value)enabled=e.enabled;
-        }
-        details+=describe(enabled,row.value,row.is_text?&row.text:nullptr);
-        ImGui::TextWrapped(i18n::Tr("%s"),details.c_str());
+        ImGui::TextWrapped(i18n::Tr("%s"),CVarChangeDetails(action,row).c_str());
       }
       for(auto i:review.remove)show("Delete",console_graphics_settings[i].name);
       for(auto i:review.keep)show("Unchanged",console_graphics_settings[i].name);
@@ -524,6 +552,7 @@ void DrawCVarReview(std::string* message,bool themed=false){
         }
         SaveCVars();
         if(!key.empty() || !append)SelectCurrentPreset(key);
+        if(!append && on_replace)on_replace();
         *message=title+" applied.";pending.clear();ImGui::CloseCurrentPopup();
       }
     }
