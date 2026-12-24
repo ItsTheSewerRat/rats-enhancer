@@ -7,13 +7,17 @@ Customize the HUD, switch to first person and adjust audio and graphics from the
 **ReShade theme**
 
 - Apply the Silver Palace theme to ReShade and other addons.
-- Choose header artwork for all tabs or customize each tab separately.
+- Click a value under **Home → Runtime Information** to copy it.
+- Under **UI → Appearance → Artwork by menu**, choose a default banner and background. Pick **Moonlit Sky** or one of four loading screens for the background.
+- Select an Enhancer menu or ReShade tab to customize either image. A gold diamond marks custom artwork. Open a ReShade tab once to add it to the list.
+- **Reset artwork** restores both images for the selection, all Enhancer menus, all ReShade tabs or everything. Group resets keep your global defaults.
+- The theme combines the launcher artwork with a one-time download from Epic’s CDN. It saves the finished banners’ source image in `%LOCALAPPDATA%/RatsEnhancer/SilverPalace/Artwork/panorama-v1.bgra`. A valid cache works offline. If the images are unavailable or have changed, the theme falls back to the launcher artwork when possible.
 - Preview artwork and controls in the asset browser or use them in another addon through the [theme API](../../docs/shared-ui.md#using-the-theme-from-another-reshade-addon).
 
 **HUD and menus**
 
 - Hide the entire UI or adjust individual elements like the UID, minimap and quest log.
-- To hide floating combat numbers, open **UI → Combat HUD → Damage counter (floating numbers)**, enable **Override group settings**, then select **Hide**. This affects the shared number layer, including other numbers the game draws there. Health bars and combat prompts have separate widgets.
+- To hide floating combat numbers, open **UI → HUD → Combat HUD → Damage counter (floating numbers)**, enable **Override group settings**, then select **Hide**. This affects the shared number layer, including other numbers the game draws there. Health bars and combat prompts have separate widgets.
 - Under **UI → Game fonts (Beta)**, turn off **Enabled** to use the game's original fonts and styles while keeping your choices. Turn it back on to reapply them. **Reset** clears all five overrides. Search the dropdowns by typeface or asset name, or hover a label for examples.
   - **Default** uses Inter 18pt in English for HUD prompts, menu buttons and quest descriptions.
   - **Serif** uses EB Garamond in English for headings, notifications and some inventory counts.
@@ -35,8 +39,8 @@ Customize the HUD, switch to first person and adjust audio and graphics from the
 - Adjust field of view, zoom range, height, shoulder offset and view tilt.
 - **Camera → Dynamic camera** has its own toggle and hotkey. Pick **Walking**, **Jogging**, **Running** or **Combat**, then choose **Use default**, **Game camera**, **Third person** or **First person**. Walking uses Walk, jogging uses Run and running uses Sprint. Combat takes priority. Manual first person pauses dynamic switching.
 - **Third person** opens an independent profile for the selected activity, even when the regular third-person toggle is off. Each saves its own FOV, sprint zoom, zoom range, framing and tilt. **Copy from** copies a profile once. **Reset profile** only affects the selected activity. Changing camera modes retains the saved profile.
-- **Use default** follows the regular camera settings. The default view also applies until fresh movement data arrives. **Game camera** skips third-person overrides for that activity. **First person** shares the regular first-person settings.
-- Under **Cutscenes**, enable **Remove side black bars** for in-engine shots with a constrained camera narrower than your display. This leaves pre-rendered video and UI masks alone. Framing outside the intended shot may show unfinished scenery.
+- **Use default** follows the regular camera settings. The default view also applies until fresh movement data arrives. **Game camera** keeps **Unlock vertical camera angle** and skips custom third-person settings. **First person** shares the regular first-person settings.
+- Under **Camera → Effects & photo**, enable **Remove side black bars in cutscenes** for in-engine shots with a constrained camera narrower than your display. This leaves pre-rendered video and UI masks alone. Framing outside the intended shot may show unfinished scenery.
 - Unlock the vertical camera angle to look almost straight up or down.
 - Disable sprint zoom and close-up fading for your character and NPCs.
 - Adjust character outline strength or turn outlines off.
@@ -54,6 +58,7 @@ If the camera or dialogue panel asks for a connection, open the game's Graphics 
 - In the game’s Graphics settings, select **Windowed** to see sizes that fit the current monitor. Choose **Custom**, type a size such as `1600x900` and press Enter to apply or Esc to cancel.
 - **UI → Game menus → D-pad menu navigation (Beta)** uses the D-pad as the left stick in menus on Xbox and XInput controllers. In City Property, tap or hold Left to navigate and press **LT + D-pad Left** for Milestone. Other detected shortcuts keep their original directions. Other controllers can use missing focus directions where the game exposes them. Open the game's Graphics settings once to connect, then close the overlay to navigate.
 - Pause frame generation in game menus while keeping upscaling active (on by default).
+- Enable Windows HDR, then select **CVars → Presets → Apply HDR preset** for HDR10 with UI compositing. **Disable HDR overrides** leaves your other graphics settings in place.
 - Include speech bubbles, world icons and wall text in HDR UI composition.
 - Choose which files to keep in HDR photo mode (SDR PNG, HDR PNG, original EXR). SDR brightness follows the selected RenoDX UE Extended preset.
 
@@ -74,9 +79,11 @@ If the camera or dialogue panel asks for a connection, open the game's Graphics 
 - Save presets and share setups through the clipboard.
 - Load Nub's graphics preset.
 - AlteriaX controls use short names. Hover a label to see the full CVar name. The left checkbox enables the override. For on/off settings the second checkbox sets the value. The editor uses dropdowns for discrete choices, sliders for ranges and numeric fields for exact values such as memory budgets. When the panel is narrow, labels move above the controls together.
-- Open **AlteriaX presets** and choose **Download presets** to fetch all five [SP-Configs tiers by AlteriaX](https://github.com/AlteriaX/SP-Configs). Pick a tier and optionally a texture-streaming profile for your GPU's VRAM. Choose **Review AlteriaX preset** to inspect changes before applying. Append updates matching values by default and keeps your switches, hotkeys and unrelated controls. Replace removes controls outside the new tier. **Keep current streaming settings** protects existing streaming controls and their linked groups during Replace.
-- **Update presets automatically at startup** checks GitHub once per launch when enabled. **Check and update** refreshes on demand and retries failed cache writes. The library and applied preset show separate commit IDs. If the cached and applied revisions differ, a successful check is required before switching tiers. Updates never change active settings automatically.
-- The last complete library is cached under `%LOCALAPPDATA%/RatsEnhancer/SilverPalace`. The add-on imports numeric SystemSettings and the selected DeviceProfile into the live editor. It leaves the game's INI files and the three installation-specific frame generation load switches untouched. Read-only and startup-only settings may have no live effect.
+- Under **CVars → Presets → AlteriaX presets**, choose **Check and update** to download the five [SP-Configs tiers by AlteriaX](https://github.com/AlteriaX/SP-Configs) and six optional texture streaming profiles. Selecting a tier applies it immediately. **Keep current streaming settings** leaves your streaming controls alone.
+- **Check and update** also updates your active tier. **Auto-update at startup** does the same on launch when enabled. Updates keep your edits, deleted controls, switches, hotkeys and linked groups. **Reset preset** restores the tier defaults and brings back deleted controls.
+- If another category already has a matching control, **Skip** keeps it there. **Replace** moves just that control into AlteriaX and unlinks it if needed.
+- Expand **AlteriaX** in **CVars → Controls** to edit each group. Use `Category / Subcategory` in the category field to group your own controls.
+- The last complete library is cached under `%LOCALAPPDATA%/RatsEnhancer/SilverPalace`. If the applied revision can't be verified, your controls stay unchanged. The add-on leaves game INIs and frame generation load switches untouched.
 
 ## Installation
 
