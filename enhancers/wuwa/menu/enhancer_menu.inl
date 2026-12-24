@@ -129,7 +129,13 @@ void ApplyGraphicsControl(size_t index, bool save_cvars) {
     disable_toon_outlines.store(control.enabled);
   } else if(index==2) {
     control.value=std::isfinite(control.value)?std::clamp(control.value,0.,200.):100.;
-    wuwa::outline_strength::requested.store(control.enabled?static_cast<float>(control.value*.01):1.f);
+    const float strength=control.enabled?static_cast<float>(control.value*.01):1.f;
+    if(strength!=1.f && wuwa::outline_strength::requested.load()==1.f && !outline_strength_discovery.valid()
+        && !wuwa::outline_strength::installed.load()) {
+      outline_strength_attempted=false;
+      outline_strength_error.clear();
+    }
+    wuwa::outline_strength::requested.store(strength);
     rats::config::Set(kConfigSection,(control.key+".Value").c_str(),control.value);
   } else {
     auto& entry=console_graphics_settings[index-kConsoleGraphicsControlBase];
@@ -506,8 +512,10 @@ void Draw(reshade::api::effect_runtime* runtime) {
     ImGui::SetItemTooltip(i18n::Tr("Adjust toon outline width. %d%% is the game default."),100);
     if(changed){const std::lock_guard lock(probe::callback_mutex);graphics_controls[2].enabled=enabled;graphics_controls[2].value=strength;ApplyGraphicsControl(2);}
     DrawGraphicsHotkey(2);
-    if(enabled && !status.empty())ImGui::TextDisabled(i18n::Tr("Unavailable: %s"),i18n::Tr(status.c_str()));
-    else if(enabled && strength!=100.f && !wuwa::outline_strength::installed.load())ImGui::TextDisabled("%s",i18n::Tr("Applying..."));
+    if(enabled && strength!=100.f && !(strength==0.f && installed) && !wuwa::outline_strength::installed.load()) {
+      if(!status.empty())ImGui::TextDisabled(i18n::Tr("Unavailable: %s"),i18n::Tr(status.c_str()));
+      else ImGui::TextDisabled("%s",i18n::Tr("Applying..."));
+    }
 
   }
   bool any=matches("Hide UI Hotkey Hide walk/run notification movement prompt") || matches("Walk/run notification") || matches("System HUD");

@@ -8,7 +8,7 @@ std::atomic<bool> disable_toon_outlines{false};
 bool outline_hook_attempted=false,outline_hook_failed=false,outline_hook_installed=false;
 std::future<wuwa::outline::Binding> outline_discovery;
 std::future<wuwa::outline_strength::Binding> outline_strength_discovery;
-bool outline_strength_attempted=false;
+bool outline_strength_attempted=false,outline_waiting_for_player=false;
 std::string outline_strength_error;
 // Windows x64 integer/pointer argument slots, corroborated by the caller and
 // callee captures. Forward every slot unchanged, including the five stack slots.
@@ -269,8 +269,14 @@ void ConsoleGraphicsTick() {
 void GraphicsTick() {
   wuwa::cpu_timing::Scope timing(wuwa::cpu_timing::Feature::Graphics);
   ConsoleGraphicsTick();
-  if(wuwa::outline_strength::requested.load()!=1.f && !outline_strength_attempted && graphics_console_checked && ui_snapshot.complete) {
+  // A saved override can run before the first character materials exist.
+  // Allow one more discovery on player arrival, never poll the material list.
+  if(wuwa::outline_strength::requested.load()!=1.f && graphics_console_checked && ui_snapshot.complete
+      && (!outline_strength_attempted || (outline_waiting_for_player && !ui_snapshot.local_players.empty()))
+      && !outline_strength_discovery.valid()) {
     outline_strength_attempted=true;
+    outline_waiting_for_player=ui_snapshot.local_players.empty();
+    outline_strength_error.clear();
     try {outline_strength_discovery=std::async(std::launch::async,[code=graphics_executable,array=ui_snapshot.object_array,pool=ui_snapshot.name_pool] {
       return wuwa::outline_strength::Resolve(Read,code,lgui::Inspector(Read).OutlineMaterials(array,pool));
     });}catch(...){outline_strength_error="Material discovery failed";}
@@ -279,7 +285,10 @@ void GraphicsTick() {
     try {
       auto binding=outline_strength_discovery.get();
       if(!binding.status.empty())outline_strength_error=binding.status;
-      else if(!wuwa::outline_strength::Install(std::move(binding)))outline_strength_error="Material hook unavailable";
+      else {
+        outline_waiting_for_player=false;
+        if(!wuwa::outline_strength::Install(std::move(binding)))outline_strength_error="Material hook unavailable";
+      }
     } catch(...){outline_strength_error="Material binding failed";}
   }
   if((disable_toon_outlines.load() || wuwa::outline_strength::requested.load()==0.f) && !outline_hook_attempted && graphics_console_checked) {
