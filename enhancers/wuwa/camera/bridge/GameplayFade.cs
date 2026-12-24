@@ -3,6 +3,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Reflection.Emit;
 using System.Runtime.InteropServices;
 using E = System.Linq.Expressions.Expression;
 
@@ -85,6 +86,32 @@ public static class GameplayFade {
         return Marshal.GetFunctionPointerForDelegate(callback);
     }
 
+    // The two photo cameras calculate their own opacity, independently of
+    // FightCameraLogicComponent. Neither calculator handles explicit hiding.
+    private static readonly FieldInfo[] photoOriginal=new FieldInfo[2];
+    private static int photoThread;
+    public static bool SuppressPhotoFade()=>photoThread!=0 && photoThread==Environment.CurrentManagedThreadId;
+
+    public static IntPtr BuildPhoto(Type owner,int index) {
+        const string component="CSharpScript.Game.Camera.FightCameraController.SpecialGameplay.PhotoCameraCharacterComponent";
+        if(owner==null || index<0 || index>1 || owner.FullName!=(index==0?component:"TsPhotographer"))return IntPtr.Zero;
+        var actor=owner.Assembly.GetType("TsBaseCharacter",true);
+        var method=index==0
+            ?Method(owner,"ComputePlayerDither",owner.Assembly.GetType("AkiClient.Game.Aki.Data.Camera.PhotoCamera.BP_PhotoCameraConfig_C",true),
+                actor,typeof(float),typeof(float),typeof(float))
+            :Method(owner,"GetCharacterDither",actor,typeof(double),typeof(float));
+        if(method.DeclaringType!=owner || method.ReturnType!=(index==0?typeof(float):typeof(double)))return IntPtr.Zero;
+        var module=AssemblyBuilder.DefineDynamicAssembly(new AssemblyName("WuWaEnhancer.Photo"+index),AssemblyBuilderAccess.Run)
+            .DefineDynamicModule("Photo");
+        var type=module.DefineType("PhotoFade",TypeAttributes.Public|TypeAttributes.Sealed);
+        CameraBridge.GuardedEntry(type,method,index,typeof(GameplayFade).GetMethod(nameof(SuppressPhotoFade)),Array.Empty<int>(),1);
+        var wrapper=type.CreateTypeInfo();
+        photoOriginal[index]=wrapper.GetField("Original"+index);
+        return wrapper.GetMethod("Guard"+index).MethodHandle.GetFunctionPointer();
+    }
+
+    public static void SetPhotoOriginal(int index,IntPtr address)=>photoOriginal[index].SetValue(null,address);
+
     private static void SetReason(object wanted) {
         if(fadeOwner!=null && !ReferenceEquals(wanted,fadeOwner)) {
             removeReason.Invoke(fadeOwner,new object[]{Reason});
@@ -105,6 +132,7 @@ public static class GameplayFade {
     }
 
     private static int Apply(int request) {
+        photoThread=(request&1)!=0?Environment.CurrentManagedThreadId:0;
         try {
             var model=request!=0?mainModel():null;
             var entity=model!=null?fight(model):null;

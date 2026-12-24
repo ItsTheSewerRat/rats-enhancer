@@ -19,10 +19,10 @@ void DrawHudEditor() {
       if(group==0)caps&=~(widgets::GroupHover|widgets::Transparency);
       if(group==0 || group==1)caps|=widgets::Quest;
       if(group==2 || group==3)caps|=widgets::Notification;
-      if(group==4 || group==5)caps|=widgets::Combat;
       if(group==5)caps|=widgets::Concerto;
       if(group==6)caps|=widgets::Chat;
       if(group==9)caps&=~widgets::AutoHide;
+      if(caps&widgets::AutoHide)caps|=widgets::Combat;
       const bool defaults=DefaultControl(group)>=0 && &hud_controls[DefaultControl(group)]==&item;
       const auto rule=EffectiveRule(item);
       rows.push_back({item.label.data(), defaults?"Group defaults":item.label.data(), group, rule, caps,

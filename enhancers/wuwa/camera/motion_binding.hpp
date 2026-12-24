@@ -94,6 +94,38 @@ inline Binding Bind(Binding result,int selection,HWND (*window)()) {
   mono_image_close(image);if(!assembly || status)return result;
   result.status="Camera bridge methods unavailable";
   auto* bridge=mono_class_from_name(mono_assembly_get_image(assembly),"WuWaEnhancer","CameraBridge");if(!bridge)return result;
+  // A managed guard must be able to forward calls before its target becomes live.
+  const auto install_guard=[&](void* method,void* build,void* publish,void** args,int* index) {
+    auto* target=mono_compile_method(method);
+    auto* info=target?mono_jit_info_table_find(domain,target):nullptr;
+    if(!info || mono_jit_info_get_method(info)!=method || mono_jit_info_get_code_start(info)!=target ||
+       mono_jit_info_get_code_size(info)<32)return false;
+    void* exception=nullptr;
+    auto* boxed=mono_runtime_invoke(build,nullptr,args,&exception);
+    if(exception || !boxed)return false;
+    void* wrapper=nullptr;
+    std::memcpy(&wrapper,mono_object_unbox(boxed),sizeof(wrapper));
+    MEMORY_BASIC_INFORMATION region{};
+    if(!wrapper || !VirtualQuery(wrapper,&region,sizeof(region)) || region.State!=MEM_COMMIT ||
+       !(region.Protect&(PAGE_EXECUTE|PAGE_EXECUTE_READ|PAGE_EXECUTE_READWRITE)))return false;
+    const std::lock_guard lock(inline_hook::mutex);
+    const auto first=*static_cast<const unsigned char*>(target);
+    if(first==0xe9 || first==0xeb || first==0xff)return false;
+    const bool initialize=!inline_hook::hooks && !inline_hook::startup_slot;
+    if(initialize && MH_Initialize()!=MH_OK)return false;
+    void* original=nullptr;
+    if(MH_CreateHook(target,wrapper,&original)==MH_OK) {
+      void* forward[]={index,&original};
+      mono_runtime_invoke(publish,nullptr,index?forward:forward+1,&exception);
+      if(!exception && MH_EnableHook(target)==MH_OK) {
+        ++inline_hook::hooks;
+        return true;
+      }
+      MH_RemoveHook(target);
+    }
+    if(initialize)MH_Uninitialize();
+    return false;
+  };
   if(selection && !result.resolution_checked) {
     result.resolution_checked=true;
     // Bind before the manager restores its cached resolution ID at startup.
@@ -108,36 +140,8 @@ inline Binding Bind(Binding result,int selection,HWND (*window)()) {
       auto* signature=mono_method_signature(method);
       if(!signature || !mono_signature_is_instance(signature) || mono_signature_get_param_count(signature)!=3 ||
          mono_type_get_type(mono_signature_get_return_type(signature))!=2)return false;
-      auto* target=mono_compile_method(method);
-      auto* info=target?mono_jit_info_table_find(domain,target):nullptr;
-      if(!info || mono_jit_info_get_method(info)!=method || mono_jit_info_get_code_start(info)!=target ||
-         mono_jit_info_get_code_size(info)<32)return false;
-      void* exception=nullptr;
       void* args[]={mono_type_get_object(domain,mono_class_get_type(manager)),&selection,&window};
-      auto* boxed=mono_runtime_invoke(build,nullptr,args,&exception);
-      if(exception || !boxed)return false;
-      void* wrapper=nullptr;
-      std::memcpy(&wrapper,mono_object_unbox(boxed),sizeof(wrapper));
-      MEMORY_BASIC_INFORMATION region{};
-      if(!wrapper || !VirtualQuery(wrapper,&region,sizeof(region)) || region.State!=MEM_COMMIT ||
-         !(region.Protect&(PAGE_EXECUTE|PAGE_EXECUTE_READ|PAGE_EXECUTE_READWRITE)))return false;
-      const std::lock_guard lock(inline_hook::mutex);
-      const auto first=*static_cast<const unsigned char*>(target);
-      if(first==0xe9 || first==0xeb || first==0xff)return false;
-      const bool initialize=!inline_hook::hooks && !inline_hook::startup_slot;
-      if(initialize && MH_Initialize()!=MH_OK)return false;
-      void* original=nullptr;
-      if(MH_CreateHook(target,wrapper,&original)==MH_OK) {
-        void* forward[]={&original};
-        mono_runtime_invoke(publish,nullptr,forward,&exception);
-        if(!exception && MH_EnableHook(target)==MH_OK) {
-          ++inline_hook::hooks;
-          return true;
-        }
-        MH_RemoveHook(target);
-      }
-      if(initialize)MH_Uninitialize();
-      return false;
+      return install_guard(method,build,publish,args,nullptr);
     };
     if(!bind_resolution())reshade::log::message(reshade::log::level::warning,"WuWa startup resolution unavailable. Using normal window restore.");
   }
@@ -185,6 +189,17 @@ inline Binding Bind(Binding result,int selection,HWND (*window)()) {
       void* exception=nullptr;void* args[]={mono_type_get_object(domain,mono_class_get_type(model))};
       auto* boxed=mono_runtime_invoke(build,nullptr,args,&exception);
       if(boxed && !exception)std::memcpy(&result.fade_control,mono_object_unbox(boxed),sizeof(result.fade_control));
+      auto* photo=mono_class_get_method_from_name(fade,"BuildPhoto",2);
+      auto* publish=mono_class_get_method_from_name(fade,"SetPhotoOriginal",2);
+      if(result.fade_control && photo && publish)for(int i=0;i<2;++i) {
+        auto* owner=mono_class_from_name(result.game_image,i?"":"CSharpScript.Game.Camera.FightCameraController.SpecialGameplay",
+            i?"TsPhotographer":"PhotoCameraCharacterComponent");
+        auto* method=owner?mono_class_get_method_from_name(owner,i?"GetCharacterDither":"ComputePlayerDither",i?3:5):nullptr;
+        if(!method || mono_method_get_class(method)!=owner)continue;
+        void* photo_args[]={mono_type_get_object(domain,mono_class_get_type(owner)),&i};
+        if(!install_guard(method,photo,publish,photo_args,&i))
+          reshade::log::message(reshade::log::level::warning,i?"Photo character fade unavailable.":"Photo camera fade unavailable.");
+      }
     }
   }
   result.status="Camera method metadata mismatch";

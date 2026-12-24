@@ -14,7 +14,7 @@ using instructions::Body;
 using instructions::Instruction;
 struct Binding {
   uintptr_t scalar_step=0,update=0,cache=0,destroy=0,table=0;
-  uint32_t context_stack=0,proxy_offset=0;
+  uint32_t context_stack=0,proxy_offset=0,owner_offset=0;
   lgui::Name parameter{};
   std::vector<lgui::NativeObject> seeds;
   std::array<uint8_t,16> prefix{};
@@ -115,7 +115,10 @@ inline Binding ResolveCode(lgui::ReadMemory read,lgui::OutlineMetadata metadata,
     scalar_array=field->code.imm.imm32;command=std::move(candidate);
   }
   if(!command.address || !cache.One(0xff,0x50) || !cache.One(0xff,0x90))return result;
-  if(cache.One(0xff,0x50)->Field()!=0x28 || cache.One(0xff,0x90)->Field()!=0xa0)return result;
+  // 4.0 inserted a method into the render proxy table. Follow the
+  // cache's virtual call, then verify its receiver against a live instance.
+  const auto mark_dirty=cache.One(0xff,0x90)->Field();
+  if(cache.One(0xff,0x50)->Field()!=0x28 || mark_dirty<0x80 || mark_dirty%8 || mark_dirty>=24*8)return result;
   const auto cache_calls=cache.Calls();
   if(cache_calls.empty() || !load(cache_calls.back(),&deferred))return result;
   result.cache=cache.address;result.update=deferred.address;
@@ -140,14 +143,25 @@ inline Binding ResolveCode(lgui::ReadMemory read,lgui::OutlineMetadata metadata,
   for(const auto& seed:metadata.instances) {
     uintptr_t proxy=0,table=0;
     if(!read(seed.address+result.proxy_offset,&proxy,8) || !proxy || !read(proxy,&table,8))continue;
-    std::array<uintptr_t,24> virtuals{};
-    if(!read(table,virtuals.data(),sizeof(virtuals)))continue;
-    Body destroy;bool releases_scalar=false;
-    if(!load(virtuals[0],&destroy) || destroy.size>512)continue;
-    for(const auto& i:destroy.code)releases_scalar|=i.Is(0x8b,0x8b,0x48) && i.Field()==scalar_array;
-    if(!releases_scalar)continue;
-    if(result.table && result.table!=table)return Binding{};
-    result.table=table;result.destroy=virtuals[0];result.seeds.push_back(seed);
+    if(!result.table || table!=result.table) {
+      std::array<uintptr_t,24> virtuals{};
+      Body destroy,name,dirty;
+      if(!read(table,virtuals.data(),sizeof(virtuals)) || !load(virtuals[0],&destroy) || destroy.size>512 ||
+          !load(virtuals[0x38/8],&name) || name.size>256 || !load(virtuals[mark_dirty/8],&dirty) || dirty.size>128)continue;
+      // The name accessor and the cache invalidator both load the owning material.
+      const auto* owner=name.One(0x8b,0x81,0x48);
+      const auto* marked=dirty.One(0x8b,0x81,0x48);
+      if(!owner || !marked || marked->Field()!=owner->Field() || owner->Field()<0x20 || owner->Field()>0x1000)continue;
+      bool releases_scalar=false;
+      for(const auto& i:destroy.code)releases_scalar|=i.Is(0x8b,0x8b,0x48) && i.Field()==scalar_array;
+      if(!releases_scalar)continue;
+      uintptr_t back=0;
+      if(!read(proxy+owner->Field(),&back,8) || back!=seed.address)continue;
+      if(result.table)return Binding{};
+      result.table=table;result.destroy=virtuals[0];result.owner_offset=owner->Field();
+    }
+    uintptr_t back=0;
+    if(read(proxy+result.owner_offset,&back,8) && back==seed.address)result.seeds.push_back(seed);
   }
   if(!result.destroy || result.seeds.empty() || !read(result.scalar_step,result.prefix.data(),result.prefix.size()))return result;
   result.parameter=metadata.parameter;result.status.clear();return result;
@@ -207,11 +221,12 @@ inline void UpdateResources(bool recreate) {
     // Seed already-cached materials once. New resources register naturally when
     // the interpreter evaluates their outline parameter; destruction removes them.
     for(const auto& seed:binding.seeds) {
-      lgui::Slot slot{};lgui::Object object{};uintptr_t proxy=0,table=0;
+      lgui::Slot slot{};lgui::Object object{};uintptr_t proxy=0,table=0,owner=0;
       if(memory::Read(seed.slot_address,&slot,sizeof(slot)) && slot.object==seed.address && slot.serial==seed.slot.serial
           && !(slot.flags&((1u<<28)|(1u<<29))) && memory::Read(seed.address,&object,sizeof(object))
           && object.index==seed.object.index && object.type==seed.object.type && !(object.flags&0x18030)
           && memory::Read(seed.address+binding.proxy_offset,&proxy,8) && memory::Read(proxy,&table,8) && table==binding.table
+          && memory::Read(proxy+binding.owner_offset,&owner,8) && owner==seed.address
           && resources.size()<8192)resources.insert(proxy);
     }
     binding.seeds.clear();
