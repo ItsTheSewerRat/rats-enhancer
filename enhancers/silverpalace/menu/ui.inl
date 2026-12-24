@@ -138,7 +138,7 @@ void DrawWidgetControls() {
                 ImGui::EndPopup();
             } else controller_capture.Cancel();
         }
-    });
+    }, nullptr, nullptr, theme_ui::HudElement);
 }
 void SaveUISettings() {
     rats::config::Set(kConfigSection, "UI.Enabled", ui_enabled);
@@ -346,13 +346,18 @@ void Draw() {
     bool reset = false, changed = false;
     ImGui::PushID("game_fonts");
     constexpr char heading[] = "Game fonts (Beta)";
-    const bool inlineActions = width >= ImGui::CalcTextSize(heading).x + ImGui::CalcTextSize("(?)EnabledRefreshReset").x
+    const bool illustrated = skin::current && theme_ui::visible == theme_ui::Panel::Fonts;
+    if (illustrated) theme_ui::FeatureBand(theme_ui::illustrations::Fonts,heading,"Choose a typeface and adjust each text style.");
+    const float actions = ImGui::CalcTextSize("(?)EnabledRefreshReset").x
         + 5*(ImGui::GetStyle().FramePadding.x + ImGui::GetStyle().ItemSpacing.x) + ImGui::GetFrameHeight() + em;
+    const bool inlineActions = !illustrated && width >= ImGui::CalcTextSize(heading).x + actions;
     if (ImGui::BeginTable("##actions", inlineActions ? 2 : 1, ImGuiTableFlags_NoPadOuterX)) {
         ImGui::TableSetupColumn("##heading", ImGuiTableColumnFlags_WidthStretch);
         if (inlineActions) ImGui::TableSetupColumn("##buttons", ImGuiTableColumnFlags_WidthFixed);
-        ImGui::TableNextColumn();
-        skin::SeparatorText(heading);
+        if (!illustrated) {
+            ImGui::TableNextColumn();
+            skin::SeparatorText(heading);
+        }
         ImGui::TableNextColumn();
         ImGui::AlignTextToFramePadding();
         if (request && count < -1) ImGui::TextColored({1.f,.72f,.4f,1.f}, "(!)");
@@ -385,7 +390,7 @@ void Draw() {
             }
         }
         ImGui::SetItemTooltip("Turn off all game font and style overrides without losing your settings.");
-        ImGui::SameLine();
+        if (width >= actions) ImGui::SameLine();
         ImGui::BeginDisabled(!overrides.enabled);
         if (skin::Button("Refresh")) Scan(selection, true);
         ImGui::SetItemTooltip("Rebuild replacement fonts and refresh Windows fonts and files in\n%s", folder.c_str());
@@ -406,7 +411,9 @@ void Draw() {
         labelWidth = std::max(labelWidth, text.width > 0 ? text.width : ImGui::CalcTextSize(label).x);
     }
     labelWidth += em*.6f;
-    const int columns = width >= 2*(labelWidth + 18.f*em) ? 2 : 1;
+    const bool annotated = skin::current && width >= 32.f*em;
+    if (annotated) labelWidth = std::max(width*.44f,15.f*em);
+    const int columns = !annotated && width >= 2*(labelWidth + 18.f*em) ? 2 : 1;
     int next = reset ? 0 : selection & (15 << (4*themes));
     ImGui::BeginDisabled(!overrides.enabled);
     if (reset) {
@@ -420,10 +427,13 @@ void Draw() {
         const float cell = (width - (columns-1)*em) / columns;
         const float x = ImGui::GetCursorPosX();
         const bool stacked = cell < labelWidth + 10.f*em;
-        if (!stacked) ImGui::AlignTextToFramePadding();
-        skin::RowLabel(labels[i], skin::Label(labels[i], false, em), stacked);
+        if (annotated) theme_ui::FontRole(i,labels[i],labelWidth);
+        else {
+            if (!stacked) ImGui::AlignTextToFramePadding();
+            skin::RowLabel(labels[i], skin::Label(labels[i], false, em), stacked);
+        }
         ImGui::SetItemTooltip("%s (%s)\n%s", names[i].typeface, names[i].asset, examples[i]);
-        if (!stacked) ImGui::SameLine(x + labelWidth);
+        if (!annotated && !stacked) ImGui::SameLine(x + labelWidth);
         auto& file = selected[i];
         int mode = (selection >> (4*i)) & 15;
         if (mode > 6 || mode == i+1 || reset) mode = 0;
@@ -431,7 +441,7 @@ void Draw() {
         // Mode 5 is reserved for Windows and loose font files in saved settings.
         const auto* face = mode == 5 ? nullptr : &names[mode == 6 ? 4 : mode ? mode-1 : i];
         const char* label = face ? face->typeface : file.c_str() + (windows ? sizeof(font_files::prefix)-1 : 0);
-        const float button = 2.4f*em;
+        const float button = 2.4f*em, buttonY = ImGui::GetCursorPosY();
         const float field = cell - (stacked ? 0.f : labelWidth) - button - ImGui::GetStyle().ItemSpacing.x;
         ImGui::SetNextItemWidth(field);
         ImGui::SetNextWindowSizeConstraints({std::max(field, 19.f*em), 0}, {FLT_MAX, 23.f*em});
@@ -447,7 +457,7 @@ void Draw() {
                 ImGui::SetKeyboardFocusHere();
             }
             ImGui::SetNextItemWidth(-FLT_MIN);
-            if (ImGui::InputTextWithHint("##font_filter", "Search fonts...", filter, sizeof(filter)))
+            if (rats::ui::skin::SearchField("##font_filter", "Search fonts...", filter, sizeof(filter)))
                 ImGui::SetScrollY(0);
             const auto match = [&](std::string_view name) {
                 return !*filter || std::search(name.begin(), name.end(), filter, filter + std::strlen(filter),
@@ -456,7 +466,7 @@ void Draw() {
             const char* section = "Original game fonts";
             const auto option = [&](const char* name, bool active) {
                 if (section) {
-                    ImGui::SeparatorText(section);
+                    skin::SeparatorText(section);
                     section = nullptr;
                 }
                 return skin::ComboOption(name, active);
@@ -503,12 +513,13 @@ void Draw() {
             ImGui::SetItemTooltip("%s", label);
         }
         ImGui::SameLine();
+        if (annotated) ImGui::SetCursorPosY(buttonY);
         auto& style = styles[i];
         if (skin::Button("Aa", {button, 0})) ImGui::OpenPopup("style");
         ImGui::SetItemTooltip("Edit %s style", labels[i]);
         bool save = reset;
         if (ImGui::BeginPopup("style")) {
-            ImGui::SeparatorText(labels[i]);
+            skin::SeparatorText(labels[i]);
             save |= skin::Checkbox("Match original size", &style.matchSize);
             ImGui::SetItemTooltip("Match lettering height and position before applying Size.\nUID, ping and version numbers keep their native sizing and follow Size.");
             ImGui::PushItemWidth(11.f*em);
@@ -603,20 +614,26 @@ bool DrawUI(reshade::api::effect_runtime*, const char* search) {
         return std::search(keywords, keywords + std::strlen(keywords), search, search + std::strlen(search),
             [](unsigned char a, unsigned char b) { return std::tolower(a) == std::tolower(b); }) != keywords + std::strlen(keywords);
     };
-    const bool visibility = matches("UI Visibility Enable UI controls Hide UI Hotkey Reset UI settings");
-    const bool widgets = matches("Individual widgets HUD UID Ping separator Minimap Map image Map icons Tracked markers Weather Player marker Battle radar enemy markers Monster radar wave Collection radar wave Quest Log Menu Buttons Tutorials Combat HUD Damage counter floating numbers hit numbers Team List Chat Prompts Story Welcome Screen Walk Run Function Wheel Quest button Transparency Auto-hide Hover Focus Controller Notifications");
-    const bool composite = matches("HDR UI composition NPC speech bubbles icons investigation eye markers wall text world labels");
-    const bool navigation = matches("D-pad menu navigation controller gamepad left stick");
-    const bool menus = matches("Pause frame generation in menus framegen DLSS FG FSR XeFG XeSS");
-    const bool fonts = matches("Game fonts (Beta) typography match original size letter spacing line spacing thickness bold Default Serif Art Numeric Martian general UI text HUD prompts menu buttons labels quest descriptions emphasized text headings titles notifications alerts NPC names dialogue inventory counts decorative text lettering highlights numeric displays numbers clock clue totals prices typeface custom font file ttf otf folder Windows Georgia Segoe UI")
+    using theme_ui::Panel;
+    const bool hud = theme_ui::Showing(Panel::Hud);
+    const bool game = theme_ui::Showing(Panel::Menus);
+    const bool visibility = hud && matches("UI Visibility Enable UI controls Hide UI Hotkey Reset UI settings");
+    const bool widgets = hud && matches("Individual widgets HUD UID Ping separator Minimap Map image Map icons Tracked markers Weather Player marker Battle radar enemy markers Monster radar wave Collection radar wave Quest Log Menu Buttons Tutorials Combat HUD Damage counter floating numbers hit numbers Team List Chat Prompts Story Welcome Screen Walk Run Function Wheel Quest button Group defaults Inherited Overridden Override group settings Game default Transparency Hidden Auto-hide Hover Focus Controller Notifications");
+    const bool composite = game && matches("HDR UI composition NPC speech bubbles icons investigation eye markers wall text world labels");
+    const bool navigation = game && matches("Game menus D-pad menu navigation controller gamepad left stick");
+    const bool menus = game && matches("Pause frame generation in menus framegen DLSS FG FSR XeFG XeSS");
+    const bool fonts = theme_ui::Showing(Panel::Fonts) && (matches("Game fonts (Beta) typography match original size letter spacing line spacing thickness bold Default Serif Art Numeric Martian general UI text HUD prompts menu buttons labels quest descriptions emphasized text headings titles notifications alerts NPC names dialogue inventory counts decorative text lettering highlights numeric displays numbers clock clue totals prices typeface custom font file ttf otf folder Windows Georgia Segoe UI")
         || matches("Enable game fonts") || std::any_of(ui_capture::FontNames::english.begin(),ui_capture::FontNames::english.end(),
-                       [&](const auto& face) { return matches(face.typeface) || matches(face.asset); });
-    const bool artwork = matches("Overlay appearance Use Silver Palace Theme ReShade skin Apply header to addon tab banner Header artwork Munin Hugin Cinderella Red Rose Original panorama Asset browser textures");
+                       [&](const auto& face) { return matches(face.typeface) || matches(face.asset); }));
+    const bool artwork = theme_ui::Showing(Panel::Appearance) &&
+        (matches("Overlay appearance Use Silver Palace Theme ReShade skin Reset artwork Reset all artwork Reset Enhancer Reset ReShade Global defaults Enhancer Home UI Camera Dialogue Sound CVars ReShade tab banner inherited custom Header artwork Background artwork Moonlit Sky Loading screens City at night Tower Rooftops Alley Game menu wallpaper Asset browser textures") ||
+         std::any_of(std::begin(silverpalace::artwork::headers), std::end(silverpalace::artwork::headers),
+                     [&](const auto& item) { return matches(item.name); }));
     if (artwork) appearance::Draw();
     const std::lock_guard lock(probe::callback_mutex);
     if (fonts) game_fonts::Draw();
     if (visibility || widgets) {
-        rats::ui::skin::SeparatorText("UI Visibility");
+        theme_ui::ChapterHeading(Panel::Hud,theme_ui::illustrations::Hud,"UI visibility","Hide the entire HUD or adjust individual elements.");
         if (!dispatch.thread) {
             rats::ui::StatusText(runtime_status.load());
             if (hook_attempted && !hook_installed && rats::ui::skin::Button("Retry game thread")) {
@@ -639,7 +656,9 @@ bool DrawUI(reshade::api::effect_runtime*, const char* search) {
         rats::ui::DrawVisibilityMenu(controls);
         if (ui_failed && rats::ui::skin::Button("Retry UI binding")) { ui_failed = false; ui_next_bind = 0; ui_binding_capture.reset(); }
     }
-    if (navigation || menus) rats::ui::skin::SeparatorText("Game menus");
+    if (navigation || menus) {
+        theme_ui::ChapterHeading(Panel::Menus,theme_ui::illustrations::Menus,"Game menus","Adjust navigation and frame generation in menus.");
+    }
     if (navigation) {
         bool enabled = dpad::enabled;
         if (rats::ui::skin::SettingCheckbox("D-pad menu navigation (Beta)", &enabled)) {
@@ -672,7 +691,7 @@ bool DrawUI(reshade::api::effect_runtime*, const char* search) {
     }
     if (menus) {
         bool pause = framegen::enabled;
-        if (rats::ui::skin::Checkbox("Pause frame generation in menus", &pause)) {
+        if (rats::ui::skin::SettingCheckbox("Pause frame generation in menus", &pause)) {
             framegen::enabled = pause;
             framegen::sampled = 0;
             framegen::menu_mode = 0;
@@ -689,9 +708,9 @@ bool DrawUI(reshade::api::effect_runtime*, const char* search) {
         }
     }
     if (composite) {
-        rats::ui::skin::SeparatorText("HDR UI composition");
+        theme_ui::ChapterHeading(Panel::Menus,theme_ui::illustrations::WorldLabels,"HDR UI composition","Include world labels in the HDR interface.");
         bool enabled = hdr::add_widgets;
-        if (rats::ui::skin::Checkbox("Add NPC speech bubbles, icons and wall text", &enabled)) {
+        if (rats::ui::skin::SettingCheckbox("Add NPC speech bubbles, icons and wall text", &enabled)) {
             hdr::Enable(enabled);
             rats::config::Set(kConfigSection, "HDR.WorldLabelLayer", enabled);
         }

@@ -187,7 +187,7 @@ void LoadCVars(bool switching_profile=false) {
     unsigned count=0;rats::config::Get(kConfigSection,(prefix+".Count").c_str(),count);
     std::set<std::string> seen;
     for(unsigned n=0;n<std::min(count,static_cast<unsigned>(kMaxCustomCVars));++n) {
-      char name[256]{};size_t size=sizeof(name);
+      char name[kMaxCVarCategory+1]{};size_t size=sizeof(name);
       if(rats::config::Get(kConfigSection,(prefix+"."+std::to_string(n)).c_str(),name,&size)
           && seen.insert(name).second)layout.second->emplace_back(name);
     }
@@ -214,8 +214,8 @@ void LoadCVars(bool switching_profile=false) {
     entry.added_order=n+1;get("AddedOrder",&entry.added_order);
     char text[256]{};length=sizeof(text);
     if(rats::config::Get(kConfigSection,(prefix+"Label").c_str(),text,&length))entry.label=text;
-    length=sizeof(text);
-    if(rats::config::Get(kConfigSection,(prefix+"Group").c_str(),text,&length))entry.category=text;
+    char category[kMaxCVarCategory+1]{};length=sizeof(category);
+    if(rats::config::Get(kConfigSection,(prefix+"Group").c_str(),category,&length))entry.category=category;
     for(const auto& [key,target]:{std::pair{"Description",&entry.custom_description},std::pair{"GroupDescription",&entry.group_description}}){
       char buffer[kMaxCVarDescription+4]{};
       length=sizeof(buffer);

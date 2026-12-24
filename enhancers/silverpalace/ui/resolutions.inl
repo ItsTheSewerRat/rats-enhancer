@@ -146,7 +146,10 @@ int Gameplay(void* state) {
         if (!flags) return count;
         while (count++ < 4) dialogue::player.push_integer(state, 0);
         dialogue::player.push_integer(state, flags);
-        return 5;
+        if (!(flags & 1)) return 5;
+        // Jump and wheel samples can continue only a fresh dynamic view.
+        dialogue::player.push_integer(state, third::activity.Current(GetTickCount64()));
+        return 6;
     };
     if (args && framegen::enabled) {
         int valid = 0;

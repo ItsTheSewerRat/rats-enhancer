@@ -155,7 +155,7 @@ struct Browser : sound::RouteIndex {
         const auto& entries=mixer.entries;
         const bool wide=ImGui::GetContentRegionAvail().x>ImGui::GetFontSize()*28;
         ImGui::SetNextItemWidth(wide ? ImGui::GetFontSize()*14 : -FLT_MIN);
-        if (ImGui::BeginCombo("##category",categories[static_cast<size_t>(category)],ImGuiComboFlags_HeightLarge)) {
+        if (rats::ui::skin::BeginCombo("##category",categories[static_cast<size_t>(category)],ImGuiComboFlags_HeightLarge)) {
             for (size_t i=0;i<categories.size();++i) {
                 const auto option=static_cast<Category>(i);
                 if (i && mixer.roots[i].empty() && !(option==Category::combat && !mixer.combatExtras.empty())) continue;
@@ -165,7 +165,7 @@ struct Browser : sound::RouteIndex {
         }
         if (wide) ImGui::SameLine();
         ImGui::SetNextItemWidth(-FLT_MIN);
-        ImGui::InputTextWithHint("##find_group","Find audio...",group_filter,sizeof(group_filter));
+        rats::ui::skin::SearchField("##find_group","Find audio...",group_filter,sizeof(group_filter));
         auto query=Words(group_filter);
         if (!search.empty()) query=query.empty() ? search : search+" "+query;
         const auto& roots=mixer.roots[static_cast<size_t>(category)];
@@ -250,13 +250,13 @@ struct Browser : sound::RouteIndex {
         ImGui::SetNextItemWidth(-FLT_MIN);
         const float width=(std::min)(ImGui::GetIO().DisplaySize.x*.9f,ImGui::GetFontSize()*36);
         ImGui::SetNextWindowSizeConstraints({width,0},{FLT_MAX,ImGui::GetTextLineHeightWithSpacing()*18});
-        if (!ImGui::BeginCombo("##sound_target",title.c_str(),ImGuiComboFlags_HeightLarge)) {
+        if (!rats::ui::skin::BeginCombo("##sound_target",title.c_str(),ImGuiComboFlags_HeightLarge)) {
             ImGui::SetItemTooltip("%s\nChoose a group element or an individual sound.",title.c_str());
             return;
         }
         if (ImGui::Selectable(mixer.flat ? "Output" : "Whole group",selected==group)) Select(group);
         ImGui::SetNextItemWidth(-FLT_MIN);
-        bool filter=ImGui::InputTextWithHint("##find_sound","Filter elements and sounds...",sound_filter,sizeof(sound_filter));
+        bool filter=rats::ui::skin::SearchField("##find_sound","Filter elements and sounds...",sound_filter,sizeof(sound_filter));
         const auto query=Words(sound_filter);
         auto choose=[&](Id id) {
             ImGui::PushID(static_cast<int>(id));
@@ -446,7 +446,7 @@ bool DrawRoute(Browser& browser,const sound::Mix& base,auto rows) {
             }
             else {
                 ImGui::SetNextItemWidth(-FLT_MIN);
-                if (ImGui::BeginCombo("##stage",it->title.c_str())) {
+                if (rats::ui::skin::BeginCombo("##stage",it->title.c_str())) {
                     for (const auto& item:stages) {
                         const auto title=(edits.effects.contains(item.key) ? "* " : "")+item.title;
                         ImGui::PushID(static_cast<int>(item.key.effect));
@@ -541,7 +541,7 @@ bool DrawRoute(Browser& browser,const sound::Mix& base,auto rows) {
                         changed |= rats::ui::skin::Checkbox(("Band "+std::to_string(j+1)).c_str(),&b.enabled);
                         ImGui::BeginDisabled(!b.enabled);
                         ImGui::SetNextItemWidth(-FLT_MIN);
-                        if (ImGui::BeginCombo("##filter_type",types[b.type])) {
+                        if (rats::ui::skin::BeginCombo("##filter_type",types[b.type])) {
                             for (int t : {0,1,2,4,5,6}) if (ImGui::Selectable(types[t],t==b.type)) {
                                 b.type=t; changed=true;
                             }

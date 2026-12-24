@@ -19,7 +19,7 @@ local function class(name) return {StaticClass=function() return name end} end
 local role = {Ca_GetCurrentCharacter=function() return rider end, GetHorseActor=function() return pawn end}
 UE = {
   ESPInputStateGroup={BigWorld=1,Fighting=2,DungeonNormal=3,Climbing=4,Riding=5,Fetching=6,FlyingRiding=7,
-    UISystem=8,HorseRace=9,DramaState=10,Focus=11},
+    UISystem=8,HorseRace=9,DramaState=10,Focus=11,RadialMenu=12},
   TArray=function() return array({}) end,
   FTransform=function() return {} end, FVector=function(x,y,z) return {X=x,Y=y,Z=z} end,
   ECollisionEnabled={NoCollision=0}, EAttachmentRule={SnapToTarget=2}, EBoneSpaces={ComponentSpace=1},
@@ -471,6 +471,18 @@ for _, enabled in ipairs({false,true}) do
   step("Hero",1,5)
   checkShadowMode()
 end
+-- Holding the function wheel outlasts the short possession handoff.
+-- It owns input, but the same first-person body should keep animating.
+local beforeWheel = created
+hidden:Remove(2)
+for i=1,120 do
+  pawn.Mesh.frame = i
+  step("Hero",UE.ESPInputStateGroup.RadialMenu,5)
+  assert(active==0 and menuMode==0 and created==beforeWheel and torso.frame==i)
+  checkShadowMode()
+end
+step("Hero",1,5)
+assert(created==beforeWheel)
 hidden:Add(other.Mesh)
 pawn.avatar.Face.Visibility = false
 step("Hero",2,4,0.3)

@@ -5,6 +5,8 @@ struct CVarOption {std::string label;double value=0;};
 constexpr size_t kMaxCVarOptions=64;
 constexpr size_t kMaxCVarText=65535;
 constexpr size_t kMaxCVarDescription=1023;
+// Allow room for a personal preset name above older 255-byte paths.
+constexpr size_t kMaxCVarCategory=511;
 struct CVarText {
   std::string value,original,baseline,current,applied;
 };
@@ -16,6 +18,56 @@ std::string_view CVarCategoryRoot(std::string_view category) {
   return split && split!=category.npos && split+kCVarCategorySeparator.size()<category.size()
       ? category.substr(0,split) : category;
 }
+bool CVarCategoryContains(std::string_view parent,std::string_view path) {
+  return path==parent || (path.starts_with(parent) && path.substr(parent.size()).starts_with(kCVarCategorySeparator));
+}
+
+// Node zero is the invisible root. A category may have both controls and
+// child categories. Keep siblings in first-seen order, even when interleaved.
+struct CVarCategoryTree {
+  struct Node {
+    std::string path,title;
+    std::vector<size_t> children,direct,visible;
+    size_t depth=0,count=0;
+  };
+  std::vector<Node> nodes{1};
+  std::map<std::string,size_t,std::less<>> paths;
+
+  void Add(std::string_view path,std::vector<size_t> rows,bool flat=false) {
+    size_t parent=0,offset=0;
+    for(;;) {
+      const auto rest=path.substr(offset);
+      const auto label=flat ? rest : CVarCategoryRoot(rest);
+      const auto prefix=path.substr(0,offset+label.size());
+      auto it=paths.find(prefix);
+      if(it==paths.end()) {
+        it=paths.emplace(prefix,nodes.size()).first;
+        nodes[parent].children.push_back(nodes.size());
+        auto& node=nodes.emplace_back();
+        node.depth=nodes[parent].depth+1;
+        node.path=prefix;
+        node.title=label;
+      }
+      parent=it->second;
+      auto& node=nodes[parent];
+      node.visible.insert(node.visible.end(),rows.begin(),rows.end());
+      if(label.size()==rest.size()) {
+        if(node.direct.empty())node.direct=std::move(rows);
+        else node.direct.insert(node.direct.end(),rows.begin(),rows.end());
+        break;
+      }
+      offset=prefix.size()+kCVarCategorySeparator.size();
+    }
+  }
+
+  // Traverse only expanded branches. Depth is determined by the saved path.
+  template<class Draw> void Visit(const Draw& draw,size_t parent=0) const {
+    for(auto i:nodes[parent].children) {
+      const auto& node=nodes[i];
+      if(!node.visible.empty() && draw(node) && !node.children.empty())Visit(draw,i);
+    }
+  }
+};
 struct CVarConfiguration {
   std::string name,label,category,literal;
   std::vector<CVarOption> options;

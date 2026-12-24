@@ -43,10 +43,11 @@ void DrawCVarBrowser() {
     const bool wide = width >= 34 * em;
     const bool show_values = width >= 42 * em;
     ImGui::SetNextItemWidth(wide ? width - 18 * em : -1.f);
-    bool changed = ImGui::InputTextWithHint("##find_cvar", "Search unused CVars...", filter, sizeof(filter));
+    bool changed = rats::ui::skin::SearchField("##find_cvar", "Search unused CVars...", filter, sizeof(filter));
     if (wide) ImGui::SameLine();
     ImGui::SetNextItemWidth(10 * em);
-    changed |= ImGui::Combo("##cvar_type", &type, "All types\0Integer\0Float\0String\0Boolean\0");
+    static constexpr const char* types[] = {"All types","Integer","Float","String","Boolean"};
+    changed |= rats::ui::skin::Combo("##cvar_type", &type, types, int(std::size(types)));
     ImGui::SameLine();
     const bool refresh = rats::ui::skin::Button("Refresh");
     ImGui::SetNextItemWidth(std::min(16 * em, width * .52f));
@@ -69,14 +70,19 @@ void DrawCVarBrowser() {
         if (show_values) values = cvar_browser.values;
         scanning = cvar_browser.building != nullptr;
         limited = cvar_browser.limited;
-        const auto pending = static_cast<size_t>(std::count_if(console_graphics_settings.begin(), console_graphics_settings.end(),
-            [](const auto& entry) { return entry.removed && entry.owned; }));
-        rebuild = rows != index.rows || revision != cvar_setup_revision || restoring != pending;
+        rebuild = rows != index.rows || revision != cvar_setup_revision;
+        // Removing a control changes the setup revision. Only a pending
+        // restore can subsequently change membership without another edit.
+        if (!rebuild && restoring)
+            rebuild = restoring != static_cast<size_t>(std::count_if(console_graphics_settings.begin(), console_graphics_settings.end(),
+                [](const auto& entry) { return entry.removed && entry.owned; }));
         if (rebuild) {
-            restoring = pending;
+            restoring = 0;
             revision = cvar_setup_revision;
-            for (const auto& entry : console_graphics_settings)
+            for (const auto& entry : console_graphics_settings) {
+                if (entry.removed && entry.owned) ++restoring;
                 if (!entry.removed || entry.owned) saved.push_back(entry.name);
+            }
         }
     }
     if (rebuild) index.Rebuild(rows, saved);

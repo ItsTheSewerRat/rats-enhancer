@@ -149,6 +149,11 @@ Pass the exact name to `RatsTextureV1`. These are supported slots. A theme can l
 | `hugin` | Hugin |
 | `cinderella` | Cinderella |
 | `red_rose` | Red Rose |
+| `gratia` | Gratia |
+| `feys` | Feys |
+| `alf` | Alf |
+| `tinsley` | Red Rose & Tinsley |
+| `tinsley_focus` | Tinsley |
 | `emblem` | Square emblem icon |
 | `banner` | Fallback header background |
 | `trim` | Decorative texture used behind the logo and along section edges |
@@ -168,9 +173,23 @@ Pass the exact name to `RatsTextureV1`. These are supported slots. A theme can l
 | `halo` | Selection halo |
 | `arrow` | Dropdown arrow |
 
-The six named headers share a launcher texture. Use the returned UVs to select each region. The optional C++ V1 record keeps its existing layout. Use the `RatsTextureV1` export for the six fixed names.
+The named headers share a texture built from the cached panorama or the launcher artwork. Use the `RatsTextureV1` export and the returned UVs to select each region. The optional C++ V1 record keeps its existing layout. The `backdrop` slot follows the active menu’s background. For **Moonlit Sky** it returns the sky texture once available. The theme draws the clouds and ornaments separately.
 
-To customize one tab, open it once, then go to **UI → Overlay appearance → Apply header to** and select that tab. Choose **Header artwork → Use default** to follow the global selection again. Each override is saved in enhancer.ini. An addon that claims its own header still takes precedence.
+### Silver Palace asset browser
+
+Click a name or an illustrated tile to copy its identifier. Hover over it to see which API function to call. The browser and the API share the same texture lookup and drawing code.
+
+| Browser item | API |
+|---|---|
+| Game textures, banners, portraits, category crops, ornaments, font atlas and loaded interface textures | `RatsTextureV1` with the copied name and UVs. Category crops use a 5:1 aspect ratio. |
+| Moonlit Sky | `RatsPaintV1` with `moonlit_sky` draws the sky, clouds, ornaments and stars. |
+| Drawn icons | `RatsPaintV1` with `icon_compass`, `icon_eye`, `icon_camera`, `icon_dialogue`, `icon_sound`, `icon_sliders`, `icon_display`, `icon_fonts` or `icon_commands`. |
+| Navigation rail | `RatsPaintV1` with `rail`. |
+| Interactive controls | `RatsDrawV1` with the copied name. Use `RatsComboV1` for `dropdown` and supply your own ImGui ID and options. |
+
+**Interface textures** shows loaded sprites. **Controls and icons** also works when the game supplies no separate texture for a button or tab. Compositions and drawn icons use the paint API. A texture lookup for an individual layer can return zero while the game is still loading it. Request it again on a later frame.
+
+Under **UI → Appearance → Artwork by menu**, set global defaults or override either image for an Enhancer menu or a ReShade tab. Enhancer menus inherit from **All menus**, which inherits from **Defaults**. Open a ReShade tab once to add it to the list. Each override is saved in enhancer.ini. An addon that claims its own header still takes precedence.
 
 ### Colors and overrides
 
@@ -202,5 +221,7 @@ For individual controls, include `<rats/widget_menu.hpp>` and keep a `rats::ui::
 ## Extend System & About
 
 Use `SystemExtensions` to add runtime rows, components, credits, translations, search keywords or a section below the runtime tables. Use `rats::ui::CopyableRow(label, value)` for the shared wrapping, alternating row colors and click-to-copy behavior.
+
+A themed page can supply `overview` to draw the runtime and version information in its own layout. The strings in `RuntimeOverview` are valid only during that call. The vendor driver can be null. Call `rats::ui::CopyOnClick` after drawing a value to keep clipboard support. The optional `credits` and `notice` callbacks style the byline and account warning. Leave these callbacks unset for the standard layout.
 
 For a custom menu, use `rats::ui::Frame` and `rats::ui::Navigation`. Call `rats::ui::SystemPage(runtime, search, extensions)` when the system tab is active or a search is in progress. It returns whether it displayed a match.

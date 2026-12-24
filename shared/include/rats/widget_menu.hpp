@@ -81,7 +81,8 @@ inline bool DrawRule(Rule* rule, unsigned capabilities, const char* (*translate)
 // resolves instances on its engine thread. Stable IDs survive list rebuilding.
 template<class Changed, class Hotkey>
 void DrawMenu(MenuState* state, const std::vector<const char*>& groups, std::vector<MenuRow>* rows,
-    Changed changed, Hotkey hotkey, const char* (*translate)(const char*) = nullptr, const char* (*label)(const char*) = nullptr) {
+    Changed changed, Hotkey hotkey, const char* (*translate)(const char*) = nullptr, const char* (*label)(const char*) = nullptr,
+    bool (*element)(const MenuRow&, bool, const char*) = nullptr) {
     if (groups.empty()) return;
     const auto tr = [&](const char* text) { return translate ? translate(text) : text; };
     state->group = std::clamp(state->group, 0, static_cast<int>(groups.size()) - 1);
@@ -137,9 +138,15 @@ void DrawMenu(MenuState* state, const std::vector<const char*>& groups, std::vec
             if (decoration) {
                 if (!list) continue;
                 ImGui::PushID(row.id);
-                std::string detail=mode;
-                if (*inherited) detail.append(" ").append(inherited);
-                if (decoration->choice(text,state->selection == row.id,detail.c_str())) {
+                const bool current = state->selection == row.id;
+                bool clicked;
+                if (element) clicked = element(row,current,mode);
+                else {
+                    std::string detail=mode;
+                    if (*inherited) detail.append(" ").append(inherited);
+                    clicked = decoration->choice(text,current,detail.c_str());
+                }
+                if (clicked) {
                     state->selection=row.id;
                     selected=static_cast<int>(i);
                 }

@@ -151,6 +151,17 @@ public:
         return writable_;
     }
 
+    std::vector<std::string> Keys(const char* section, std::string_view prefix) {
+        const std::lock_guard lock(mutex_);
+        std::vector<std::string> keys;
+        const auto group = data_.find(section);
+        if (group == data_.end()) return keys;
+        const auto& entries = group->second;
+        for (auto it = entries.lower_bound(prefix); it != entries.end() && it->first.starts_with(prefix); ++it)
+            keys.push_back(it->first);
+        return keys;
+    }
+
     bool Get(const char* section, const char* key, char* buffer, size_t* length) {
         const std::lock_guard lock(mutex_);
         const auto group = data_.find(section);

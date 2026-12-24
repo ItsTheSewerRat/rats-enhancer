@@ -1,67 +1,27 @@
 // SPDX-License-Identifier: MIT
-#include <imgui.h>
-#include <rats/skin.hpp>
-#include <Windows.h>
-#include <rats/cvars/hotkeys.hpp>
-#include <algorithm>
-#include <cassert>
-#include <cctype>
-#include <cfloat>
-#include <cmath>
-#include <cstdio>
-#include <cstring>
-#include <iomanip>
-#include <locale>
-#include <memory>
-#include <optional>
-#include <unordered_map>
-#include <mutex>
-#include <set>
-#include <sstream>
-#include <string>
-#include <string_view>
-#include <vector>
-
-// Exercise the real key/value store in memory without accessing user files.
-#include <rats/ini.hpp>
-namespace rats::config {
-Ini test_settings;
-template<class... Args> void Set(Args&&... args) { test_settings.Set(std::forward<Args>(args)...); }
-template<class... Args> bool Get(Args&&... args) { return test_settings.Get(std::forward<Args>(args)...); }
-}
-namespace console { enum class Kind {Integer,Float,String,Boolean}; }
-namespace hotkeys = rats::cvars::hotkeys;
-namespace i18n {
-const char* Tr(const char* v){return v;}
-const char* Label(const char* v){return v;}
-const char* Items(const char* v){return v;}
-}
-constexpr char kCVarWaitingStatus[]="Waiting for runtime";
-#include <rats/cvars/settings.inl>
-const char* kConfigSection="test";
 const char* kCVarSharePrefix="WuWa-CVars";
 const char* kCVarShareName="WuWa";
-struct GraphicsControl { std::string key;double value=0;bool enabled=false;uint32_t hotkey=0; };
-constexpr size_t kConsoleGraphicsControlBase=0;
-std::vector<GraphicsControl> graphics_controls;
-#include <rats/cvars/config.inl>
-namespace probe { std::recursive_mutex callback_mutex; }
-constexpr int kGraphicsHotkeyBase=10000;
-hotkeys::Bindings GameHotkeys(){return {{-1,0x141,"Hide UI"},{20000,0x141,"FPS limit"}};}
-void SetControlHotkey(int id,uint32_t chord){graphics_controls.at(id-kGraphicsHotkeyBase).hotkey=chord;}
-void ApplyGraphicsControl(size_t index,bool save_cvars){
-    console_graphics_settings.at(index).enabled=graphics_controls.at(index).enabled;
-    ApplyLinkedCVars(index);
-    if(save_cvars)SaveCVars();
-}
-void ResetGraphicsControl(size_t){}
-#include <rats/cvars/hotkey_widgets.inl>
-void DrawPresetDescription(size_t){}
-#include <rats/cvars/share.inl>
+#include "cvar_fixture.hpp"
 void DrawCVarPresets(std::string*){}
 #include <rats/cvars/editor.inl>
 
 int main() {
+    {
+        CVarCategoryTree tree;
+        tree.Add("Photo / Lighting / Indoor / Shadows / Distance",{1,2});
+        tree.Add("Other",{3});
+        tree.Add("Photo / Lighting / Outdoor",{4});
+        tree.Add("Photo / Lighting",{5});
+        tree.Add("Photo / Lighting / Indoor / Shadows / Quality",{6});
+        const auto& lighting=tree.nodes.at(tree.paths.at("Photo / Lighting"));
+        assert(lighting.depth==2 && lighting.direct==std::vector<size_t>{5});
+        assert((lighting.visible==std::vector<size_t>{1,2,4,5,6}));
+        std::vector<std::string> seen;
+        tree.Visit([&](const auto& node){seen.push_back(node.title);return node.title!="Indoor";});
+        assert((seen==std::vector<std::string>{"Photo","Lighting","Indoor","Outdoor","Other"}));
+        assert(CVarCategoryContains("Photo / Lighting","Photo / Lighting / Indoor / Shadows"));
+        assert(!CVarCategoryContains("Photo / Light","Photo / Lighting"));
+    }
     std::vector<CVarDraft> drafts;
     std::string error;
     assert(ParseCVarBatch("r.Color.OutputSaturation=0.25, r.Color.OutputContrast 1.2\ns.Example=1,2,3",&drafts,&error));
@@ -211,8 +171,9 @@ int main() {
     OfferHotkey(0x142);
     assert(!hotkey_capture.Active()); // Re-selecting the same key is a no-op.
     struct Input {
-        bool ctrl=true, pressed=true;
-        bool is_key_down(unsigned key) const {return key==VK_CONTROL && ctrl;}
+        bool ctrl=true, pressed=true, windows=false;
+        unsigned queries=0;
+        bool is_key_down(unsigned key) {++queries;return (key==VK_CONTROL && ctrl) || (key==VK_RWIN && windows);}
         bool is_key_pressed(unsigned key) const {return key=='B' && pressed;}
     } input;
     hotkeys::Shortcuts shortcuts;
@@ -220,10 +181,15 @@ int main() {
     const auto revision=cvar_setup_revision;
     ToggleGraphicsHotkeys(shortcuts.Pressed(&input));
     input.pressed=false;
+    input.queries=0;
     ToggleGraphicsHotkeys(shortcuts.Pressed(&input));
+    assert(!input.queries);
     assert(cvar_setup_revision==revision+1);
     assert(graphics_controls[first].enabled && graphics_controls[second].enabled && graphics_controls[third].enabled);
     input.pressed=true;
+    input.windows=true;
+    assert(shortcuts.Pressed(&input).none());
+    input.windows=false;
     input.ctrl=false;
     ToggleGraphicsHotkeys(shortcuts.Pressed(&input)); // B alone must not trigger Ctrl+B.
     assert(cvar_setup_revision==revision+1);
@@ -343,7 +309,7 @@ int main() {
     rats::ui::skin::Skin theme{};
     theme.letters=2;
     for(auto& face:theme.faces)face.advance.fill(18);
-    const auto draw=[&](const char* search,float scroll,float w=960.f,int shadows=-1,int hdr=-1) {
+    const auto draw=[&](const char* search,float scroll,float w=960.f,CVarView view=CVarView::All,int shadows=-1,int hdr=-1) {
         ImGui::NewFrame();
         ImGui::SetNextWindowSize({w,620});
         ImGui::SetNextWindowScroll({0,scroll});
@@ -360,7 +326,7 @@ int main() {
             ImGui::PopID();
         }
         const float start=ImGui::GetCursorPosX();
-        DrawCVarEditor(search);
+        DrawCVarEditor(search,view);
         assert(std::abs(ImGui::GetCursorPosX()-start)<1.f);
         const float total=ImGui::GetCursorPosY();
         if(scroll>0)assert(ImGui::GetScrollY()>=std::min(scroll,ImGui::GetScrollMaxY())-1.f);
@@ -380,33 +346,57 @@ int main() {
     const auto empty_height=draw("no matches",0);
     assert(empty_height<draw("r.Waiting",0));
     assert(draw("",0,380)>extent);
+    const auto saved=draw("",0,960,CVarView::Saved);
+    assert(saved>4096*15 && saved<extent);
+    assert(draw("",0,960,CVarView::Commands)<620);
+    assert(draw("",0,960,CVarView::Presets)<620);
     console_graphics_settings[7].category="HDR";
     console_graphics_settings[1].category="Example / Shadows";
     console_graphics_settings[3].category="Example / Water";
     console_graphics_settings[5].category="Example";
+    console_graphics_settings[9].category="Example / Shadows / Quality / Near / Detail";
     ++cvar_setup_revision;
     const auto nested=draw("Example / ",0);
     assert(nested>empty_height && nested<620);
     assert(draw("Example / Shadows",0)<nested);
+    assert(draw("Example / Shadows / Quality",0)<draw("Example / Shadows",0));
     // Search reveals matches temporarily. Clearing it restores the section
     // state, and the next category must not inherit the previous indent.
-    const auto open=draw("",0,960,1);
-    const auto collapsed=draw("",0,960,0);
+    const auto open=draw("",0,960,CVarView::All,1);
+    const auto collapsed=draw("",0,960,CVarView::All,0);
     assert(open>collapsed);
     assert(draw("Example / ",0)==nested);
     assert(draw("",0)==collapsed);
-    assert(draw("",0,960,1)==open);
-    const auto without_hdr=draw("",0,960,1,0);
+    assert(draw("",0,960,CVarView::All,1)==open);
+    const auto without_hdr=draw("",0,960,CVarView::All,1,0);
     assert(without_hdr<open);
     assert(draw("HDR",0)>empty_height);
     assert(draw("",0)==without_hdr);
-    assert(draw("",0,960,0,0)<without_hdr);
-    assert(draw("",0,960,1,1)==open);
+    assert(draw("",0,960,CVarView::All,0,0)<without_hdr);
+    assert(draw("",0,960,CVarView::All,1,1)==open);
     assert(draw("",0,380)>open);
     std::vector<SharedCVar> nested_rows;
     const auto exported=ExportCVarSetup();
     assert(ParseCVarSetup(exported.c_str(),&nested_rows,&error));
     assert(std::any_of(nested_rows.begin(),nested_rows.end(),[](const auto& row){return row.category=="Example / Water";}));
+    assert(std::any_of(nested_rows.begin(),nested_rows.end(),[](const auto& row){
+        return row.category=="Example / Shadows / Quality / Near / Detail";
+    }));
+    cvar_dialog.pending=std::move(nested_rows);
+    for(int frame=0;frame<4;++frame){
+        ImGui::NewFrame();
+        ImGui::Begin("Import");
+        {
+            const rats::ui::skin::Scope scope(frame<2?&theme:nullptr);
+            if(!frame)cvar_dialog.Open("Clipboard import",true);
+            DrawCVarReview(&error,true);
+            assert(ImGui::IsPopupOpen("Review CVar setup"));
+        }
+        ImGui::End();
+        ImGui::Render();
+        assert(ImGui::GetDrawData()->TotalVtxCount<50000);
+    }
+    assert(ExportCVarSetup()==exported);
     ImGui::DestroyContext();
     std::puts("Shared CVar batch, persistence, clipboard, links, clipping and hotkey review: PASS");
 }

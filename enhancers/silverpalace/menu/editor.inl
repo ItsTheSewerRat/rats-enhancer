@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-constexpr auto& kPresetLibrarySection = kConfigSection;
 constexpr const char* kProfileSections[]{"silverpalace-enhancer-off", kConfigSection};
 constexpr int enhancer_profile = 1;
 constexpr char kCVarSharePrefix[] = "SilverPalace-CVars";
@@ -130,6 +129,7 @@ void DrawFeature(Feature id, const char* tooltip) {
 void DrawPresetDescription(size_t) {}
 #include <rats/cvars/share.inl>
 #include "presets.inl"
+#include "cvar_delete.inl"
 #include <rats/cvars/editor.inl>
 #include "browser.inl"
 
@@ -232,11 +232,26 @@ void PollHotkeys(reshade::api::effect_runtime* runtime) {
 }
 
 bool DrawCVars(reshade::api::effect_runtime*, const char* search) {
-    rats::ui::skin::SeparatorText("CVars");
-    rats::ui::StatusText(runtime_status.load());
-    bool can_retry = false;
+    using theme_ui::Panel;
+    const auto panel = rats::ui::skin::current ? theme_ui::visible : Panel::All;
+    const auto view = panel == Panel::Saved ? CVarView::Saved : panel == Panel::Commands ? CVarView::Commands :
+                      panel == Panel::Presets ? CVarView::Presets : CVarView::All;
+    if (panel == Panel::Commands) {
+        theme_ui::FeatureBand(theme_ui::illustrations::Commands,"Read or set CVars",runtime_status.load());
+    } else if (panel == Panel::Presets) {
+        theme_ui::FeatureBand(theme_ui::illustrations::Presets,"Graphics presets",runtime_status.load());
+    } else if (panel == Panel::Saved) {
+        theme_ui::FeatureBand(theme_ui::illustrations::Saved,"Saved controls",runtime_status.load());
+    } else if (panel == Panel::Browse) {
+        theme_ui::FeatureBand(theme_ui::illustrations::Browser,"Browse CVars",runtime_status.load());
+    } else {
+        rats::ui::skin::SeparatorText("CVars");
+        rats::ui::StatusText(runtime_status.load());
+    }
+    bool can_retry = false, empty = false;
     {
         const std::lock_guard lock(probe::callback_mutex);
+        empty = console_graphics_settings.empty();
         can_retry = hook_attempted && (!hook_installed || (dispatch.thread && !lookup_ready));
     }
     if (can_retry && rats::ui::skin::Button("Retry interface")) {
@@ -251,7 +266,8 @@ bool DrawCVars(reshade::api::effect_runtime*, const char* search) {
     const auto button_width = std::max(ImGui::CalcTextSize("Browse CVars").x, ImGui::CalcTextSize("Saved controls").x)
         + 2 * style.FramePadding.x + ImGui::GetFontSize();
     const auto reserve = button_width + style.ItemSpacing.x;
-    const bool inline_button = width >= ImGui::CalcTextSize(label).x + 4 * ImGui::GetFontSize() + reserve;
+    const bool show_browser_button = panel == Panel::All && !*search;
+    const bool inline_button = show_browser_button && width >= ImGui::CalcTextSize(label).x + 4 * ImGui::GetFontSize() + reserve;
     const float button_x = ImGui::GetCursorPosX() + width - button_width;
     bool enabled = editor_enabled.load();
     if (rats::ui::skin::SettingCheckbox(label, &enabled, inline_button ? reserve : 0.f)) {
@@ -263,14 +279,19 @@ bool DrawCVars(reshade::api::effect_runtime*, const char* search) {
     }
     ImGui::SetItemTooltip("Off restores owned values and their SetBy priority. Saved controls are retained.");
     if (inline_button) ImGui::SameLine(button_x);
-    if (rats::ui::skin::Button(browsing ? "Saved controls" : "Browse CVars", {inline_button ? button_width : -1.f, 0}))
+    if (show_browser_button && rats::ui::skin::Button(browsing ? "Saved controls" : "Browse CVars", {inline_button ? button_width : -1.f, 0}))
         browsing = !browsing;
-    if (browsing) {
+    if (panel == Panel::Browse || (show_browser_button && browsing)) {
         DrawCVarBrowser();
         return true;
     }
+    if (panel == Panel::Commands)
+        rats::ui::StatusText("Enter a name to read its value or name=value to change it. Separate entries with commas or new lines.");
+    if (panel == Panel::Saved && empty)
+        rats::ui::StatusText("Add controls from Browse, enter a CVar in Read / Set or choose a graphics preset.");
     if (ImGui::BeginChild("##cvar_editor")) {
-        if (DrawCVarEditor(search)) cvar_pending = true;
+        if (DrawCVarEditor(search,view,cvar_presets::DrawDelete,cvar_presets::CategoryHeader,
+                           cvar_presets::OrderPresetCategories)) cvar_pending = true;
     }
     ImGui::EndChild();
     return true;

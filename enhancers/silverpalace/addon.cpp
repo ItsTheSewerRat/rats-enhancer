@@ -6,7 +6,9 @@
 #include <rats/skin_dock.hpp>
 #include <rats/overlay_exports.inl>
 #include "menu/artwork.hpp"
-#include "menu/launcher.hpp"
+#include "menu/navigation.hpp"
+#include "menu/overlay_sync.hpp"
+#include "menu/photos.hpp"
 #include <rats/config.hpp>
 #include <rats/windowed.hpp>
 #include <rats/ui_visibility.hpp>
@@ -84,6 +86,7 @@ const char* Items(const char* text) { return text; }
 #include "menu/appearance.inl"
 #include "menu/ui.inl"
 std::unordered_set<reshade::api::effect_runtime*> active_runtimes;
+OverlaySync overlay_sync;
 void Init(reshade::api::effect_runtime* runtime);
 
 void DrawRuntime(reshade::api::effect_runtime*) {
@@ -108,9 +111,16 @@ void Draw(reshade::api::effect_runtime* runtime) {
     rats::ui::SystemExtensions extensions{};
     extensions.runtime_rows = DrawRuntime;
     extensions.runtime_search = "Live CVar editor";
-    const auto theme = appearance::Prepare(runtime);
+    static_assert(pages.size()+1 == std::size(appearance::menu_names));
+    const auto theme = appearance::Prepare(runtime,rats::addon::name,menu.ActivePage());
     const rats::ui::skin::Scope skin(appearance::enabled ? &theme : nullptr);
-    menu.Draw(runtime, pages, extensions);
+    if (appearance::enabled) {
+        extensions.overview = [](const rats::ui::RuntimeOverview& data) { theme_ui::Overview(data,runtime_status.load()); };
+        extensions.credits = theme_ui::Credits;
+        extensions.notice = theme_ui::Notice;
+    }
+    menu.Draw(runtime, pages, extensions, theme_ui::Navigate);
+    DrawAlteriaConflict();
 }
 // Observe the first device before the swap chain and effect runtime are ready.
 void InitDevice(reshade::api::device*) {
@@ -143,10 +153,9 @@ void Init(reshade::api::effect_runtime* runtime) {
         rats::config::Get(kConfigSection, "CVar.EditorEnabled", enabled);
         editor_enabled.store(enabled);
         LoadCVars();
-        for (auto& row : console_graphics_settings) alteria_controls::Upgrade(&row);
+        cvar_categories::Load();
         LoadDialogueSettings();
         rats::config::Get(kConfigSection, auto_key, auto_presets);
-        alteria::Refresh(auto_presets);
         LoadUISettings();
         for (auto& feature : features) {
             rats::config::Get(kConfigSection, feature.shortcut_key.c_str(), feature.chord);
@@ -164,6 +173,8 @@ void Init(reshade::api::effect_runtime* runtime) {
         InitDevice(nullptr);
         char key[128]{}; size_t length = sizeof(key);
         if (rats::config::Get(kConfigSection, "Preset.Current", key, &length)) current_preset_key = key;
+        cvar_presets::LoadLibraryState();
+        QueuePresetUpdate(auto_presets ? AlteriaAction::Check : AlteriaAction::Cache);
     }
     for (auto& entry : console_graphics_settings) entry.refresh = true;
     cvar_pending = true;
@@ -176,7 +187,10 @@ void Init(reshade::api::effect_runtime* runtime) {
     if (!windowed::window.load()) windowed::window.store(static_cast<HWND>(runtime->get_hwnd()));
 }
 void Destroy(reshade::api::effect_runtime* runtime) {
-    if (runtime == shortcut_runtime.load()) appearance::Disconnect();
+    if (runtime == shortcut_runtime.load()) {
+        overlay_sync.Reset(runtime);
+        appearance::Disconnect();
+    }
     appearance::ReleaseViews(runtime);
     // Unreal overrides restore on the game thread. Wwise accepts queued bus changes directly.
     const std::lock_guard lock(probe::callback_mutex);
@@ -203,6 +217,7 @@ void Destroy(reshade::api::effect_runtime* runtime) {
     if (active_runtimes.empty()) cvar_pending = true;
 }
 void Present(reshade::api::effect_runtime* runtime) {
+    if (runtime == shortcut_runtime.load()) overlay_sync.AfterDraw(runtime);
     hdr::Finish(runtime);
     std::vector<std::string> lines;
     {
@@ -222,6 +237,7 @@ void Present(reshade::api::effect_runtime* runtime) {
         }
         if (!active_runtimes.empty()) sound_controls::Refresh();
         FlushShortcutSettings();
+        if (preset_update.Pending()) ApplyPresetUpdate(alteria::Read());
         for (size_t i = 0; i < 32 && runtime_log_index < runtime_log.size(); ++i)
             lines.push_back(std::move(runtime_log[runtime_log_index++]));
         if (runtime_log_index == runtime_log.size()) { runtime_log.clear(); runtime_log_index = 0; }
@@ -232,6 +248,7 @@ void Present(reshade::api::effect_runtime* runtime) {
 void DrawOverlay(reshade::api::effect_runtime* runtime) {
     PollHotkeys(runtime);
     appearance::Overlay(runtime);
+    if (runtime == shortcut_runtime.load()) overlay_sync.BeforeUpload(runtime,overlay_open.load());
     static rats::ui::StartupUpdate notice;
     if (runtime != shortcut_runtime.load() || notice.Finished()) return;
     const auto* update = rats::updates::Available(rats::addon::slug, rats::addon::version);

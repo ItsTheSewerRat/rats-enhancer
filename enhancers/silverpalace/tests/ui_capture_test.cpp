@@ -202,8 +202,8 @@ void CheckFirstPerson(bool preserved) {
         activity.mode = 4;
         activity.sampled = 101;
         assert(activity.Select(102, true) == 4);
-        assert(activity.Select(103, false) == 0);
-        assert(activity.Select(104, true) == 0); // Last combat sample is still recent.
+        assert(activity.Select(103, false) == 0 && activity.Current(103) == 0);
+        assert(activity.Select(104, true) == 0 && activity.Current(104) == 0); // Last combat sample is still recent.
         activity.sampled = 105;
         assert(activity.Select(106, true) == 4);
         assert(activity.Select(107, false) == 0);
@@ -212,6 +212,7 @@ void CheckFirstPerson(bool preserved) {
         assert(activity.Select(109, true) == 0);
         activity.mode = 2;
         activity.sampled = 110;
+        assert(activity.Current(610) == 2 && activity.Current(611) == 0);
         assert(activity.Select(610, true) == 2 && activity.Select(611, true) == 0);
     }
     {
@@ -219,7 +220,9 @@ void CheckFirstPerson(bool preserved) {
         Third::Route route;
         assert(route.Resolve(base, true) == base);
         route.mode = Third::Route::Native;
-        assert(!route.Resolve(base, true).Enabled());
+        const Third::Settings pitch_only{.unlock_pitch = true};
+        assert(route.Resolve(base, true) == pitch_only);
+        assert(route.Resolve(base, false) == pitch_only);
         route.mode = Third::Route::Custom;
         route.custom = base;
         route.custom.fov = 110;
@@ -239,6 +242,9 @@ void CheckFirstPerson(bool preserved) {
         walking.mode = Third::Route::Custom;
         assert(walking.Resolve(base, true).fov == 70);
         walking.mode = Third::Route::Native;
+        assert(walking.Resolve(base, true) == pitch_only);
+        base.unlock_pitch = false;
+        assert(walking.Resolve(base, true) == Third::Settings{});
         assert(walking.Resolve(base, false) == Third::Settings{});
     }
     assert(!third.ZoomSignature(session,bindings,flags));
@@ -277,7 +283,9 @@ void CheckFirstPerson(bool preserved) {
     custom.pitch = {8, 15};
     custom.side = {12, 24};
     assert(custom.Gameplay(true) == custom && custom.Gameplay(false) == unlocked);
-    unlocked = custom.Gameplay(false);
+    const Third::Route game_camera{.mode = Third::Route::Native, .custom = custom};
+    unlocked = game_camera.Resolve(custom, true);
+    assert(unlocked.Profile(true).unlock_pitch);
     custom.unlock_pitch = false;
     assert(!custom.Gameplay(false).Enabled());
     assert(unlocked.Enabled() && unlocked.UsesModifier() && !unlocked.NeedsZoom());

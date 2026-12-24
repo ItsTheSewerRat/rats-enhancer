@@ -103,7 +103,7 @@ void Configure(CVarConfiguration* row, const Control& control) {
 }
 
 bool Preset(const CVarConfiguration& row) {
-    return row.category == "AlteriaX" || row.category == "AlteriaX streaming";
+    return CVarCategoryRoot(row.category) == "AlteriaX" || row.category == "AlteriaX streaming";
 }
 
 void ApplyNativeType(CVarConfiguration* row, console::Kind kind) {
@@ -121,10 +121,9 @@ void ApplyNativeType(CVarConfiguration* row, console::Kind kind) {
     }
 }
 
-void Upgrade(ConsoleGraphicsSetting* row) {
-    if (!Preset(*row) || row->label != row->name || row->widget != GraphicsWidget::Input ||
-        row->text || row->combined || row->linked_to != SIZE_MAX || row->whole_numbers ||
-        !row->custom_description.empty() || !row->options.empty() || row->minimum != 0 || row->maximum != 100) return;
-    if (const auto* control = Find(row->name)) Configure(row, *control);
+bool LegacyInput(const CVarConfiguration& row) {
+    return row.label == row.name && row.widget == GraphicsWidget::Input && !row.combined &&
+           row.linked_to == SIZE_MAX && !row.whole_numbers && row.custom_description.empty() &&
+           row.options.empty() && row.minimum == 0 && row.maximum == 100;
 }
 }

@@ -20,7 +20,7 @@ bool DrawFilters() {
     ImGui::SetNextWindowSizeConstraints({(std::min)(limit.x,36*em),(std::min)(limit.y,17*em)},limit);
     ImGui::SetNextWindowSize({(std::min)(limit.x,61*em),(std::min)(limit.y,29*em)},ImGuiCond_FirstUseEver);
     bool open=true;
-    if (!ImGui::BeginPopupModal(popup,&open,ImGuiWindowFlags_NoSavedSettings)) return false;
+    if (!rats::ui::skin::BeginPopupModal(popup,&open,ImGuiWindowFlags_NoSavedSettings)) return false;
 
     auto& edits=mix.settings.routes.levels;
     const bool rebuilt=filters.Refresh(catalog,edits,mix.enabled);
