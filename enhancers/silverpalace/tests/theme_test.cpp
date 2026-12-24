@@ -5,6 +5,7 @@
 #include <rats/skin_dock.hpp>
 #include <rats/overlay_exports.inl>
 #include <cassert>
+#include <thread>
 #include <rats/ini.hpp>
 namespace rats::config {
 Ini settings;
@@ -258,7 +259,7 @@ int main() {
         {"markers","Quest and objective markers",0,{.mode=2}},
         {"log","Quest log",0,{.mode=1}}
     };
-    ImVec2 ui{}, appearance{}, option{}, thumbnail{}, dynamic{};
+    ImVec2 ui{}, appearance{}, option{}, thumbnail{}, dynamic{}, presets{};
     ImVec2 backgrounds[5]{}, activities[4]{}, alf{}, tinsley{};
     int activity = 0;
     const auto frame = [&](float width = 900, float height = 900) {
@@ -286,6 +287,8 @@ int main() {
             }
             if (page == 2 && !*search)
                 dynamic = {bar.x+ImGui::GetContentRegionAvail().x*.5f,ImGui::GetItemRectMin().y+10};
+            if (page == 5 && !*search)
+                presets = {bar.x+ImGui::GetContentRegionAvail().x*.625f,ImGui::GetItemRectMin().y+10};
             if (!body || ImGui::BeginChild(body,{},0,ImGuiWindowFlags_NoBackground)) {
                 skin::SeparatorText("Settings");
                 skin::SettingCheckbox("Use Silver Palace Theme",&toggle);
@@ -378,6 +381,14 @@ int main() {
     frame();
     click(appearance);
     assert(page == 1 && theme::visible == Panel::Appearance);
+    // The same ReShade window can be presented by different threads. Run
+    // complete frames serially, never entering ImGui from two threads at once.
+    std::thread([&] {
+        frame();
+        assert(page == 1 && theme::visible == Panel::Appearance);
+    }).join();
+    frame();
+    assert(theme::visible == Panel::Appearance);
     click(option);
     assert(toggle);
     // Even an empty cache has five stable slots. Choosing one in advance
@@ -556,6 +567,16 @@ int main() {
     assert(theme::visible == Panel::View);
     click(dynamic);
     assert(theme::visible == Panel::Dynamic);
+    std::thread([&] {
+        frame();
+        assert(theme::visible == Panel::Dynamic);
+        page = 1;
+        frame();
+        assert(theme::visible == Panel::Appearance);
+        page = 2;
+    }).join();
+    frame();
+    assert(theme::visible == Panel::Dynamic);
     for (int i = 3; i >= 0; --i) {
         click(activities[i]);
         assert(activity == i && background == 0 && selected == 0);
@@ -573,6 +594,18 @@ int main() {
     page = 1;
     frame();
     assert(theme::visible == Panel::Appearance);
+    page = 5;
+    frame();
+    assert(theme::visible == Panel::Saved);
+    click(presets);
+    for (int i = 0; i < 8; ++i) {
+        std::thread([&] {
+            frame();
+            assert(theme::visible == Panel::Presets);
+        }).join();
+        frame();
+        assert(theme::visible == Panel::Presets);
+    }
     for (auto& sprite : style.sprites) sprite = {4,{0,0},{1,1},2.f};
     for (float width : {260.f,425.f,820.f,1280.f}) {
         for (page = 0; page < int(std::size(pages)); ++page) frame(width,530);

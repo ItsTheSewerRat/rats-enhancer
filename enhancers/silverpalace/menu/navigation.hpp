@@ -149,18 +149,22 @@ inline ImGuiID Navigate(int& page, char* search, size_t capacity, const rats::ui
     static constexpr Chapter sound[]{{Panel::Mixer,"Mixer"}, {Panel::Routing,"Speakers"}, {Panel::Global,"Global mix"}};
     static constexpr Chapter cvars[]{{Panel::Saved,"Controls"}, {Panel::Commands,"Read / Set"},
                                      {Panel::Presets,"Presets"}, {Panel::Browse,"Browse"}};
-    static thread_local Panel cvar_tab = Panel::Saved;
-    static thread_local Panel ui_tab = Panel::Hud, camera_tab = Panel::View, sound_tab = Panel::Mixer;
-    const auto select = [](const auto& items, Panel& current) {
-        Chapters(items,int(std::size(items)),current);
-        visible = current;
+    // Consecutive presents can run on different threads. Keep each page's
+    // selection in its ImGui window and only use visible for the current draw.
+    const auto select = [](const auto& items) {
+        auto* storage = ImGui::GetStateStorage();
+        const auto key = ImGui::GetID("##selected_section");
+        const auto previous = static_cast<Panel>(storage->GetInt(key,int(items[0].panel)));
+        visible = previous;
+        Chapters(items,int(std::size(items)),visible);
+        if (previous != visible) storage->SetInt(key,int(visible));
     };
     ImGui::PushID(page);
     switch (pages[page].icon) {
-        case skin::Glyph::Eye: select(ui,ui_tab); break;
-        case skin::Glyph::Camera: select(camera,camera_tab); break;
-        case skin::Glyph::Sound: select(sound,sound_tab); break;
-        case skin::Glyph::Sliders: select(cvars,cvar_tab); break;
+        case skin::Glyph::Eye: select(ui); break;
+        case skin::Glyph::Camera: select(camera); break;
+        case skin::Glyph::Sound: select(sound); break;
+        case skin::Glyph::Sliders: select(cvars); break;
         default: break;
     }
     const auto id = ImGui::GetID(int(visible));
