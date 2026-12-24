@@ -121,8 +121,8 @@ void ApplyNativeType(CVarConfiguration* row, console::Kind kind) {
     }
 }
 
-bool LegacyInput(const ConsoleGraphicsSetting& row) {
-    return row.label == row.name && row.widget == GraphicsWidget::Input && !row.text && !row.combined &&
+bool LegacyInput(const CVarConfiguration& row) {
+    return row.label == row.name && row.widget == GraphicsWidget::Input && !row.combined &&
            row.linked_to == SIZE_MAX && !row.whole_numbers && row.custom_description.empty() &&
            row.options.empty() && row.minimum == 0 && row.maximum == 100;
 }

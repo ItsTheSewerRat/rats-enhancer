@@ -3,6 +3,7 @@ bool auto_presets = false;
 constexpr char auto_key[] = "AlteriaX.AutoUpdate";
 
 #include "../cvars/alteria_sync.inl"
+#include "preset_actions.inl"
 
 void DrawAlteriaConflict() {
     namespace skin = rats::ui::skin;
@@ -24,22 +25,9 @@ void DrawAlteriaConflict() {
         ImGui::EndPopup();
         return;
     }
-    const auto& item = update.conflicts[update.answered];
-    ImGui::TextDisabled("Control %zu of %zu", update.answered+1, update.conflicts.size());
-    ImGui::TextWrapped("%s already exists in %s.", item.name.c_str(),
-                       item.category.empty() ? "Custom" : item.category.c_str());
-    ImGui::TextWrapped("Current value  %s", item.current.c_str());
-    ImGui::TextWrapped("AlteriaX value  %s", item.incoming.c_str());
-    ImGui::TextWrapped("%s", item.linked ? "Replace unlinks this control and moves it to AlteriaX." :
-                                           "Replace moves this control to AlteriaX.");
-    const float w = (ImGui::GetContentRegionAvail().x-ImGui::GetStyle().ItemSpacing.x)*.5f;
-    const bool skip = skin::Button("Skip", {w,0});
-    ImGui::SameLine();
-    const bool replace = skin::Button("Replace", {w,0});
-    if (skip || replace) {
-        if (replace) update.replace.insert(item.name);
-        if (++update.answered == update.conflicts.size()) ImGui::CloseCurrentPopup();
-    }
+    cvar_presets::DrawConflict(&update,"AlteriaX");
+    if (skin::Button("Cancel",{-1,0})) update.Finish("Cancelled. No controls changed.");
+    if (update.answered == update.conflicts.size()) ImGui::CloseCurrentPopup();
     ImGui::EndPopup();
 }
 
@@ -68,8 +56,8 @@ void DrawAlteria(const alteria::Snapshot& snapshot) {
     else rats::ui::StatusText(update.source == current_preset_key && !update.status.empty() ?
                               update.status.c_str() : snapshot.status);
     if (!busy && snapshot.pending_cache) rats::ui::StatusText("Cache write failed. The next check will retry.");
-    if (!data) return;
-    const bool ready = !update.Pending() && snapshot.CanApply(applied.revision);
+    if (!data && !selected) return;
+    const bool ready = data && !update.Pending() && snapshot.CanApply(applied.revision);
     if (!busy && !ready) rats::ui::StatusText("Check for updates to verify the preset library.");
     constexpr const char* tiers[]{"1 - RTX 4090 / 5080 or higher", "2 - RTX 4070 / RX 7800 XT",
         "3 - RTX 3060 / RX 6600 / Arc B580", "4 - GTX 1650 / RX 580 / Arc A380", "5 - GTX 1050 / integrated graphics"};
@@ -82,16 +70,16 @@ void DrawAlteria(const alteria::Snapshot& snapshot) {
     if (skin::BeginCombo("##alteria_config", selected ? tiers[applied.tier] : "Choose a tier")) {
         for (int i = 0; i < IM_ARRAYSIZE(tiers); ++i) {
             const bool current = selected && applied.tier == i;
-            if (skin::ComboOption(tiers[i], current) && !current)
-                QueuePresetUpdate(AlteriaAction::Select, {i, memory, data->revision});
+            if (skin::ComboOption(tiers[i], current) && (!current || cvar_presets::HasOtherPresets(cvar_presets::alteria_id)))
+                cvar_presets::SelectTier({i, memory, data->revision});
             if (current) ImGui::SetItemDefaultFocus();
         }
         ImGui::EndCombo();
     }
-    ImGui::SetItemTooltip("Selecting a tier applies it immediately. Some settings may be read-only.");
+    ImGui::SetItemTooltip("Select a tier to use with the current streaming settings.");
     skin::SettingLabel("Texture streaming", 20.f);
     if (skin::Combo("##alteria_vram", &memory, pools, IM_ARRAYSIZE(pools))) {
-        if (selected) QueuePresetUpdate(AlteriaAction::Select, {applied.tier, memory, data->revision});
+        if (selected) QueuePresetUpdate(AlteriaAction::Streaming, {applied.tier, memory, data->revision});
         else initial_memory = memory;
     }
     ImGui::SetItemTooltip("Keep current streaming settings leaves your existing streaming controls unchanged.");

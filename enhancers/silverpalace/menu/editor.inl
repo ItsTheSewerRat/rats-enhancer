@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-constexpr auto& kPresetLibrarySection = kConfigSection;
 constexpr const char* kProfileSections[]{"silverpalace-enhancer-off", kConfigSection};
 constexpr int enhancer_profile = 1;
 constexpr char kCVarSharePrefix[] = "SilverPalace-CVars";
@@ -130,6 +129,7 @@ void DrawFeature(Feature id, const char* tooltip) {
 void DrawPresetDescription(size_t) {}
 #include <rats/cvars/share.inl>
 #include "presets.inl"
+#include "cvar_delete.inl"
 #include <rats/cvars/editor.inl>
 #include "browser.inl"
 
@@ -290,7 +290,8 @@ bool DrawCVars(reshade::api::effect_runtime*, const char* search) {
     if (panel == Panel::Saved && empty)
         rats::ui::StatusText("Add controls from Browse, enter a CVar in Read / Set or choose a graphics preset.");
     if (ImGui::BeginChild("##cvar_editor")) {
-        if (DrawCVarEditor(search,view)) cvar_pending = true;
+        if (DrawCVarEditor(search,view,cvar_presets::DrawDelete,cvar_presets::CategoryHeader,
+                           cvar_presets::OrderPresetCategories)) cvar_pending = true;
     }
     ImGui::EndChild();
     return true;

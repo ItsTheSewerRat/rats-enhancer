@@ -151,6 +151,7 @@ void Init(reshade::api::effect_runtime* runtime) {
         rats::config::Get(kConfigSection, "CVar.EditorEnabled", enabled);
         editor_enabled.store(enabled);
         LoadCVars();
+        cvar_categories::Load();
         LoadDialogueSettings();
         rats::config::Get(kConfigSection, auto_key, auto_presets);
         LoadUISettings();
@@ -170,6 +171,7 @@ void Init(reshade::api::effect_runtime* runtime) {
         InitDevice(nullptr);
         char key[128]{}; size_t length = sizeof(key);
         if (rats::config::Get(kConfigSection, "Preset.Current", key, &length)) current_preset_key = key;
+        cvar_presets::LoadLibraryState();
         QueuePresetUpdate(auto_presets ? AlteriaAction::Check : AlteriaAction::Cache);
     }
     for (auto& entry : console_graphics_settings) entry.refresh = true;

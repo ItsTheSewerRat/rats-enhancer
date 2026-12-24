@@ -37,6 +37,19 @@ Indices FindControls() {
     return indices;
 }
 
+void Retry(bool enable) {
+    // An identical configuration may still need a retry after a rejected write.
+    for (const auto i : FindControls()) {
+        if (i == SIZE_MAX) continue;
+        auto& entry = console_graphics_settings[i];
+        if (entry.failed || entry.owned != enable) {
+            entry.failed = false;
+            entry.refresh = true;
+            cvar_pending = true;
+        }
+    }
+}
+
 // This preset layers over the current graphics preset. Validate the entire
 // edit before touching any row and never claim the surrounding linked group.
 std::string Apply(bool enable) {
@@ -58,7 +71,6 @@ std::string Apply(bool enable) {
         } else {
             row.name = item.name;
             row.label = item.label;
-            row.category = "HDR";
             row.whole_numbers = true;
             row.widget = item.choices.empty() ? GraphicsWidget::Toggle : GraphicsWidget::Dropdown;
             row.maximum = item.choices.empty() ? 1 : item.choices.size()-1;
@@ -67,36 +79,41 @@ std::string Apply(bool enable) {
         }
         row.enabled = enable;
         if (enable) {
+            row.category = "HDR";
             row.value_valid = true;
             row.value = item.value;
             row.literal.clear();
         }
     }
     if (rows.empty()) return "No HDR overrides to disable.";
-    std::set<std::string> keep;
-    for (size_t i = 0; i < console_graphics_settings.size(); ++i) {
-        const auto& entry = console_graphics_settings[i];
-        if (entry.saved && !entry.removed && std::find(indices.begin(),indices.end(),i) == indices.end())
-            keep.insert(entry.name);
-    }
-    const auto review = ReviewCVarImport(&rows,false,false,keep);
-    if (!review.error.empty()) return review.error;
-    if (!review.remove.empty() || !review.CanApply(false)) return "Resolve conflicting HDR controls first.";
-    if (review.added || review.updated) {
-        ImportCVarSetup(&rows,review);
-        SaveCVars();
-        cvar_pending = true;
-    }
-    // An identical configuration may still need a retry after a rejected write.
-    for (const auto i : FindControls()) {
-        if (i == SIZE_MAX) continue;
-        auto& entry = console_graphics_settings[i];
-        if (entry.failed || entry.owned != enable) {
-            entry.failed = false;
-            entry.refresh = true;
-            cvar_pending = true;
+    const auto index = cvar_presets::Find(cvar_presets::saved,cvar_presets::hdr_id);
+    cvar_presets::Change plan;
+    if (enable) {
+        cvar_presets::Layer layer{cvar_presets::hdr_id,"HDR10",std::move(rows),true,{}};
+        if (cvar_presets::HasOtherPresets(layer.id)) {
+            cvar_presets::ReviewAddition(std::move(layer),{},[]{ Retry(true); });
+            return {};
         }
+        plan = cvar_presets::Add(std::move(layer),false);
+    } else {
+        // Older versions wrote individual controls without a preset ID.
+        // Never disable another preset's HDR controls through that shortcut.
+        auto stack = cvar_presets::Current();
+        const auto owners = cvar_presets::Priority(stack);
+        cvar_presets::Names names;
+        for (const auto& row : rows) {
+            if (owners.at(row.name) != index) return "Disable the preset that supplies these HDR controls first.";
+            names.insert(row.name);
+        }
+        for (auto& row : stack[index].rows) if (names.contains(row.name)) row.enabled = false;
+        plan = cvar_presets::Plan(std::move(stack));
     }
+    std::string error;
+    if (plan.review.added || plan.review.updated || !plan.review.remove.empty() || !plan.review.error.empty() ||
+        index == 0 || index+1 != cvar_presets::saved.size() || !cvar_presets::saved[index].enabled) {
+        if (!cvar_presets::Commit(&plan,&error)) return error;
+    }
+    Retry(enable);
     return {};
 }
 
@@ -107,6 +124,7 @@ const char* Status() {
         if (indices[n] == SIZE_MAX) { matches = false; continue; }
         const auto& entry = console_graphics_settings[indices[n]];
         saved = true;
+        if (cvar_categories::Paused(entry)) return "HDR controls paused in Controls.";
         if (entry.failed && (entry.enabled || entry.owned)) {
             static char error[256];
             std::snprintf(error,sizeof(error),"%s - %s",controls[n].label,entry.status.c_str());
@@ -134,11 +152,15 @@ void Draw() {
     ImGui::BeginDisabled(preset_update.Pending());
     ImGui::BeginDisabled(!editor_enabled.load());
     if (skin::Button("Apply HDR preset")) error = Apply(true);
-    ImGui::SetItemTooltip("Use 1000-nit PQ, BT.2020 and HDR UI compositing. Keeps your graphics preset.");
+    ImGui::SetItemTooltip("Use 1000-nit PQ, BT.2020 and HDR UI compositing.");
     ImGui::EndDisabled();
-    if (ImGui::GetContentRegionAvail().x > 24*ImGui::GetFontSize()) ImGui::SameLine();
-    if (skin::Button("Disable HDR overrides")) error = Apply(false);
-    ImGui::SetItemTooltip("Disable the four HDR controls and request their original game values.");
+    const auto indices = FindControls();
+    if (!cvar_presets::Find(cvar_presets::saved,cvar_presets::hdr_id) &&
+        std::any_of(indices.begin(),indices.end(),[](auto i){ return i != SIZE_MAX && console_graphics_settings[i].enabled; })) {
+        if (ImGui::GetContentRegionAvail().x > 24*ImGui::GetFontSize()) ImGui::SameLine();
+        if (skin::Button("Disable HDR overrides")) error = Apply(false);
+        ImGui::SetItemTooltip("Disable existing HDR controls from earlier versions.");
+    }
     ImGui::EndDisabled();
     revision = cvar_setup_revision;
     if (const auto* status = error.empty() ? Status() : error.c_str()) rats::ui::StatusText(status);

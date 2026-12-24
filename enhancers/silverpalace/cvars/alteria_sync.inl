@@ -1,14 +1,4 @@
 // SPDX-License-Identifier: MIT
-std::set<std::string> AlteriaKeep(const alteria::Library& data, int memory) {
-    std::set<std::string> names;
-    for (const auto& entry : console_graphics_settings) {
-        if (!entry.saved || entry.removed || entry.widget == GraphicsWidget::Unlock) continue;
-        if (alteria::StartupSwitch(entry.name) || (!memory && data.Streaming(entry.name)))
-            names.insert(entry.name);
-    }
-    return names;
-}
-
 std::vector<SharedCVar> AlteriaRows(const alteria::Library& data, int tier, int memory) {
     std::vector<SharedCVar> rows;
     rows.reserve(data.configs[tier].size() + data.streaming[memory].size());
@@ -68,40 +58,47 @@ struct AlteriaSource {
     }
 };
 
-enum class AlteriaAction { Idle, Cache, Check, Select, Reset };
-struct AlteriaConflict {
-    std::string name, category, current, incoming;
-    bool linked;
-};
+#include "preset_stack.inl"
+
+enum class AlteriaAction { Idle, Cache, Check, Select, Streaming, Reset };
 struct PresetUpdate {
     AlteriaAction action = AlteriaAction::Idle;
+    bool replace_stack = false;
     int profile = 0;
     uint64_t setup = 0;
     std::string source;
     AlteriaSource target;
-    std::vector<AlteriaConflict> conflicts;
+    std::vector<cvar_presets::Conflict> conflicts;
     size_t answered = 0;
-    std::set<std::string> replace;
+    cvar_presets::Names replace;
     std::string status;
 
     bool Pending() const { return action != AlteriaAction::Idle; }
     bool Valid() const {
         return profile == enhancer_profile && setup == cvar_setup_revision && source == current_preset_key;
     }
+    void Answer(bool move, bool all) {
+        if (!Pending() || !Valid() || answered >= conflicts.size()) return;
+        const size_t end = all ? conflicts.size() : answered+1;
+        if (move) for (size_t i = answered; i < end; ++i) replace.insert(conflicts[i].name);
+        answered = end;
+    }
     void Finish(std::string result) {
         action = AlteriaAction::Idle;
         conflicts.clear();
+        answered = 0;
         replace.clear();
         status = std::move(result);
     }
 };
 PresetUpdate preset_update;
 
-void QueuePresetUpdate(AlteriaAction action, AlteriaSource target = {}) {
+void QueuePresetUpdate(AlteriaAction action, AlteriaSource target = {}, bool replace = false) {
     auto& update = preset_update;
     if (update.Pending()) return;
     update = {};
     update.action = action;
+    update.replace_stack = action == AlteriaAction::Select && replace;
     update.profile = enhancer_profile;
     update.setup = cvar_setup_revision;
     update.source = current_preset_key;
@@ -115,74 +112,114 @@ void QueuePresetUpdate(AlteriaAction action, AlteriaSource target = {}) {
 
 // Compare the control as it was shipped, allowing for native float precision,
 // legacy category names and the user's independent switch and shortcut.
-bool MatchesAlteriaControl(size_t index, SharedCVar baseline) {
-    const auto& saved = console_graphics_settings[index];
-    baseline.enabled = saved.enabled;
-    baseline.hotkey = graphics_controls[kConsoleGraphicsControlBase+index].hotkey;
-    if (!baseline.whole_numbers && saved.value == static_cast<float>(baseline.value)) baseline.value = saved.value;
-    if (saved.literal.empty()) baseline.literal.clear();
+bool MatchesAlteriaControl(const SharedCVar& saved, SharedCVar baseline) {
+    if (saved.is_text || !saved.value_valid ||
+        (saved.value != baseline.value && (baseline.whole_numbers || saved.value != static_cast<float>(baseline.value)))) return false;
     if (saved.category == "AlteriaX" || saved.category == "AlteriaX streaming") {
         baseline.category = saved.category;
-        // The first importer saved plain number fields before typed widgets.
         if (alteria_controls::LegacyInput(saved)) {
             baseline.label = saved.name;
             baseline.widget = GraphicsWidget::Input;
             baseline.whole_numbers = false;
         }
     }
-    return !ControlDifference(index, baseline);
+    return !ConfigurationDifference(saved,saved.parent.c_str(),baseline);
 }
 
-// A row belongs to this preset only if both its previous source and its
-// category agree. Treat moved controls as personal, even on a reset.
-void PlanAlteriaUpdate(const std::vector<SharedCVar>& before, std::vector<SharedCVar>* rows,
-                       std::set<std::string>* keep, PresetUpdate* update, bool migration) {
-    std::map<std::string, const SharedCVar*, alteria::NameLess> previous;
-    std::map<std::string, SharedCVar*, alteria::NameLess> incoming;
-    std::set<std::string, alteria::NameLess> skip;
-    for (const auto& row : before) previous.emplace(row.name, &row);
-    for (auto& row : *rows) incoming.emplace(row.name, &row);
-    const bool prompt = !migration && update->conflicts.empty();
+// Synchronize only the pinned layer. Other presets may cover any subset of
+// it, including every row, and must never be treated as manual conflicts.
+cvar_presets::Stack PlanAlteriaUpdate(const cvar_presets::Rows& before, cvar_presets::Rows incoming,
+                                 PresetUpdate* update, bool migration, const alteria::Library& library) {
+    auto stack = cvar_presets::Current();
+    auto& manual = stack.front().rows;
+    const auto index = cvar_presets::Find(stack,cvar_presets::alteria_id);
     const bool reset = update->action == AlteriaAction::Reset;
-    for (size_t i = 0; i < console_graphics_settings.size(); ++i) {
-        const auto& saved = console_graphics_settings[i];
-        if (!saved.saved || saved.removed || saved.widget == GraphicsWidget::Unlock) continue;
-        const auto old = previous.find(saved.name);
-        const auto found = incoming.find(saved.name);
-        auto* next = found == incoming.end() ? nullptr : found->second;
-        const bool linked = saved.combined || saved.linked_to != SIZE_MAX;
-        const auto hotkey = graphics_controls[kConsoleGraphicsControlBase+i].hotkey;
-        const bool owned = old != previous.end() &&
-            (saved.category == old->second->category || saved.category == "AlteriaX" ||
-             (saved.category == "AlteriaX streaming" && old->second->category == "AlteriaX / Texture streaming"));
-        const bool replace = next && update->replace.contains(saved.name);
-        if (!owned && next && prompt && !replace) {
-            // Decisions are collected before any row or group is modified.
-            char value[48]{};
-            std::snprintf(value, sizeof(value), "%.9g", saved.value);
-            const auto& parent = console_graphics_settings[saved.linked_to == SIZE_MAX ? i : saved.linked_to];
-            update->conflicts.push_back({saved.name, parent.category,
-                saved.text ? saved.text->value : (saved.value_valid ? value : "No override"), next->literal, linked});
-        }
-        const bool modified = owned && !linked && !reset && !MatchesAlteriaControl(i, *old->second);
-        const bool retired_edit = !next && (!saved.enabled || hotkey);
-        if (!replace && (!owned || linked || keep->contains(saved.name) || retired_edit ||
-                         modified || (migration && (!next || saved.category == next->category)))) {
-            keep->insert(saved.name);
-            skip.insert(saved.name);
-        } else if (next) {
-            if (!saved.combined) next->hotkey = hotkey;
-            // Replace grants permission to move this control. Only a reset of
-            // an existing preset control should turn a disabled override on.
-            if (!reset || replace) next->enabled = saved.enabled;
-        }
-        if (old != previous.end()) previous.erase(old);
+    std::map<std::string,const SharedCVar*,CVarNameLess> previous;
+    std::map<std::string,SharedCVar*,CVarNameLess> next;
+    for (const auto& row : before) previous.emplace(row.name,&row);
+    for (auto& row : incoming) next.emplace(row.name,&row);
+    const auto owned = [&](const SharedCVar& row) {
+        const auto old = previous.find(row.name);
+        return old != previous.end() && (row.category == old->second->category || row.category == "AlteriaX" ||
+            (row.category == "AlteriaX streaming" && old->second->category == "AlteriaX / Texture streaming"));
+    };
+    cvar_presets::Rows old_rows;
+    if (index && stack[index].enabled && !stack[index].rows.empty()) old_rows = std::move(stack[index].rows);
+    else if (!before.empty()) {
+        // Upgrade a single-source install only after verifying its exact revision.
+        std::erase_if(manual,[&](const SharedCVar& row) {
+            if (!owned(row) || row.combined || !row.parent.empty()) return false;
+            old_rows.push_back(row);
+            return true;
+        });
     }
-    // Missing old entries are intentional deletions. Reset is the only
-    // operation that restores them.
-    std::erase_if(*rows, [&](const auto& row) {
-        return skip.contains(row.name) || (!reset && previous.contains(row.name));
+    cvar_presets::Names skip, present, moved;
+    std::map<std::string,size_t,CVarNameLess> manual_indices;
+    for (size_t i = 0; i < manual.size(); ++i) manual_indices.emplace(manual[i].name,i);
+    for (auto& row : old_rows) {
+        const auto it = next.find(row.name);
+        const bool linked = row.combined || !row.parent.empty();
+        const bool modified = !owned(row) || linked || !MatchesAlteriaControl(row,*previous.at(row.name));
+        if (!owned(row) || it == next.end()) {
+            if (modified || !row.enabled || row.hotkey || alteria::StartupSwitch(row.name) ||
+                (!update->target.memory && library.Streaming(row.name))) {
+                moved.insert(row.name);
+                const auto existing = manual_indices.find(row.name);
+                if (existing == manual_indices.end()) manual.push_back(std::move(row));
+                else manual[existing->second] = std::move(row);
+            }
+            continue;
+        }
+        present.insert(row.name);
+        auto& target = *it->second;
+        if (linked || (!reset && (modified || (migration && row.category == target.category)))) target = row;
+        else {
+            target.hotkey = row.hotkey;
+            target.enabled = reset || row.enabled;
+        }
+    }
+    const bool prompt = !migration && update->conflicts.empty();
+    cvar_presets::Names detach;
+    for (const auto& row : manual) {
+        const auto it = next.find(row.name);
+        if (it == next.end() || present.contains(row.name)) continue;
+        auto& target = *it->second;
+        const bool linked = row.combined || !row.parent.empty();
+        if (update->replace.contains(row.name)) {
+            target.hotkey = row.combined ? 0 : row.hotkey;
+            target.enabled = row.enabled;
+            detach.insert(row.name);
+            present.insert(row.name);
+        } else {
+            // A previously skipped or deleted row stays personal on later
+            // checks. Only ask again on reset or if it was just moved.
+            if (prompt && (reset || !index || !previous.contains(row.name) || moved.contains(row.name))) {
+                update->conflicts.push_back({row.name,row.category,cvar_presets::ConflictValue(row),target.literal,linked});
+            }
+            skip.insert(row.name);
+        }
+    }
+    cvar_presets::Erase(&manual,detach);
+    std::erase_if(incoming,[&](const auto& row) {
+        return skip.contains(row.name) || (!reset && previous.contains(row.name) && !present.contains(row.name));
     });
+    cvar_presets::Layer layer{cvar_presets::alteria_id,update->target.Name(),std::move(incoming),true,update->target.Key()};
+    if (index && !update->replace_stack) layer.retained = std::move(stack[index].retained);
+    const bool stay = index && update->action != AlteriaAction::Select;
+    if (stay) stack[index] = std::move(layer);
+    else {
+        if (update->replace_stack) stack.resize(1);
+        else if (index) stack.erase(stack.begin()+index);
+        stack.push_back(std::move(layer));
+    }
+    const auto added = stay ? index : stack.size()-1;
+    if (prompt) {
+        if (reset || update->action == AlteriaAction::Select) present.clear();
+        cvar_presets::CollectConflicts(stack,added,&update->conflicts,present);
+    } else if (!migration) {
+        cvar_presets::ResolveConflicts(&stack,added,update->conflicts,update->replace);
+    }
+    return stack;
 }
 
 // Called with the editor lock held, even when the overlay is closed.
@@ -197,7 +234,36 @@ void ApplyPresetUpdate(const alteria::Snapshot& snapshot) {
     const bool checking = update.action == AlteriaAction::Check;
     const bool cache = update.action == AlteriaAction::Cache;
     AlteriaSource applied;
-    const bool selected = applied.Load(update.source);
+    const auto index = cvar_presets::Find(cvar_presets::saved,cvar_presets::alteria_id);
+    bool selected = applied.Load(update.source);
+    // Some early builds saved the controls but lost the source when another
+    // preset was added. Require one complete, unambiguous library match.
+    if ((cache || checking) && snapshot.library && !selected && update.source.empty() &&
+        cvar_presets::legacy_setup && !index) {
+        const auto& library = *snapshot.library;
+        std::map<std::string,const SharedCVar*,CVarNameLess> candidates;
+        for (const auto& row : cvar_presets::saved.front().rows)
+            if (CVarCategoryRoot(row.category) == "AlteriaX" || row.category == "AlteriaX streaming")
+                candidates.emplace(row.name,&row);
+        int matches = 0;
+        for (int i = 0; i < int(library.configs.size()); ++i) {
+            for (int m = 0; m < int(library.streaming.size()); ++m) {
+                if (candidates.empty() || candidates.size() != library.configs[i].size()+library.streaming[m].size()) continue;
+                const auto rows = AlteriaRows(library,i,m);
+                if (rows.size() == candidates.size() && std::all_of(rows.begin(),rows.end(),[&](const auto& row) {
+                    const auto it = candidates.find(row.name);
+                    return it != candidates.end() && MatchesAlteriaControl(*it->second,row);
+                })) {
+                    applied = {i,m,library.revision};
+                    ++matches;
+                }
+            }
+        }
+        if (matches == 1) {
+            selected = true;
+            update.target = applied;
+        }
+    }
     if (!snapshot.library || (checking && !snapshot.checked) || ((checking || cache) && !selected)) {
         update.Finish(snapshot.status);
         return;
@@ -218,32 +284,15 @@ void ApplyPresetUpdate(const alteria::Snapshot& snapshot) {
     std::vector<SharedCVar> before;
     if (baseline) before = AlteriaRows(*baseline, applied.tier, applied.memory);
     auto rows = migration ? before : AlteriaRows(library, update.target.tier, update.target.memory);
-    auto keep = AlteriaKeep(library, update.target.memory);
-    PlanAlteriaUpdate(before, &rows, &keep, &update, migration);
+    auto stack = PlanAlteriaUpdate(before,std::move(rows),&update,migration,library);
     if (update.answered < update.conflicts.size()) return;
-    const auto review = ReviewCVarImport(&rows, false, false, keep, &update.replace);
-    if (!review.CanApply(false)) {
-        update.Finish(review.error.empty() ? "Hotkey conflict. No preset changes made." : review.error);
-        return;
-    }
-    if (review.added || review.updated || !review.remove.empty()) {
-        // Detach approved children first, then promote an untouched member
-        // if the user explicitly replaced the leader of a linked group.
-        for (const auto& row : rows) if (row.destination < console_graphics_settings.size()) {
-            auto& saved = console_graphics_settings[row.destination];
-            if (update.replace.contains(saved.name)) saved.linked_to = SIZE_MAX;
-        }
-        for (const auto& row : rows) if (row.destination < console_graphics_settings.size()) {
-            const auto& saved = console_graphics_settings[row.destination];
-            if (saved.combined && update.replace.contains(saved.name)) DetachCVarGroupLeader(row.destination);
-        }
-        for (auto i : review.remove) std::erase(cvar_control_order, console_graphics_settings[i].name);
-        ImportCVarSetup(&rows, review);
-        SaveCVars();
-        cvar_pending = true;
-    }
-    if (!migration) {
-        SelectCurrentPreset(update.target.Key());
+    auto plan = cvar_presets::Plan(std::move(stack));
+    const auto& review = plan.review;
+    std::string error;
+    if (!migration || !review.error.empty() || review.added || review.updated || !review.remove.empty() ||
+        cvar_presets::legacy_setup || !index ||
+        (cvar_presets::saved[index].rows.empty() && !plan.stack[index].rows.empty())) {
+        if (!cvar_presets::Commit(&plan,&error)) { update.Finish(std::move(error)); return; }
         update.source = current_preset_key;
     }
     std::string result = cache ? snapshot.status : checking ?

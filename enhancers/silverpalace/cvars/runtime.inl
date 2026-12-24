@@ -10,6 +10,7 @@ std::atomic<const char*> runtime_status{"Waiting for ReShade"};
 engine::Dispatch dispatch;
 console::browser::Catalog cvar_browser;
 std::atomic<bool> cvar_pending{true};
+#include "categories.inl"
 bool lookup_ready = false;
 ULONGLONG next_lookup = 0;
 bool hook_installed = false, hook_attempted = false;
@@ -23,7 +24,7 @@ EngineSinks original_sinks = nullptr;
 void ConsoleTick() {
     const bool active = editor_enabled.load(std::memory_order_relaxed) && runtime_active.load(std::memory_order_relaxed);
     for (auto& entry : console_graphics_settings) {
-        const bool enabled = active && entry.enabled && !entry.removed;
+        const bool enabled = active && entry.enabled && !entry.removed && !cvar_categories::Paused(entry);
         if (entry.removed && !entry.owned) continue;
         if (entry.failed && !(entry.owned && !enabled) && !entry.refresh) continue;
         if (!entry.refresh && !entry.poll && (!entry.owned || enabled)) continue;
