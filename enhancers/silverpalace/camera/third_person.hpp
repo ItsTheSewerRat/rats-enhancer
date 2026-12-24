@@ -77,12 +77,15 @@ struct ThirdPerson : StateModifier {
             const auto last = sampled.load();
             return last && last <= now && now - last <= 500 && (!movement || (watch && last > started));
         }
+        int Current(uint64_t now) const {
+            return Fresh(now, true) ? std::max(0, mode.load()) : 0;
+        }
         int Select(uint64_t now, bool enabled) {
             if (enabled != watch.load()) {
                 started = now;
                 watch = enabled;
             }
-            return enabled && Fresh(now, true) ? std::max(0, mode.load()) : 0;
+            return enabled ? Current(now) : 0;
         }
     };
     struct Route {
@@ -90,7 +93,7 @@ struct ThirdPerson : StateModifier {
         int mode = Default;
         Settings custom;
         Settings Resolve(const Settings& base, bool base_enabled) const {
-            if (mode == Native) return {};
+            if (mode == Native) return base.Gameplay(false);
             if (mode != Custom) return base.Gameplay(base_enabled);
             auto cfg = custom;
             cfg.unlock_pitch = base.unlock_pitch;

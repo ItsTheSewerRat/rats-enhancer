@@ -833,9 +833,9 @@ local function update(name, controllerName, dt, shadows, mounted, sampled, input
     or state == states.Climbing or state == states.Fetching)
   local active = onFoot and not mounted
   local riding = state and (state == states.Riding or state == states.FlyingRiding or state == states.HorseRace)
-  -- Inspect and physics grab share Focus. Keep the view body while the
-  -- game owns facing and input, just as it does when riding.
-  local focus = state and state == states.Focus
+  -- Inspect, physics grab and the function wheel keep the player camera
+  -- while the game owns facing and input.
+  local focus = state and (state == states.Focus or state == states.RadialMenu)
   local result = 0
   if type(name) ~= "string" or not (onFoot or riding or focus) then
     -- Retain only the last verified rider during brief camera handoffs.
@@ -874,7 +874,8 @@ end
 
 -- Use the same character facade as the game’s gait and fight monitors.
 -- The regular run is a jog; Sprint is the fastest on-foot state.
-local function activity(state, states)
+local function activity(state, states, previous)
+  if state and state == states.RadialMenu then return previous or 0 end
   if not state or (state ~= states.BigWorld and state ~= states.DungeonNormal and state ~= states.Fighting) then return 0 end
   local manager = UE.USPGameSystemManager.Get(_SP.OwningGameInstance)
   local info = manager and manager:GetGameSystem(UE.USPCharacterInfoFacade.StaticClass())
@@ -885,6 +886,8 @@ local function activity(state, states)
   if gait == types.Walk then return 1 end
   if gait == types.Run then return 2 end
   if gait == types.Sprint then return 3 end
+  -- Keep the takeoff gait until landing. A real fight still takes priority.
+  if gait == types.Fall or gait == types.Float then return previous or 0 end
   return 0
 end
 
@@ -923,12 +926,12 @@ local function borders(enabled, state, states)
   end
   return held and 1 or 0
 end
-local function sample(flags)
+local function sample(flags, previous)
   local input = _SP.ModuleManager:GetSubModule("InputSystem")
   local state, states = input and input:GetCurrentInputState(), UE.ESPInputStateGroup
   local mode, bars = 0, 0
   if flags % 2 == 1 then
-    local ok, route = pcall(activity, state, states)
+    local ok, route = pcall(activity, state, states, previous)
     mode = ok and route or -1
   end
   if flags >= 2 or held then bars = borders(flags >= 2, state, states) end
@@ -936,11 +939,11 @@ local function sample(flags)
   return input, state
 end
 local function tick(_, dt)
-  local name, controllerName, shadows, mounted, flags = gameplay()
+  local name, controllerName, shadows, mounted, flags, previous = gameplay()
   -- Routing, cutscenes and the body must use the same frame's input.
   local sampled, input, state
   if flags and flags > 0 then
-    sampled, input, state = pcall(sample, flags)
+    sampled, input, state = pcall(sample, flags, previous)
     if not sampled then
       pcall(releaseCamera)
       gameplay(-1, -1)
