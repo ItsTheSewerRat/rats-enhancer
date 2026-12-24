@@ -118,6 +118,7 @@ void Draw(reshade::api::effect_runtime* runtime) {
         extensions.notice = theme_ui::Notice;
     }
     menu.Draw(runtime, pages, extensions, theme_ui::Navigate);
+    DrawAlteriaConflict();
 }
 // Observe the first device before the swap chain and effect runtime are ready.
 void InitDevice(reshade::api::device*) {
@@ -150,10 +151,8 @@ void Init(reshade::api::effect_runtime* runtime) {
         rats::config::Get(kConfigSection, "CVar.EditorEnabled", enabled);
         editor_enabled.store(enabled);
         LoadCVars();
-        for (auto& row : console_graphics_settings) alteria_controls::Upgrade(&row);
         LoadDialogueSettings();
         rats::config::Get(kConfigSection, auto_key, auto_presets);
-        alteria::Refresh(auto_presets);
         LoadUISettings();
         for (auto& feature : features) {
             rats::config::Get(kConfigSection, feature.shortcut_key.c_str(), feature.chord);
@@ -171,6 +170,7 @@ void Init(reshade::api::effect_runtime* runtime) {
         InitDevice(nullptr);
         char key[128]{}; size_t length = sizeof(key);
         if (rats::config::Get(kConfigSection, "Preset.Current", key, &length)) current_preset_key = key;
+        QueuePresetUpdate(auto_presets ? AlteriaAction::Check : AlteriaAction::Cache);
     }
     for (auto& entry : console_graphics_settings) entry.refresh = true;
     cvar_pending = true;
@@ -229,6 +229,7 @@ void Present(reshade::api::effect_runtime* runtime) {
         }
         if (!active_runtimes.empty()) sound_controls::Refresh();
         FlushShortcutSettings();
+        if (preset_update.Pending()) ApplyPresetUpdate(alteria::Read());
         for (size_t i = 0; i < 32 && runtime_log_index < runtime_log.size(); ++i)
             lines.push_back(std::move(runtime_log[runtime_log_index++]));
         if (runtime_log_index == runtime_log.size()) { runtime_log.clear(); runtime_log_index = 0; }

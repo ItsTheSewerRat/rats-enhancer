@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "../cvars/nub.hpp"
 #include "alteria.inl"
+#include "hdr_preset.inl"
 
 struct PersonalCVarPreset {std::string name,setup;};
 void StorePersonalPreset(size_t index,const PersonalCVarPreset* preset){
@@ -36,8 +37,8 @@ void DrawCVarPresets(std::string* message){
     checked=cvar_setup_revision;active="Custom";
     // Match by membership first so edits to values, switches and links retain the source name.
     std::vector<SharedCVar> rows;
-    auto classify=[&](const std::string& name,bool selected_source,const std::set<std::string>& keep={}){
-      const auto review=ReviewCVarImport(&rows,false,false,keep);
+    auto classify=[&](const std::string& name,bool selected_source){
+      const auto review=ReviewCVarImport(&rows,false,false);
       const auto match=ClassifyPreset(review,rows.size(),selected_source);
       if(match!=PresetMatch::Custom)active=name+(match==PresetMatch::Modified?" (modified)":"");
     };
@@ -56,10 +57,12 @@ void DrawCVarPresets(std::string* message){
       classify("Nub",current_preset_key=="builtin.nub");
     AlteriaSource source;
     if(source.Load(current_preset_key)){
-      if(classified && source.revision==classified->revision){
-        rows=AlteriaRows(*classified,source.tier,source.memory);
-        classify(source.Name(),true,AlteriaKeep(*classified,source.memory));
-      }else active=source.Name()+" / "+source.revision.substr(0,8);
+      active=source.Name();
+      if(const auto* baseline=snapshot.Baseline(source.revision)){
+        rows=AlteriaRows(*baseline,source.tier,source.memory);
+        const auto review=ReviewCVarImport(&rows,false,false);
+        if(review.added || review.updated)active+=" (modified)";
+      }
     }
   }
   std::string display=active;
@@ -69,8 +72,12 @@ void DrawCVarPresets(std::string* message){
   else for(const char* prefix:{"Custom / "})
     if(display.starts_with(prefix)){display=i18n::Tr(prefix)+display.substr(std::strlen(prefix));break;}
   if(modified)display+=i18n::Tr(" (modified)");
-  ImGui::Text(i18n::Tr("Current preset  %s"),display.c_str());
-  ImGui::SetItemTooltip(i18n::Tr("Value edits mark a preset modified. Adding or removing more than %d%% of its CVars (at least two allowed) makes it custom."),25);
+  const auto* help=current_preset_key.starts_with(alteria_prefix) ? "Personal controls are kept when this tier updates." : i18n::Tr("Value edits mark a preset modified. Adding or removing more than 25% of its CVars (at least two allowed) makes it custom.");
+  if(rats::ui::skin::current)theme_ui::Facts({{"Current preset",display.c_str(),help}});
+  else {
+    ImGui::Text(i18n::Tr("Current preset  %s"),display.c_str());
+    ImGui::SetItemTooltip("%s",help);
+  }
   static char name[96]{};
   static bool rename=false;
   const auto nextAction=[](const char* label){
@@ -101,7 +108,7 @@ void DrawCVarPresets(std::string* message){
     nextAction("Delete");
     if(rats::ui::skin::Button("Delete"))ImGui::OpenPopup("Delete CVar preset");
     ImGui::SetItemTooltip("%s",i18n::Tr("Delete"));
-    if(ImGui::BeginPopupModal(i18n::Label("Delete CVar preset"),nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
+    if(rats::ui::skin::BeginPopupModal(i18n::Label("Delete CVar preset"),nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
       ImGui::Text(i18n::Tr("Delete %s?"),personal[selected].name.c_str());
       if(rats::ui::skin::Button(i18n::Label("Delete"))){
         for(int slot=1;slot<=1;++slot){
@@ -135,8 +142,9 @@ void DrawCVarPresets(std::string* message){
   if(rats::ui::skin::Button("Nub preset") && ParseCVarSetup(kNubPreset,&cvar_dialog.pending,message,&cvar_dialog.layout))
     cvar_dialog.Open("Preset by Nub",true,-1,"builtin.nub");
   ImGui::SetItemTooltip("Review Nub's graphics and mouse settings, including depth of field.");
+  hdr_preset::Draw();
   DrawAlteria(snapshot);
-  if(ImGui::BeginPopupModal(i18n::Label("Name preset"),nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
+  if(rats::ui::skin::BeginPopupModal(i18n::Label("Name preset"),nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
     ImGui::InputText(i18n::Label("Name"),name,sizeof(name));
     std::string label=name;
     const auto start=label.find_first_not_of(" \t");
@@ -167,5 +175,5 @@ void DrawCVarPresets(std::string* message){
     ImGui::EndDisabled();ImGui::SameLine();if(rats::ui::skin::Button(i18n::Label("Cancel")))ImGui::CloseCurrentPopup();
     ImGui::EndPopup();
   }
-  DrawCVarReview(message);
+  DrawCVarReview(message,true);
 }
