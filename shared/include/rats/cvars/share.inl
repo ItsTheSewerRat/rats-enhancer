@@ -418,13 +418,13 @@ void DrawCVarReview(std::string* message,bool themed=false){
   if(themed) {
     ImGui::PushStyleColor(ImGuiCol_PopupBg,skin::current->panel);
     ImGui::PushStyleColor(ImGuiCol_Border,skin::current->rim);
-    ImGui::PushStyleColor(ImGuiCol_TableHeaderBg,ImVec4(.15f,.15f,.14f,1.f));
+    ImGui::PushStyleColor(ImGuiCol_TableHeaderBg,skin::Blend(skin::current->panel,skin::current->accent,.15f));
     ImGui::PushStyleColor(ImGuiCol_TableRowBgAlt,ImVec4(1.f,.96f,.86f,.05f));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,ImVec2(12,10));
     ImGui::PushStyleVar(ImGuiStyleVar_CellPadding,ImVec2(8,4));
   }
   auto& [pending,review,title,key,tier,append,overwrite,layout,import_layout,allow_sharing,preserve]=cvar_dialog;
-  if(ImGui::BeginPopupModal(i18n::Label("Review CVar setup"),nullptr,ImGuiWindowFlags_AlwaysAutoResize |
+  if(skin::BeginPopupModal(i18n::Label("Review CVar setup"),nullptr,ImGuiWindowFlags_AlwaysAutoResize |
       (themed?ImGuiWindowFlags_NoTitleBar:0))){
     const auto toggle=[themed](const char* label,bool* value){
       return themed?skin::SettingCheckbox(label,value):skin::Checkbox(label,value);

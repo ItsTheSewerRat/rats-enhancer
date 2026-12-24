@@ -138,11 +138,10 @@ bool DrawCVarDropdown(double* value,const std::vector<CVarOption>& options,bool 
   }
   return changed;
 }
-// Return whether a live read or edit needs the game-thread callback.
-bool DrawCVarEditor(const char* search) {
-  std::unique_lock lock(probe::callback_mutex);
+enum class CVarView { All, Saved, Commands, Presets };
+
+void DrawCVarCommands(std::string& message, bool sharing) {
   static char command[65536]{};
-  static std::string message;
   static std::vector<CVarDraft> drafts;
   static char category[256]="Custom",group_name[256]="Linked CVars";
   static std::string group_description;
@@ -173,9 +172,9 @@ bool DrawCVarEditor(const char* search) {
       ImGui::OpenPopup("Add CVars");
     }
   }
-  ImGui::SameLine();DrawCVarSharing(&message);
+  if(sharing){ImGui::SameLine();DrawCVarSharing(&message);}
   ImGui::SetNextWindowSize(ImVec2(760,0),ImGuiCond_Appearing);
-  if(ImGui::BeginPopupModal(i18n::Label("Add CVars"),nullptr,ImGuiWindowFlags_AlwaysAutoResize)) {
+  if(rats::ui::skin::BeginPopupModal(i18n::Label("Add CVars"),nullptr,ImGuiWindowFlags_AlwaysAutoResize)) {
     ImGui::InputText(i18n::Label("Category"),category,sizeof(category));
     ImGui::SetItemTooltip("%s",i18n::Tr("Use Category / Subcategory to nest controls."));
     const bool can_link=drafts.size()>1 && std::none_of(drafts.begin(),drafts.end(),[](const auto& d){return d.text;});
@@ -294,8 +293,19 @@ bool DrawCVarEditor(const char* search) {
     if(!message.empty())ImGui::TextWrapped(i18n::Tr("%s"),i18n::Tr(message.c_str()));
     ImGui::EndPopup();
   }
-  DrawCVarPresets(&message);
+}
+
+// Return whether a live read or edit needs the game-thread callback.
+bool DrawCVarEditor(const char* search, CVarView view=CVarView::All) {
+  std::unique_lock lock(probe::callback_mutex);
+  static std::string message;
+  if(view==CVarView::All || view==CVarView::Commands)DrawCVarCommands(message,view==CVarView::All);
+  if(view==CVarView::Presets)DrawCVarSharing(&message);
+  if(view==CVarView::All || view==CVarView::Presets)DrawCVarPresets(&message);
   if(!message.empty())ImGui::TextWrapped(i18n::Tr("%s"),i18n::Tr(message.c_str()));
+  if(view==CVarView::Commands || view==CVarView::Presets)
+    return std::any_of(console_graphics_settings.begin(),console_graphics_settings.end(),
+                       [](const auto& entry){return entry.refresh && (!entry.removed || entry.owned);});
 
   static char filter[128]{};
   ImGui::SetNextItemWidth(-1);
@@ -716,8 +726,12 @@ bool DrawCVarEditor(const char* search) {
       ImGui::Unindent(gutter);
       auto* draw=ImGui::GetWindowDrawList();
       const float x=origin.x-gutter*.5f;
-      const float y1=std::max(origin.y,draw->GetClipRectMin().y);
-      const float y2=std::min(ImGui::GetCursorScreenPos().y-style.ItemSpacing.y,draw->GetClipRectMax().y);
+      // Some ReShade adapters don't expose the draw list's clip stack.
+      const bool clipped=!draw->_ClipRectStack.empty();
+      const float top=clipped ? draw->GetClipRectMin().y : ImGui::GetWindowPos().y;
+      const float bottom=clipped ? draw->GetClipRectMax().y : top+ImGui::GetWindowHeight();
+      const float y1=std::max(origin.y,top);
+      const float y2=std::min(ImGui::GetCursorScreenPos().y-style.ItemSpacing.y,bottom);
       if(y2>y1){
         const auto* theme=rats::ui::skin::current;
         const auto color=theme?ImGui::GetColorU32(theme->accent):ImGui::GetColorU32(ImGuiCol_Text);

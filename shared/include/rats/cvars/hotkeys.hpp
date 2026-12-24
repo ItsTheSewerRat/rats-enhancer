@@ -89,10 +89,15 @@ public:
   template<class Runtime>
   Presses Pressed(Runtime* runtime) const {
     Presses pressed;
-    if (keys.empty() || runtime->is_key_down(VK_LWIN) || runtime->is_key_down(VK_RWIN)) return pressed;
-    const auto modifiers = Modifiers(runtime);
+    uint32_t modifiers = 0;
+    bool sampled = false;
     for (const auto key : keys) {
       if (!runtime->is_key_pressed(key)) continue;
+      if (!sampled) {
+        if (runtime->is_key_down(VK_LWIN) || runtime->is_key_down(VK_RWIN)) return pressed;
+        modifiers = Modifiers(runtime);
+        sampled = true;
+      }
       if (bound[key | modifiers]) {
         pressed.set(key | modifiers);
       } else if (bound[key]) {
