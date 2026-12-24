@@ -226,7 +226,11 @@ public static class CameraBridge {
         var pointer=type.DefineField("Original"+index,typeof(IntPtr),FieldAttributes.Public|FieldAttributes.Static);
         var il=entry.GetILGenerator();var forward=il.DefineLabel();
         foreach(int argument in args)il.Emit(OpCodes.Ldarg,(short)argument);
-        il.Emit(OpCodes.Call,guard);il.Emit(OpCodes.Brfalse,forward);il.Emit(OpCodes.Ldc_I4,rejected);il.Emit(OpCodes.Ret);
+        il.Emit(OpCodes.Call,guard);il.Emit(OpCodes.Brfalse,forward);
+        if(method.ReturnType==typeof(float))il.Emit(OpCodes.Ldc_R4,(float)rejected);
+        else if(method.ReturnType==typeof(double))il.Emit(OpCodes.Ldc_R8,(double)rejected);
+        else il.Emit(OpCodes.Ldc_I4,rejected);
+        il.Emit(OpCodes.Ret);
         il.MarkLabel(forward);for(short i=0;i<types.Length;++i)il.Emit(OpCodes.Ldarg,i);
         il.Emit(OpCodes.Ldsfld,pointer);il.Emit(OpCodes.Conv_I);
         il.EmitCalli(OpCodes.Calli,CallingConventions.Standard,method.ReturnType,types,null);il.Emit(OpCodes.Ret);
