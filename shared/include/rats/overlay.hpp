@@ -12,9 +12,27 @@
 
 namespace rats::ui {
 inline void StatusText(const char* text) {
+    if (skin::current && skin::current->decoration && skin::current->decoration->status)
+        return skin::current->decoration->status(text);
     ImGui::PushTextWrapPos(0.f);
     ImGui::TextDisabled("%s", text);
     ImGui::PopTextWrapPos();
+}
+
+inline void CopyOnClick(const char* label, const char* value, const char* help = nullptr) {
+    if (!ImGui::IsItemHovered()) return;
+    static ImGuiID copied = 0;
+    static double copied_until = 0;
+    const auto row = ImGui::GetID(label);
+    ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+    if (ImGui::IsItemClicked()) {
+        ImGui::SetClipboardText(value);
+        copied = row;
+        copied_until = ImGui::GetTime() + 1.5;
+    }
+    const char* hint = copied == row && ImGui::GetTime() < copied_until ? "Copied" : "Click to copy";
+    if (help) ImGui::SetTooltip("%s\n\n%s", help, hint);
+    else ImGui::SetTooltip("%s", hint);
 }
 
 struct Page {

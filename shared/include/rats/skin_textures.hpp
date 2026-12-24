@@ -51,6 +51,27 @@ struct Image {
     api::format format{};
     Match role{};
     std::vector<uint8_t> pixels;
+    // A white RGB mask is tinted by vertices. Its only variable channel is
+    // linear alpha, which is identical in SDR, scRGB, PQ and HLG.
+    bool white_mask = false;
+
+    uint64_t Fingerprint() const {
+        // Fingerprint packed bytes, never resource addresses or upload order.
+        uint64_t hash = 14695981039346656037ull ^ (uint64_t(width) << 32) ^
+            (height << 8) ^ static_cast<uint32_t>(format);
+        size_t i = 0;
+        for (; pixels.size() - i >= 8; i += 8) {
+            uint64_t word;
+            std::memcpy(&word, pixels.data() + i, sizeof(word));
+            hash = (hash ^ word) * 1099511628211ull;
+        }
+        if (i < pixels.size()) {
+            uint64_t word = 0;
+            std::memcpy(&word, pixels.data() + i, pixels.size() - i);
+            hash = (hash ^ word) * 1099511628211ull;
+        }
+        return hash;
+    }
 };
 using Images = std::vector<std::shared_ptr<const Image>>;
 using Matched = std::array<std::shared_ptr<const Image>, Count>;
@@ -79,14 +100,17 @@ class Uploads {
     std::mutex mutex_;
     Images images_;
     Bindings wanted_{};
+    bool has_bindings_ = false;
     Matched matched_{};
     std::array<bool, Count> ambiguous_{};
     Identify identify_ = nullptr;
     size_t bytes_ = 0;
     ULONGLONG until_ = 0;
     std::atomic_bool active_{false};
+    std::atomic_uint revision_{1};
 
     bool Missing(uint32_t w = 0, uint32_t h = 0) const {
+        if (!has_bindings_) return false;
         for (size_t i = 0; i < Count; ++i) {
             const auto& b = wanted_[i];
             if (!matched_[i] && b.Valid() && (!w || (b.width == int(w) && b.height == int(h)))) return true;
@@ -112,11 +136,12 @@ class Uploads {
         matched_ = {};
         ambiguous_ = {};
         for (const auto& image : images_) Select(image);
+        revision_.fetch_add(1,std::memory_order_release);
     }
     void Refresh() {
         const bool full = bytes_ >= budget || images_.size() >= 256;
         if (full || (until_ && GetTickCount64() >= until_)) until_ = 0;
-        active_ = !full && (identify_ || until_ || Missing());
+        active_.store(!full && (identify_ || until_ || Missing()),std::memory_order_relaxed);
     }
 public:
     struct State { Images images; bool searching; };
@@ -125,6 +150,9 @@ public:
         Refresh();
         return {images_, until_ != 0};
     }
+    // Overlay consumers can reuse their own GPU views until an upload,
+    // a better match or a binding change invalidates their selection.
+    unsigned Revision() const { return revision_.load(std::memory_order_acquire); }
     Matched Selected() {
         const std::lock_guard lock(mutex_);
         return matched_;
@@ -149,6 +177,7 @@ public:
     void Configure(const Bindings& bindings, bool search, bool clear = false, Identify identify = nullptr) {
         const std::lock_guard lock(mutex_);
         wanted_ = bindings;
+        has_bindings_ = std::any_of(bindings.begin(), bindings.end(), [](const Binding& b) { return b.Valid(); });
         identify_ = identify;
         until_ = search ? GetTickCount64() + 60000 : 0;
         if (clear) { images_.clear(); bytes_ = 0; }
@@ -160,8 +189,9 @@ public:
     // ReShade copy_buffer_to_texture observer. Never suppress the original copy.
     bool Copy(api::command_list* cmd, api::resource src, uint64_t offset, uint32_t w, uint32_t h,
               api::resource dst, uint32_t sub, const api::subresource_box* box) {
-        if (!Active() || sub || !box || box->left || box->top || box->front ||
-            box->right != w || box->bottom != h || box->back != 1 ||
+        // A null box denotes a complete subresource in the ReShade API.
+        if (!Active() || sub || (box && (box->left || box->top || box->front ||
+            box->right != w || box->bottom != h || box->back != 1)) ||
             cmd->get_device()->get_api() != api::device_api::d3d12) return false;
         try {
             Observe(reinterpret_cast<ID3D12Resource*>(src.handle), offset,
@@ -191,8 +221,9 @@ public:
         bool manual;
         {
             const std::lock_guard lock(mutex_);
-            Refresh();
-            if (!active_ || bytes_ + size > budget) return;
+            // Only a timed search can expire between cache changes.
+            if (until_) Refresh();
+            if (!Active() || bytes_ + size > budget) return;
             identify = identify_;
             manual = until_ || Missing(w, h);
         }
@@ -207,7 +238,15 @@ public:
         const auto buffer = src->GetDesc();
         D3D12_HEAP_PROPERTIES heap{};
         if (buffer.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER ||
-            FAILED(src->GetHeapProperties(&heap, nullptr)) || heap.Type != D3D12_HEAP_TYPE_UPLOAD) return;
+            FAILED(src->GetHeapProperties(&heap, nullptr))) return;
+        // Engines can place immutable uploads in CPU-visible custom or
+        // GPU upload heaps. Limit those reads to explicitly matched assets.
+        if (heap.Type != D3D12_HEAP_TYPE_UPLOAD) {
+            const bool mapped = heap.Type == D3D12_HEAP_TYPE_CUSTOM &&
+                (heap.CPUPageProperty == D3D12_CPU_PAGE_PROPERTY_WRITE_COMBINE ||
+                 heap.CPUPageProperty == D3D12_CPU_PAGE_PROPERTY_WRITE_BACK);
+            if (match.priority <= 1 || (!mapped && heap.Type != D3D12_HEAP_TYPE_GPU_UPLOAD)) return;
+        }
         // ReShade provides the placed footprint dimensions. Use the standard
         // D3D12 row alignment, exclude padding and check the final byte.
         constexpr auto mask = D3D12_TEXTURE_DATA_PITCH_ALIGNMENT - 1u;
@@ -222,27 +261,19 @@ public:
         for (size_t y = 0; y < size / pitch; ++y)
             std::memcpy(image->pixels.data() + y * pitch, static_cast<uint8_t*>(data) + offset + y * stride, pitch);
         src->Unmap(0, &written);
-        if (identify) image->role = identify(label, *image);
-        if (!manual && !image->role) return;
-        Remember(std::move(image));
+        Remember(std::move(image), identify, label);
     }
 
-    void Remember(std::shared_ptr<Image> image) {
-        // Fingerprint packed bytes, never resource addresses or upload order.
-        uint64_t id = 14695981039346656037ull ^ (uint64_t(image->width) << 32) ^
-            (image->height << 8) ^ static_cast<uint32_t>(image->format);
-        for (size_t i = 0; i < image->pixels.size(); i += 8) {
-            uint64_t word = 0;
-            std::memcpy(&word, image->pixels.data() + i, std::min<size_t>(8, image->pixels.size() - i));
-            id = (id ^ word) * 1099511628211ull;
-        }
+    void Remember(std::shared_ptr<Image> image, Identify identify = nullptr, std::string_view label = {}) {
+        image->id = image->Fingerprint();
+        if (identify) image->role = identify(label, *image);
+        const auto id = image->id;
         const std::lock_guard lock(mutex_);
         Refresh();
         if (!active_ || !id) return;
         if (!until_ && !(identify_ && image->role) && std::none_of(wanted_.begin(), wanted_.end(), [&](const Binding& b) {
             return b.id == id && b.width == int(image->width) && b.height == int(image->height);
         })) return;
-        image->id = id;
         for (auto& previous : images_) {
             if (previous->id != id) continue;
             // A second upload may have a label that was missing at first.
@@ -256,6 +287,7 @@ public:
         bytes_ += image->pixels.size();
         images_.push_back(std::move(image));
         Select(images_.back());
+        revision_.fetch_add(1,std::memory_order_release);
         Refresh();
     }
 };
@@ -265,6 +297,9 @@ public:
 struct __declspec(uuid("50a850d7-9e22-4bb3-9c7d-fef2d4f61ec4")) Views {
     struct Texture { api::resource resource{}; api::resource_view view{}; };
     std::unordered_map<uint64_t, Texture> textures;
+    std::vector<Sprite> layers;
+    std::array<Sprite,Count> sprites{};
+    unsigned sprite_revision = 0;
     bool reset = false;
     ArtworkColors colors;
     ULONGLONG next_check = 0;
@@ -297,7 +332,8 @@ struct __declspec(uuid("50a850d7-9e22-4bb3-9c7d-fef2d4f61ec4")) Views {
                                          static_cast<uint32_t>(image->pixels.size())}
                 : api::subresource_data{icon.bgra.data(), icon.size * 4, static_cast<uint32_t>(icon.bgra.size())};
             std::vector<uint16_t> encoded;
-            const auto format = colors.Prepare(image ? image->format : api::format::b8g8r8a8_unorm, data, encoded);
+            const auto format = image && image->white_mask ? image->format :
+                colors.Prepare(image ? image->format : api::format::b8g8r8a8_unorm, data, encoded);
             const api::resource_desc desc(image ? image->width : icon.size, image ? image->height : icon.size,
                 1, 1, format, 1, api::memory_heap::gpu_only, api::resource_usage::shader_resource | api::resource_usage::copy_dest);
             if (dev->create_resource(desc, &data, api::resource_usage::shader_resource, &texture.resource))
@@ -313,6 +349,9 @@ struct __declspec(uuid("50a850d7-9e22-4bb3-9c7d-fef2d4f61ec4")) Views {
             if (texture.resource.handle) runtime->get_device()->destroy_resource(texture.resource);
         }
         textures.clear();
+        layers.clear();
+        sprites = {};
+        sprite_revision = 0;
         reset = false;
     }
 };

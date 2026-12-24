@@ -161,6 +161,16 @@ public:
         }
         start = WindowGeometry()->VtxBuffer.Size;
         PanelColors(theme,[this](ImGuiCol index, ImVec4 color) { Set(index,color); });
+        // Menu bars, nested popup windows and keyboard focus use their own
+        // host colors, separate from the page's frames and checkboxes.
+        Set(ImGuiCol_MenuBarBg,theme.panel);
+        Set(ImGuiCol_TitleBg,theme.panel);
+        Set(ImGuiCol_TitleBgActive,Blend(theme.panel,theme.rim,.18f));
+        Set(ImGuiCol_TitleBgCollapsed,theme.panel);
+        Set(ImGuiCol_NavCursor,theme.accent);
+        Set(ImGuiCol_TextSelectedBg,Blend(theme.panel,theme.rim,.42f,.64f));
+        Set(ImGuiCol_SeparatorHovered,theme.rim);
+        Set(ImGuiCol_SeparatorActive,theme.accent);
         Set(ImGuiCol_CheckMark,theme.accent);
         Set(ImGuiCol_SliderGrab,theme.rim);
         Set(ImGuiCol_SliderGrabActive,theme.accent);

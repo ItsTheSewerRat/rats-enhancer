@@ -6,6 +6,12 @@
 namespace reshade::api { struct effect_runtime; }
 
 namespace rats::ui {
+// Borrowed for the duration of a custom overview draw.
+struct RuntimeOverview {
+    const char *api, *gpu, *driver, *windows_driver;
+    const char *dimensions, *format, *count, *color_space, *reshade_version;
+};
+
 // Row callbacks execute inside the relevant two-column table.
 struct SystemExtensions {
     const char* (*translate)(const char*) = nullptr;
@@ -18,6 +24,10 @@ struct SystemExtensions {
     const char* runtime_search = "";
     const char* after_runtime_search = "";
     const char* credit_search = "";
+    // Optional replacements for the runtime/component tables and the credits.
+    void (*overview)(const RuntimeOverview&) = nullptr;
+    void (*credits)(const char* byline) = nullptr;
+    void (*notice)(const char* heading, const char* body) = nullptr;
 };
 void CopyableRow(const char* label, const char* value, const char* help = nullptr);
 std::string LoadedVersion(HMODULE module);

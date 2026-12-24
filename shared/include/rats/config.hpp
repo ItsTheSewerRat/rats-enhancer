@@ -39,6 +39,10 @@ inline void Shutdown() {
     detail::Flush(true);
 }
 
+inline std::vector<std::string> EnhancerKeys(const char* section, std::string_view prefix) {
+    return detail::ini.Keys(section, prefix);
+}
+
 template<class... Args>
 bool Get(const char* section, const char* key, Args&&... args) {
     if (detail::enabled) return detail::ini.Get(section, key, std::forward<Args>(args)...);

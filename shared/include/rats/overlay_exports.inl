@@ -5,23 +5,23 @@
 #include <string_view>
 
 namespace rats::overlay {
+namespace detail {
+// The browser and the public export resolve exactly the same identifiers.
+inline SpriteV1 ResolveTexture(const AssetsV1& assets, const ui::skin::Skin* theme, std::string_view key) {
+    for (const auto& entry : textures)
+        if (entry.name == key && assets.*entry.sprite) return assets.*entry.sprite;
+    if (theme && theme->atlas_region)
+        if (const auto art = theme->atlas_region(theme->panorama.texture,key)) return ui::skin::ExportSprite(art);
+    if (theme && theme->named_sprite) return ui::skin::ExportSprite(theme->named_sprite(*theme,key));
+    return {};
+}
+}
+
 extern "C" __declspec(dllexport) uint64_t RatsTextureV1(
     reshade::api::effect_runtime* runtime, const char* name, float* region) {
     const auto* assets = UseAssets(runtime, None);
     if (!assets || !name) return 0;
-    const std::string_view key(name);
-    SpriteV1 sprite{};
-    for (const auto& entry : detail::textures) {
-        if (entry.name == key) {
-            sprite = assets->*entry.sprite;
-            break;
-        }
-    }
-    if (!sprite) {
-        const auto* theme = ui::skin::HostPanels::PublishedTheme(runtime);
-        if (theme && theme->atlas_region)
-            sprite = ui::skin::ExportSprite(theme->atlas_region(theme->panorama.texture,key));
-    }
+    const auto sprite = detail::ResolveTexture(*assets,ui::skin::HostPanels::PublishedTheme(runtime),name);
     if (sprite && region) {
         region[0] = sprite.u0;
         region[1] = sprite.v0;
@@ -136,6 +136,13 @@ inline constexpr Drawing drawings[] = {
     {"input","",skin::Count,skin::Glyph::Input}
 };
 
+inline bool Paint(std::string_view key, ImVec2 p, ImVec2 size) {
+    for (const auto& entry : drawings)
+        if (key == entry.name) return entry.Paint(p,size);
+    const auto* decoration = skin::current->decoration;
+    return decoration && decoration->paint && decoration->paint(key,p,size);
+}
+
 inline int Combo(const char* id, float width, int* selected, const char* const* items, int count) {
     if (!id || !selected || !items || count <= 0 || *selected < -1 || *selected >= count) return -1;
     for (int i = 0; i < count; ++i) if (!items[i]) return -1;
@@ -157,15 +164,10 @@ extern "C" __declspec(dllexport) bool RatsPaintV1(reshade::api::effect_runtime* 
     const char* name, float x, float y, float width, float height) {
     const auto* theme = detail::skin::HostPanels::PublishedTheme(runtime);
     if (!theme || !name || !(width > 0 && height > 0)) return false;
-    const std::string_view key(name);
-    for (const auto& entry : detail::drawings) {
-        if (key != entry.name) continue;
-        detail::skin::Scope scope(theme);
-        if (!entry.Paint({x,y},{width,height})) return false;
-        UseAssets(runtime,Controls);
-        return true;
-    }
-    return false;
+    detail::skin::Scope scope(theme);
+    if (!detail::Paint(name,{x,y},{width,height})) return false;
+    UseAssets(runtime,Controls);
+    return true;
 }
 
 extern "C" __declspec(dllexport) int RatsComboV1(reshade::api::effect_runtime* runtime,

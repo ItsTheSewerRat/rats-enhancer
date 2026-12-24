@@ -140,23 +140,33 @@ int wmain(int argc, wchar_t** argv) {
         return {};
     };
     cache.Configure({}, false, true, classify);
+    auto revision = cache.Revision();
     assert(SUCCEEDED(dst->SetName(L"Unrelated")));
     cache.Observe(src.Get(), 512, dst.Get(), 32, 16);
-    assert(cache.Snapshot().images.empty());
+    assert(cache.Snapshot().images.empty() && cache.Revision() == revision);
     assert(SUCCEEDED(dst->SetName(L"Candidate")));
     cache.Observe(src.Get(), 512, dst.Get(), 32, 16);
     assert(cache.Selected()[Track] && cache.Selected()[Track]->role.priority == 1);
+    assert(cache.Revision() != revision);
+    revision = cache.Revision();
+    cache.Observe(src.Get(), 512, dst.Get(), 32, 16);
+    assert(cache.Revision() == revision);
     static_cast<uint8_t*>(memory)[512] = 9;
     cache.Observe(src.Get(), 512, dst.Get(), 32, 16);
     assert(!cache.Selected()[Track]); // Two different anonymous candidates.
+    assert(cache.Revision() != revision);
+    revision = cache.Revision();
     assert(SUCCEEDED(dst->SetName(L"TestTrack")));
     cache.Observe(src.Get(), 512, dst.Get(), 32, 16);
     assert(cache.Selected()[Track] && cache.Selected()[Track]->role.priority == 100);
     assert(cache.Snapshot().images.size() == 2);
+    assert(cache.Revision() != revision);
+    revision = cache.Revision();
     desc.MipLevels = 3;
     assert(SUCCEEDED(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
         D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(dst.ReleaseAndGetAddressOf()))));
     cache.Configure({}, false, true, classify);
+    assert(cache.Revision() != revision && !cache.Selected()[Track]);
     assert(SUCCEEDED(dst->SetName(L"Candidate")));
     cache.Observe(src.Get(), 512, dst.Get(), 32, 16);
     assert(cache.Snapshot().images.empty());

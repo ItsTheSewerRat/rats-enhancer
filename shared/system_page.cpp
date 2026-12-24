@@ -148,28 +148,15 @@ skin::OverlayOutput skin::ReadOverlayOutput(api::effect_runtime* runtime) {
 }
 
 void CopyableRow(const char* label, const char* value, const char* help) {
-    static ImGuiID copied = 0;
-    static double copied_until = 0;
-    const auto row = ImGui::GetID(label);
     ImGui::TableNextRow();
     for (const char* text : {label, value}) {
         ImGui::TableNextColumn();
         ImGui::TextWrapped("%s", text);
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-            if (ImGui::IsItemClicked()) {
-                ImGui::SetClipboardText(value);
-                copied = row;
-                copied_until = ImGui::GetTime() + 1.5;
-            }
-            const char* hint = copied == row && ImGui::GetTime() < copied_until ? "Copied" : "Click to copy";
-            if (help) ImGui::SetTooltip("%s\n\n%s", help, hint);
-            else ImGui::SetTooltip("%s", hint);
-        }
+        CopyOnClick(label, value, help);
     }
 }
 
-static void draw_runtime(api::effect_runtime* runtime, const SystemExtensions& extra) {
+static void draw_runtime(api::effect_runtime* runtime, const SystemExtensions& extra, const char* reshade_version) {
     if (!runtime || !runtime->get_device()) {
         ImGui::TextDisabled("Runtime information unavailable");
         return;
@@ -188,25 +175,34 @@ static void draw_runtime(api::effect_runtime* runtime, const SystemExtensions& e
         info = it->second;
     }
 
-    if (!ImGui::BeginTable("runtime", 2, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_NoSavedSettings)) return;
-    ImGui::TableSetupColumn("Property", ImGuiTableColumnFlags_WidthStretch, .55f);
-    ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch, .45f);
-    const auto tr = [&](const char* text) { return extra.translate ? extra.translate(text) : text; };
-    CopyableRow(tr("Graphics API"), api_name(runtime->get_device()->get_api()));
-    CopyableRow(tr("GPU"), info.gpu[0] ? info.gpu : "Unavailable");
-    if (!info.vendor_driver.empty() && info.vendor_driver.find("Unavailable") == std::string::npos)
-        CopyableRow(tr("GPU Driver"), info.vendor_driver.c_str());
-    CopyableRow(tr("Windows GPU driver"), info.driver[0] ? info.driver : "Unavailable");
     uint32_t width = 0, height = 0;
     runtime->get_screenshot_width_and_height(&width, &height);
     char dimensions[32];
     std::snprintf(dimensions, sizeof(dimensions), "%u x %u", width, height);
-    CopyableRow(tr("Backbuffer size"), width && height ? dimensions : "Unavailable");
     const auto count = runtime->get_back_buffer_count();
     const auto buffer = count ? runtime->get_current_back_buffer() : api::resource{};
-    CopyableRow(tr("Backbuffer format"), buffer.handle ? format_name(runtime->get_device()->get_resource_desc(buffer).texture.format).c_str() : "Unavailable");
-    CopyableRow(tr("Backbuffer count"), std::to_string(count).c_str());
-    CopyableRow(tr("Output color space"), color_space_name(info.color_space));
+    const auto format = buffer.handle ? format_name(runtime->get_device()->get_resource_desc(buffer).texture.format) : "Unavailable";
+    const auto buffers = std::to_string(count);
+    const RuntimeOverview data{
+        api_name(runtime->get_device()->get_api()), info.gpu[0] ? info.gpu : "Unavailable",
+        !info.vendor_driver.empty() && info.vendor_driver.find("Unavailable") == std::string::npos ? info.vendor_driver.c_str() : nullptr,
+        info.driver[0] ? info.driver : "Unavailable", width && height ? dimensions : "Unavailable",
+        format.c_str(), buffers.c_str(), color_space_name(info.color_space), reshade_version
+    };
+    if (extra.overview) return extra.overview(data);
+
+    if (!ImGui::BeginTable("runtime", 2, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_NoSavedSettings)) return;
+    ImGui::TableSetupColumn("Property", ImGuiTableColumnFlags_WidthStretch, .55f);
+    ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch, .45f);
+    const auto tr = [&](const char* text) { return extra.translate ? extra.translate(text) : text; };
+    CopyableRow(tr("Graphics API"), data.api);
+    CopyableRow(tr("GPU"), data.gpu);
+    if (data.driver) CopyableRow(tr("GPU Driver"), data.driver);
+    CopyableRow(tr("Windows GPU driver"), data.windows_driver);
+    CopyableRow(tr("Backbuffer size"), data.dimensions);
+    CopyableRow(tr("Backbuffer format"), data.format);
+    CopyableRow(tr("Backbuffer count"), data.count);
+    CopyableRow(tr("Output color space"), data.color_space);
 
     if (extra.runtime_rows) extra.runtime_rows(runtime);
     ImGui::EndTable();
@@ -235,14 +231,13 @@ std::string LoadedVersion(HMODULE module) {
          + std::to_string(LOWORD(version.dwFileVersionLS));
 }
 
-static void draw_components(const SystemExtensions& extra) {
+static void draw_components(const SystemExtensions& extra, const char* reshade_version) {
     if (!ImGui::BeginTable("modules", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_NoSavedSettings)) return;
     ImGui::TableSetupColumn(extra.translate ? extra.translate("Component") : "Component", ImGuiTableColumnFlags_WidthStretch, .55f);
     ImGui::TableSetupColumn(extra.translate ? extra.translate("Version") : "Version", ImGuiTableColumnFlags_WidthStretch, .45f);
     ImGui::TableHeadersRow();
-    static const std::string reshade_version = LoadedVersion(reshade::internal::get_reshade_module_handle());
     CopyableRow(rats::addon::name, rats::addon::version);
-    CopyableRow("ReShade", reshade_version.c_str());
+    CopyableRow("ReShade", reshade_version);
     if (extra.component_rows) extra.component_rows();
     ImGui::EndTable();
 }
@@ -261,7 +256,7 @@ static void draw_links(const SystemExtensions& extra) {
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 5.f);
     ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.f);
     for (int first = 0; first < 5;) {
-        const int count = std::min(3, 5 - first);
+        const int count = std::min(extra.overview ? std::clamp(int(available / (10.f * ImGui::GetFontSize())), 1, 5) : 3, 5 - first);
         const float width = std::max(1.f, (available - gap * (count - 1)) / count);
         for (int i = 0; i < count; ++i) {
             if (i) ImGui::SameLine();
@@ -290,26 +285,31 @@ bool SystemPage(api::effect_runtime* runtime, const char* search, const SystemEx
     const bool links = match("Links Discord GitHub More Mods Ko-fi Rat ShortFuse Support", search);
     if (system) {
         rats::ui::skin::SeparatorText(tr("Runtime Information"));
-        draw_runtime(runtime, extra);
-        draw_components(extra);
+        static const std::string reshade_version = LoadedVersion(reshade::internal::get_reshade_module_handle());
+        draw_runtime(runtime, extra, reshade_version.c_str());
+        if (!extra.overview || !runtime || !runtime->get_device()) draw_components(extra, reshade_version.c_str());
     }
     const bool after_runtime = extra.after_runtime && match(extra.after_runtime_search, search);
     if (after_runtime) extra.after_runtime();
     if (about) {
         rats::ui::skin::SeparatorText(tr("About"));
         static const std::string byline = std::string(addon::name) + " by " + addon::author;
-        ImGui::TextWrapped("%s", tr(byline.c_str()));
-        rats::ui::skin::SeparatorText(tr("Credits & thanks"));
-        if (ImGui::BeginTable("credits", 2, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg | ImGuiTableFlags_NoSavedSettings)) {
-            ImGui::TableSetupColumn("Contributor", ImGuiTableColumnFlags_WidthStretch, .55f);
-            ImGui::TableSetupColumn("Contribution", ImGuiTableColumnFlags_WidthStretch, .45f);
-            CopyableRow("ShortFuse", "RenoDX");
-            if (extra.credit_rows) extra.credit_rows();
-            ImGui::EndTable();
+        if (extra.credits) extra.credits(tr(byline.c_str()));
+        else {
+            ImGui::TextWrapped("%s", tr(byline.c_str()));
+            rats::ui::skin::SeparatorText(tr("Credits & thanks"));
+            if (ImGui::BeginTable("credits", 2, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg | ImGuiTableFlags_NoSavedSettings)) {
+                ImGui::TableSetupColumn("Contributor", ImGuiTableColumnFlags_WidthStretch, .55f);
+                ImGui::TableSetupColumn("Contribution", ImGuiTableColumnFlags_WidthStretch, .45f);
+                CopyableRow("ShortFuse", "RenoDX");
+                if (extra.credit_rows) extra.credit_rows();
+                ImGui::EndTable();
+            }
+            ImGui::Spacing();
+            ImGui::Separator();
         }
-        ImGui::Spacing();
-        ImGui::Separator();
-        rats::ui::About(tr("Account risk"), tr(risk_text));
+        if (extra.notice) extra.notice(tr("Account risk"), tr(risk_text));
+        else rats::ui::About(tr("Account risk"), tr(risk_text));
         if (extra.after_about) extra.after_about();
     }
     if (links) {

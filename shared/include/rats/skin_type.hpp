@@ -18,6 +18,7 @@ struct DisplayType {
         atlas.height = height;
         atlas.pitch = width*4;
         atlas.format = api::format::b8g8r8a8_unorm;
+        atlas.white_mask = true;
         atlas.pixels.resize(width*height*4);
         BITMAPINFO info{};
         info.bmiHeader = {sizeof(BITMAPINFOHEADER), width, -height, 1, 32, BI_RGB, 0, 0, 0, 0, 0};
