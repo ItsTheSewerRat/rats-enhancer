@@ -18,13 +18,14 @@ internal sealed class WindowedResolutions {
     readonly Type manager,point;
     readonly FieldInfo list,scroll,confirm,selected,x,y;
     readonly MethodInfo get,current,set,request,create,unselect,callback,text,select,close,reset;
-    readonly MethodInfo setMode,getToggle,forceToggle,notifySettings;
+    readonly MethodInfo applyResolution,setMode,getToggle,forceToggle,notifySettings;
     readonly PropertyInfo settingsController;
     readonly object windowMode,checkedState;
     object last;
     Session session;
     ResolutionGuard guard;
     ResolutionLabel label;
+    Func<object> settingsPage;
     bool enabled,configured;
     Size extra,requested,previous,preferred;
     readonly Func<bool> loadingApplied;
@@ -33,7 +34,7 @@ internal sealed class WindowedResolutions {
     internal int Selection=>preferred.Valid ? (preferred.width<<16)|preferred.height : 0;
     int requestedAt;
     HashSet<Size> nativeSizes;
-    bool retryReturn;
+    bool retryReturn,staged;
     Action<bool> completed;
     InputDialog dialog;
     Session editor;
@@ -117,6 +118,7 @@ internal sealed class WindowedResolutions {
         set=user.GetMethod("SetScreenResolution",Instance,null,new[]{point},null);
         request=point.Assembly.GetType("UnrealEngine.UKuroStaticLibrary",true)
             .GetMethod("SetConsoleVariableWithCurrentPriority_String",Static,null,new[]{typeof(string),typeof(string)},null);
+        applyResolution=user.GetMethod("ApplyResolutionSettings",Instance,null,new[]{typeof(bool)},null);
         var mode=point.Assembly.GetType("UnrealEngine.EWindowMode",true);
         windowMode=Enum.Parse(mode,"Windowed");
         setMode=user.GetMethod("SetFullscreenMode",Instance,null,new[]{mode},null);
@@ -138,8 +140,7 @@ internal sealed class WindowedResolutions {
             unselect==null || text==null || callback==null)throw new MissingMethodException();
     }
 
-    // Use the same live size as MenuScrollSettingButtonItem's viewport path.
-    // GetScreenResolution is the pending/saved setting, which can lag behind.
+    // The viewport signals that the game world is ready for startup handoff.
     static Func<Size> BindViewport(Assembly game,Assembly engine) {
         var world=game.GetType("GlobalData",true).GetProperty("World",Static);
         var dimensions=engine.GetType("UnrealEngine.UWidgetLayoutLibrary",true)
@@ -155,10 +156,16 @@ internal sealed class WindowedResolutions {
                 E.Block(E.Assign(size,E.Call(dimensions,context)),pixels)))).Compile();
     }
 
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr window);
+
+    // Unreal can publish the requested viewport before Windows resizes the client.
     Size DisplayedSize() {
-        if(viewport==null)return gameWindow!=IntPtr.Zero && GetClientRect(gameWindow,out var r)
-            ?new Size(r.right-r.left,r.bottom-r.top):default;
-        try { return viewport(); } catch { return default; }
+        if(gameWindow==IntPtr.Zero || IsIconic(gameWindow) || !GetClientRect(gameWindow,out var r))return default;
+        return new Size(r.right-r.left,r.bottom-r.top);
+    }
+
+    bool ViewportReady() {
+        try { return viewport==null || viewport().Valid; } catch { return false; }
     }
 
     // Request Windows modes only once the game has populated a new list.
@@ -205,7 +212,7 @@ internal sealed class WindowedResolutions {
         if(requested.Valid)CheckResize();
         if(restorePending && !requested.Valid && window!=IntPtr.Zero && editor==null && target==null) {
             var actual=DisplayedSize();
-            if(actual.Valid) {
+            if(actual.Valid && ViewportReady()) {
                 restorePending=false;
                 if(FitsDisplay(preferred)) {
                     var stored=Read(current.Invoke(get.Invoke(null,null),null));
@@ -221,7 +228,7 @@ internal sealed class WindowedResolutions {
         // the player opens the picker. Never compete with manual selection.
         if(!restorePending || target!=null)StartupResolution.Finish();
         // The parent can be visible again while the closing picker is still registered.
-        try { (label??=new ResolutionLabel(this)).Refresh(target); } catch {}
+        try { (label??=new ResolutionLabel(this)).Refresh(); } catch {}
         if(target==null)return false;
         if(ReferenceEquals(target,last)) {
             session?.RefreshSelection();
@@ -238,6 +245,24 @@ internal sealed class WindowedResolutions {
         return false;
     }
 
+    // Login and gameplay register the same settings prefab under different names.
+    // Share the lookup, never the page instance, across the label and input dialog.
+    Func<object> SettingsReader(Type page) {
+        if(settingsPage!=null)return settingsPage;
+        var gameplay=UiExtras.ViewReader(manager,page,"MenuView");
+        var names=manager.GetMethod("GetViewByName",Instance).GetParameters()[0].ParameterType;
+        var login=names.GetField("MenuViewPopView",Static)!=null
+            ?UiExtras.ViewReader(manager,page,"MenuViewPopView"):null;
+        var closing=Field(page,"IsClosing");
+        settingsPage=()=>{
+            var current=login?.Invoke();
+            if(current!=null && !(bool)closing.GetValue(current))return current;
+            current=gameplay();
+            return current!=null && !(bool)closing.GetValue(current)?current:null;
+        };
+        return settingsPage;
+    }
+
     // WuWa rebuilds the caption from a fullscreen ID. Windowed sizes can
     // have no such ID. Only touch the currently bound, visible resolution row.
     sealed class ResolutionLabel {
@@ -248,8 +273,6 @@ internal sealed class WindowedResolutions {
         readonly PropertyInfo function;
         readonly object resolution;
         readonly MethodInfo getText,read,write,visible;
-        readonly FieldInfo parameters;
-        WeakReference source;
         Size previous;
         string caption;
 
@@ -259,7 +282,6 @@ internal sealed class WindowedResolutions {
             var page=assembly.GetType("CSharpScript.Game.Module.Menu.MenuView");
             button=assembly.GetType("CSharpScript.Game.Module.Menu.Views.MenuScrollSettingButtonItem");
             if(page==null || button==null)return;
-            parameters=Field(ui.list.DeclaringType,"MenuChangeParam");
             visible=button.GetMethod("IsUiActiveInHierarchy",Instance,null,Type.EmptyTypes,null);
             scroll=Field(page,"ScrollView");
             map=Field(scroll.FieldType,"ScrollItemMap");
@@ -273,7 +295,7 @@ internal sealed class WindowedResolutions {
             read=getText.ReturnType.GetMethod("GetText",Instance,null,Type.EmptyTypes,null);
             write=getText.ReturnType.GetMethod("SetText",Instance,null,new[]{typeof(string),typeof(bool)},null);
             if(read?.ReturnType==typeof(string) && write!=null)
-                menu=UiExtras.ViewReader(ui.manager,page,"MenuView");
+                menu=ui.SettingsReader(page);
         }
 
         bool UpdateRow(object row) {
@@ -294,26 +316,15 @@ internal sealed class WindowedResolutions {
             return true;
         }
 
-        internal void Refresh(object picker) {
-            if(menu==null)return;
-            // Keep a weak link to the button that opened the list. Never invoke
-            // its save callback with a synthetic resolution ID.
-            if(picker!=null && !ReferenceEquals(picker,ui.last) &&
-               parameters.GetValue(picker) is IReadOnlyList<object> args && args.Count>1 &&
-               args[1] is Action<int,float> change && button.IsInstanceOfType(change.Target))
-                source=new WeakReference(change.Target);
-            if(source!=null && UpdateRow(source.Target))return;
-            var page=menu();
+        internal void Refresh() {
+            // A recycled row can still say it is active after a new menu opens.
+            // Resolve through the current page's small set of instantiated rows.
+            var page=menu?.Invoke();
             if(page==null)return;
             var layout=scroll.GetValue(page);
             if(layout==null || !(map.GetValue(layout) is IDictionary rows))return;
-            foreach(var container in rows.Values) {
-                if(container==null)continue;
-                var row=item.GetValue(container);
-                if(!UpdateRow(row))continue;
-                source=new WeakReference(row);
-                return;
-            }
+            foreach(var container in rows.Values)
+                if(container!=null && UpdateRow(item.GetValue(container)))return;
         }
     }
 
@@ -402,8 +413,14 @@ internal sealed class WindowedResolutions {
         }
     }
 
-    // r.SetRes queues a resize. GetScreenResolution is a setting, not proof
-    // of the result. Publish the size only after the viewport acknowledges it.
+    void SetSize(object settings,Size size) {
+        var value=Activator.CreateInstance(point);
+        x.SetValue(value,size.width);y.SetValue(value,size.height);
+        set.Invoke(settings,new[]{value});
+    }
+
+    // Keep the startup path separate. For a picker choice apply only the
+    // resolution, without reapplying unrelated game settings or command-line flags.
     bool Request(Size size,Action<bool> done) {
         if(requested.Valid || !enabled || !size.Valid || !windowed() || !FitsDisplay(size))return false;
         var settings=get.Invoke(null,null);
@@ -417,7 +434,11 @@ internal sealed class WindowedResolutions {
         if(done!=null)verifyAt=null;
         try {
             setMode.Invoke(settings,new[]{windowMode});
-            request.Invoke(null,new object[]{"r.SetRes",size.ToString()+"w"});
+            staged=done!=null && applyResolution?.ReturnType==typeof(void);
+            if(staged) {
+                SetSize(settings,size);
+                applyResolution.Invoke(settings,new object[]{false});
+            } else request.Invoke(null,new object[]{"r.SetRes",size.ToString()+"w"});
             return true;
         } catch {
             completed=null;
@@ -448,11 +469,8 @@ internal sealed class WindowedResolutions {
             // Do not undo a later, unrelated change made by the game.
             if(!stored.Same(previous) && !stored.Same(requested) && !stored.Same(actual)
                 && !(completed==null && nativeSizes.Contains(stored)))return;
-            if(!stored.Same(actual)) {
-                var value=Activator.CreateInstance(point);
-                x.SetValue(value,actual.width);y.SetValue(value,actual.height);
-                set.Invoke(settings,new[]{value});
-            }
+            if(!stored.Same(actual))SetSize(settings,actual);
+            staged=false;
             // Windows can clamp to another unlisted size. Protect its real
             // dimensions from the -1 writeback without accepting the request.
             extra=nativeSizes.Contains(actual)?default:actual;
@@ -464,7 +482,7 @@ internal sealed class WindowedResolutions {
             }
             // A resize notification can precede SetScreenResolution. Ask the game
             // to reconcile verified stock modes using its own index on the next tick.
-            if(ok && !extra.Valid && !stored.Same(actual) && notifySettings?.ReturnType==typeof(void)) {
+            if(ok && !extra.Valid && (!stored.Same(actual) || !previous.Same(actual)) && notifySettings?.ReturnType==typeof(void)) {
                 var controller=settingsController?.GetValue(null);
                 if(controller!=null)notifySettings.Invoke(controller,null);
             }
@@ -474,7 +492,15 @@ internal sealed class WindowedResolutions {
     void Finish(bool ok) {
         var done=completed;
         completed=null;
+        var pending=requested;
         requested=default;
+        if(staged) {
+            staged=false;
+            try {
+                var settings=get.Invoke(null,null);
+                if(previous.Valid && Read(current.Invoke(settings,null)).Same(pending))SetSize(settings,previous);
+            } catch {ok=false;}
+        }
         try {
             if(extra.Valid)guard.Protect(extra);
             else guard?.Restore();
@@ -485,13 +511,14 @@ internal sealed class WindowedResolutions {
     // Resolve these once, and only inspect the input view while our dialog is open.
     sealed class InputDialog {
         internal readonly Func<object> view,menu;
-        internal readonly FieldInfo input,menuData,closing;
+        internal readonly FieldInfo input,menuData;
         internal readonly PropertyInfo tab,shown,device,task;
         internal readonly MethodInfo cancel,resolve,abort;
         internal readonly object info,success,error,invalid;
         internal readonly Type source;
 
-        internal InputDialog(Type manager,Type result) {
+        internal InputDialog(WindowedResolutions ui,Type result) {
+            var manager=ui.manager;
             var game=manager.Assembly;
             var panel=game.GetType("CSharpScript.Game.Module.Common.InputView.View.CommonSingleInputView",true);
             view=UiExtras.ViewReader(manager,panel,"CommonSingleInputView");
@@ -499,9 +526,8 @@ internal sealed class WindowedResolutions {
             shown=panel.GetProperty("IsShowOrShowing",Instance);
             cancel=panel.BaseType.GetMethod("CancelClick",Instance,null,Type.EmptyTypes,null);
             var page=game.GetType("CSharpScript.Game.Module.Menu.MenuView",true);
-            menu=UiExtras.ViewReader(manager,page,"MenuView");
+            menu=ui.SettingsReader(page);
             menuData=Field(page,"MenuViewData");
-            closing=Field(page,"IsClosing");
             tab=menuData.FieldType.GetProperty("MenuViewDataCurMainType",Instance);
             var core=Type.GetType("CSharpScript.Core.Common.Info, Aki.Core",true);
             info=core.GetProperty("Instance",Static).GetValue(null);
@@ -698,7 +724,7 @@ internal sealed class WindowedResolutions {
                 if(manager==null || data==null)return;
                 var dialog=ui.dialog;
                 page=dialog.menu();
-                if(page==null || (bool)dialog.closing.GetValue(page))return;
+                if(page==null)return;
                 tab=dialog.CurrentTab(page);
                 device=dialog.device.GetValue(dialog.info);
                 var open=ui.manager.GetMethod("OpenView",Instance);
@@ -725,7 +751,7 @@ internal sealed class WindowedResolutions {
                 panel=dialog.view();
                 owns=panel!=null && ReferenceEquals(dialog.input.GetValue(panel),data) && (bool)dialog.shown.GetValue(panel);
                 if(ui.enabled && generation==ui.generation && (picker==null || ReferenceEquals(picker,owner)) &&
-                   ReferenceEquals(page,dialog.menu()) && !(bool)dialog.closing.GetValue(page) &&
+                   ReferenceEquals(page,dialog.menu()) &&
                    Equals(tab,dialog.CurrentTab(page)) && Equals(device,dialog.device.GetValue(dialog.info)) && ui.windowed()) {
                     if(owns){openedAt=0;return true;}
                     // OpenView finishes asynchronously. Never accept input during this interval.
@@ -776,7 +802,7 @@ internal sealed class WindowedResolutions {
                 type.GetProperty("IsCheckNone").SetValue(input,true);
                 var property=type.GetProperty("ConfirmFunc");
                 var task=property.PropertyType.GetMethod("Invoke").ReturnType;
-                ui.dialog??=new InputDialog(ui.manager,task);
+                ui.dialog??=new InputDialog(ui,task);
                 var value=E.Parameter(typeof(string));
                 var submit=E.Call(E.Constant(this),typeof(Session).GetMethod(nameof(Submit),Instance),value);
                 property.SetValue(input,E.Lambda(property.PropertyType,E.Convert(submit,task),value).Compile());
