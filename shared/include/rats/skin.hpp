@@ -4,7 +4,6 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
-#include <span>
 #include <string>
 #include <string_view>
 
@@ -45,6 +44,20 @@ struct Decoration {
     void (*status)(const char*) = nullptr;
     bool (*paint)(std::string_view,ImVec2,ImVec2) = nullptr;
 };
+// Borrow the runtime's sprites without copying them. The shared UI also builds as C++17.
+class SpriteLayers {
+    const Sprite* sprites = nullptr;
+    size_t count = 0;
+public:
+    SpriteLayers() = default;
+    template<class Container>
+    SpriteLayers(const Container& source) : sprites(source.data()), count(source.size()) {}
+    template<class Container>
+    SpriteLayers(const Container&&) = delete;
+    size_t size() const { return count; }
+    bool empty() const { return count == 0; }
+    const Sprite& operator[](size_t i) const { return sprites[i]; }
+};
 struct Skin {
     std::array<Sprite, Count> sprites{};
     ImVec4 rim, accent, panel;
@@ -64,7 +77,7 @@ struct Skin {
     Sprite signature{};
     Lettering signature_face{};
     // Optional composited artwork, borrowed from the active runtime like the other sprites.
-    std::span<const Sprite> layers{};
+    SpriteLayers layers{};
     Sprite (*named_sprite)(const Skin&, std::string_view) = nullptr;
     // The provider can upload an individual layer on first use in this runtime.
     reshade::api::effect_runtime* runtime = nullptr;

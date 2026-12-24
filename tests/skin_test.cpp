@@ -4,6 +4,7 @@
 #include <wrl/client.h>
 #include <cassert>
 #include <cstdio>
+#include <type_traits>
 
 using namespace rats::ui::skin;
 using Microsoft::WRL::ComPtr;
@@ -56,6 +57,15 @@ static void TestArtworkColors() {
 }
 
 int wmain(int argc, wchar_t** argv) {
+    static_assert(!std::is_constructible_v<SpriteLayers, std::vector<Sprite>&&>);
+    {
+        std::vector<Sprite> sprites(1);
+        Skin theme{};
+        assert(theme.layers.empty() && !theme.Layer(0));
+        theme.layers = sprites;
+        sprites.front().texture = 42;
+        assert(theme.Layer(0).texture == 42 && !theme.Layer(1));
+    }
     TestArtworkColors();
     if (argc == 2) {
         const auto host = LoadLibraryExW(argv[1], nullptr, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE);
